@@ -129,12 +129,12 @@ html[lang="ja"] body { word-break: auto-phrase; }
 .player { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 14px; min-width: 0; }
 .fit { position: relative; width: 100%; overflow: hidden; border-radius: 10px; background: var(--scr-wall); }
 .stage {
-  position: absolute; top: 0; left: 0; width: 960px; height: 770px; transform-origin: 0 0;
+  position: absolute; top: 0; left: 0; width: 1376px; height: 774px; transform-origin: 0 0;
   background: linear-gradient(160deg, var(--scr-wall), var(--scr-wall-2));
   font-family: var(--font-win); overflow: hidden;
 }
 .app {
-  position: absolute; left: 70px; top: 38px; width: 600px; height: 650px;
+  position: absolute; left: 76px; top: 44px; width: 820px; height: 644px;
   background: var(--scr-win); border: 1px solid var(--scr-line); border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
@@ -152,13 +152,13 @@ html[lang="ja"] body { word-break: auto-phrase; }
 
 /* Where Windows shows its notifications: a quiet outline while none is there. */
 .ntf-area {
-  position: absolute; right: 12px; bottom: 52px; width: 300px; height: 92px;
+  position: absolute; right: 12px; bottom: 52px; width: 320px; height: 96px;
   border: 1px dashed var(--area-edge); border-radius: 8px; color: var(--area-ink);
   font-size: 12px; line-height: 1.45; display: grid; place-content: center; text-align: center; padding: 0 18px;
 }
 /* The Windows notification of the window (Windows 11, light): app, title, two lines. */
 .ntf {
-  position: absolute; right: 12px; bottom: 52px; width: 300px; height: 92px; z-index: 3;
+  position: absolute; right: 12px; bottom: 52px; width: 320px; height: 96px; z-index: 3;
   padding: 10px 14px 0; border-radius: 8px; background: var(--ntf-bg); color: var(--ntf-ink);
   border: 1px solid rgba(0, 0, 0, 0.12); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   font-size: 12px; opacity: 0; will-change: transform, opacity;
@@ -174,7 +174,7 @@ html[lang="ja"] body { word-break: auto-phrase; }
    command's box under the root's row, what the signature is for, the countdown with the language switch, the band with
    its picture of the screen, the buttons. */
 .opr {
-  position: absolute; top: 12px; right: 12px; width: 388px; z-index: 4;
+  position: absolute; top: 16px; right: 16px; width: 506px; z-index: 4;
   background: var(--op-background); color: var(--op-text); border: 1px solid var(--op-border); border-radius: 8px;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); font-size: 12px; line-height: 16px; opacity: 0; will-change: transform, opacity;
 }
@@ -297,9 +297,9 @@ html[lang="ja"] body { word-break: auto-phrase; }
 
 .notes { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
 .note {
-  position: absolute; max-width: 300px; padding: 6px 11px; border-radius: 8px; text-wrap: balance;
+  position: absolute; max-width: 380px; padding: 6px 13px; border-radius: 8px; text-wrap: balance;
   background: var(--note-bg); color: var(--note-ink); border: 1px solid var(--note-edge);
-  font-family: var(--font-page); font-size: 13px; font-weight: 700; line-height: 1.45;
+  font-family: var(--font-page); font-size: 15px; font-weight: 700; line-height: 1.45;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); opacity: 0; transform: translateY(-50%);
 }
 .note .nw { white-space: nowrap; }
@@ -461,7 +461,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
         </div>
         <div class="stack" id="stack"></div>
         <div class="notes" id="notes"></div>
-        <svg class="cursor" id="cursor" width="14" height="21" viewBox="0 0 14 21"><path d="M1 1v15.6l3.7-3.5 2.6 6.3 2.7-1.1-2.6-6.2h5.2z"/></svg>
+        <svg class="cursor" id="cursor" width="18" height="27" viewBox="0 0 14 21"><path d="M1 1v15.6l3.7-3.5 2.6 6.3 2.7-1.1-2.6-6.2h5.2z"/></svg>
         <div class="task"><i></i><i></i><i></i><i></i><span class="task-clock">18:20</span></div>
       </div>
     </div>
@@ -566,7 +566,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 </main>
 
 <script>
-// The motion of the relay's toasts, window and notification on one 960 x 770 desktop, played as a 33-second loop.
+// The motion of the relay's toasts, window and notification on one 1376 x 774 (16:9) desktop, played as a 33-second loop.
 // The cards follow crates/op-reason-win/src/pass_toast.rs (its tests show the rules). ?t=<ms> seeks to that moment and
 // pauses (for screenshots and checks); #ja shows the page in Japanese and #en in English.
 (() => {
@@ -577,7 +577,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   const OPACITY = 0.9, MORE_GAP = 4, MORE_H = 16, MORE_PAD = 6;
   // A card's size, how far above its place a new card starts, how long a card pushed out stays once transparent.
   const CARD_W = 300, CARD_H = 70, DROP = 12, LINGER = 40;
-  const SW = 960, SH = 770, TOTAL = 33000;
+  const SW = 1376, SH = 774, TOTAL = 33000;
   // The window's countdown (window.rs redraws it every 250 ms): the seconds left of the relay's default answer wait,
   // then how long an answer lasts (relay_ui.rs: until the program of the root command ends), and the bar.
   const ANSWER_WAIT = 60, LIMIT = 60, COUNTDOWN_MS = 250, PROGRAM = 'ssh';
@@ -865,10 +865,10 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   }
   function closeNtf() {
     ntf.op = anim(val(ntf.op), 0, 300, lin);
-    ntf.x = anim(val(ntf.x), 330, 300, easeIn);
+    ntf.x = anim(val(ntf.x), 350, 300, easeIn);
     at(now + 300, () => { area.op = anim(val(area.op), 1, 200, lin); });
   }
-  const CURSOR_FROM = { x: 470, y: 650 };
+  const CURSOR_FROM = { x: 688, y: 660 };
   function moveCursor() { cur.op = anim(val(cur.op), 1, 150, lin); cur.t = anim(0, 1, 700, easeInOut); }
   function hideCursor() { cur.op = anim(val(cur.op), 0, 200, lin); }
   // Where the window, its Allow button and the notification are on the stage (read again after a language change).
@@ -899,7 +899,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       // one line, a little low: clear of the third card above
       n.el.className = 'note side';
       s.left = (EDGE + 48) + 'px';
-      s.top = (moreY + MORE_H / 2 + 4) + 'px';
+      s.top = (moreY + MORE_H / 2 + 7) + 'px';
     } else if (n.a.at === 'win') {
       n.el.className = 'note to-r';
       s.right = (SW - g.wl + 18) + 'px';
@@ -928,8 +928,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   }
 
   // ---- the timeline (ms) ----
-  // The callouts of scene 6 stay narrow: those next to the cards clear the window (its left edge is at 560).
-  const NARROW = 216;
+  // The callouts of scene 6 clear the window (its left edge is at 854 on the 1376 px stage).
+  const NARROW = 360;
   function script() {
     // 1: an ssh typed in a terminal allowed for 60 minutes
     at(300, () => sig('pwsh', 'pwsh'));
@@ -951,7 +951,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
     note({ slot: 2 }, NOTE.evict, 15820, 16900);
     at(16000, () => sig('c4', 'c4'));
     at(16400, () => sig('c5', 'c5'));
-    note({ at: 'more', w: 460 }, NOTE.more, 16950, 18300);
+    note({ at: 'more', w: 560 }, NOTE.more, 16950, 18300);
     // 5: the fades
     note({ slot: 0 }, NOTE.fade, 18500, 21500);
     // 6: a call that asks; the pointer presses Allow
@@ -978,7 +978,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
     notes.forEach(n => { if (n.el) n.el.remove(); });
     cards = []; all = []; notes = []; counts = {}; pushed = []; queue = []; qseq = 0; now = 0; pressAt = -1e9;
     win = { op: still(0), y: still(-6), at: null };
-    ntf = { op: still(0), x: still(330) };
+    ntf = { op: still(0), x: still(350) };
     area = { op: still(1) };
     cur = { op: still(0), t: still(0) };
     script();
