@@ -45,6 +45,14 @@ ROOT = HERE.parent.parent
 LANGS = ("en", "ja")
 
 W = 880  # every SVG is this wide, so that the README shows them at one scale
+# 16:9 desktop scenes (scenes 1, 5, 6): each laid out in real Windows DIPs on a 16:9 desktop scaled uniformly into
+# 880 × 495, with the 44 px caption strip at 1:1 below (880 × 539). Scenes 1 and 5 use 1024 × 576 (scale 55/64 ≈ 0.859)
+# and scene 6 uses 1088 × 612 (scale 55/68 ≈ 0.809) so the window and terminal text stays legible; windows may overlap
+# as on a real desktop while keeping the main texts and controls clear.
+SCREEN_H, CAPTION_H = 495, 44
+CALL_W, CALL_H = 1024, 576
+RELAY_W, RELAY_H = 1088, 612
+TASKBAR_H = 30
 
 # ---- fonts and colors ----
 
@@ -1895,12 +1903,12 @@ def prompt_box(
     Returns the parts and the center of the approve button.
     """
     p = PROMPT_BOX[lang]
-    size = 11.5 if small else 13
-    bw, bh = (64, 22) if small else (78, 26)
-    by = y + h - bh - (8 if small else 12)
+    size = 11.5 if small else 13.5
+    bw, bh = (64, 22) if small else (80, 27)
+    by = y + h - bh - (8 if small else 11)
     ax = x + w - bw - (10 if small else 12)
     dx = ax - bw - 8
-    lx, ly = x + (12 if small else 16), y + (8 if small else 17)
+    lx, ly = x + (12 if small else 16), y + (8 if small else 16)
     lock = (
         f'<path d="M{num(lx + 3)},{num(ly + 6)}V{num(ly + 3.5)}a3.5,3.5 0 0 1 7,0V{num(ly + 6)}" fill="none" '
         f'stroke="{MUTED}" stroke-width="1.7"/>'
@@ -1998,16 +2006,23 @@ def captions(c: Canvas, y: float, h: float, steps: list) -> str:
     return "".join(out)
 
 
-def taskbar(y: float, h: float, clock: str) -> str:
+def desktop(c: Canvas, w: float, h: float, *parts: str) -> str:
+    """Scales a 16:9 DIP desktop (w × h) uniformly into the 880 × 495 upper area of the SVG."""
+    scale = W / w
+    cid = c.clip(0, 0, w, h)
+    return f'<g transform="scale({scale:.8f})"><g clip-path="url(#{cid})">{"".join(parts)}</g></g>'
+
+
+def taskbar(y: float, h: float, clock: str, w: float = CALL_W) -> str:
     icons = "".join(
-        f'<rect x="{num(W / 2 - 58 + i * 24)}" y="{num(y + 6)}" width="16" height="16" rx="4" fill="#fff" '
-        'fill-opacity=".55"/>'
+        f'<rect x="{num(w / 2 - 61 + i * 26)}" y="{num(y + (h - 18) / 2)}" width="18" height="18" rx="4" '
+        'fill="#fff" fill-opacity=".55"/>'
         for i in range(5)
     )
     return (
-        f'<rect y="{num(y)}" width="{W}" height="{num(h)}" fill="#141820" fill-opacity=".82"/>'
+        f'<rect y="{num(y)}" width="{num(w)}" height="{num(h)}" fill="#141820" fill-opacity=".82"/>'
         + icons
-        + text(W - 14, y + 18.5, clock, 11, "#ffffff", anchor="end")
+        + text(w - 14, y + h / 2 + 4.5, clock, 12, "#ffffff", anchor="end")
     )
 
 
@@ -2066,40 +2081,26 @@ def op_call(lang: str, key: str, clock: str) -> dict:
     }
 
 
-def call_screen_h() -> float:
-    """The screen of the scenes of a call (one call, the language), down to the bottom of the taskbar: tall enough for
-    the approval prompt in its middle to clear the bottom of op-reason's window, the tallest the scenes show."""
-    tallest = max(
-        frame_h(lay_out(op_view(lang, op_call(said, key, "10:42:07")), lang))
-        for lang in LANGS  # the window's language
-        for said in LANGS  # the reason's
-        for key in ("proxmox", "db")
-    )
-    return 2 * math.ceil(WIN_TOP + tallest + 14 + PROMPT_H / 2)
-
-
 def scene_call(lang: str) -> str:
     """One call: the window, the prompt, the value, the sign-out and the log."""
     tx = TEXTS[lang]
     reason = REASONS[lang]["proxmox"]
     d = 13.5
-    screen_h = call_screen_h()
     # without motion: op-reason's window and the approval prompt, before the click
-    c = Canvas(screen_h + 44, d, rest=2.0)
+    c = Canvas(SCREEN_H + CAPTION_H, d, rest=2.0)
     m = c.m
-    c.add(desk(0, 0, W, screen_h), taskbar(screen_h - 28, 28, "10:42"))
+    parts = [desk(0, 0, CALL_W, CALL_H), taskbar(CALL_H - TASKBAR_H, TASKBAR_H, "10:42", CALL_W)]
     t_call, t_window, t_prompt = 0.8, 1.4, 1.55
     t_click, t_value, t_close, t_log, t_table = 5.7, 6.1, 7.5, 8.9, 9.4
 
-    # Claude Code in a WSL terminal: the request, then the Bash tool calls op with a reason. op-reason's window (top
-    # right) and the approval prompt (the middle of the screen) come in front of the terminal, so its lines stay left
-    # of them: 45 columns beside the window, 37 beside the prompt (with "● Bash(" or its indent in front)
-    top = 92
+    # Claude Code in a WSL terminal at the top left, staying clear of op-reason's window (top right) and of the
+    # approval prompt (the middle of the 16:9 screen)
+    top = 16
     command = f'op --reason "{reason}" read "{PROXMOX}")'
-    tool_lines = wrap(command, (38, 38, 30))
-    y_tool = [200 + 18 * i for i in range(len(tool_lines))]
-    y_result = y_tool[-1] + 26
-    term = Term(c, 16, top, 544, y_result + 28 - top, "Claude Code", 12)
+    tool_lines = wrap(command, (48, 48))
+    y_tool = [128 + 19 * i for i in range(len(tool_lines))]
+    y_result = y_tool[-1] + 28
+    term = Term(c, 16, top, 466, y_result + 26 - top, "Claude Code", 13)
     tool = g(
         m.at(t_call),
         tool_dot(term, y_tool[0], m.track([(0.0, f"fill:{TOOL_WAIT}"), (t_value, f"fill:{TOOL_DONE}")])),
@@ -2112,56 +2113,62 @@ def scene_call(lang: str) -> str:
         hidden_value(term, y_result, 5, 20),
         term.line(y_result, [(tx["call.hidden"], TERM_DIM)], 26),
     )
-    c.add(
+    parts += [
         term.frame,
         term.content(
-            term.line(148, [("> ", TERM_DIM), (tx["call.user"], "#ffffff")]),
-            f'<circle cx="{num(term.col(0.5))}" cy="{num(174 - 4)}" r="3.5" fill="#ffffff"/>',
-            term.line(174, [(tx["call.assistant"], TERM_FG)], 2),
+            term.line(74, [("> ", TERM_DIM), (tx["call.user"], "#ffffff")]),
+            f'<circle cx="{num(term.col(0.5))}" cy="{num(100 - 4)}" r="3.8" fill="#ffffff"/>',
+            term.line(100, [(tx["call.assistant"], TERM_FG)], 2),
             tool,
             result,
         ),
-    )
+    ]
 
-    # the 1Password approval prompt (a plain box) in the middle of the screen, op-reason's window at its top right: who
-    # calls (the caller's chip) and why (the reason) light up in turn
-    pw, ph = PROMPT_W, PROMPT_H
-    prompt, approve = prompt_box(m, (W - pw) / 2, (screen_h - ph) / 2, pw, ph, lang, (t_click,))
-    c.add(g(m.at(t_prompt, t_click + 0.15, 0.2), prompt))
+    # op-reason's window at the top right, then the 1Password approval prompt (drawn in front, in the middle of the
+    # screen, overlapping only the bottom-left corner of the window's guide band while keeping the reason, chips,
+    # command and language switch clear)
     call = op_call(lang, "proxmox", "10:42:07")
     lights = (("caller", 2.3, 3.1), ("reason", 3.2, 4.5))
-    win, _, _ = op_window(c, W - WIN_RIGHT - WIN_W, WIN_TOP, lang, call, lights)
+    win, win_h, _ = op_window(c, CALL_W - WIN_RIGHT - WIN_W, WIN_TOP, lang, call, lights)
+    assert WIN_TOP + win_h <= CALL_H - TASKBAR_H, f"op-reason window ({win_h:.1f}) exceeds 16:9 desktop work area"
     hidden, shown = "opacity:0;transform:translateY(-8px)", "opacity:1;transform:translateY(0)"
-    c.add(g(m.at(t_window, t_close, 0.3, hidden=hidden, shown=shown), win))
+    parts.append(g(m.at(t_window, t_close, 0.3, hidden=hidden, shown=shown), win))
+
+    pw, ph = PROMPT_W, PROMPT_H
+    prompt, approve = prompt_box(m, (CALL_W - pw) / 2, (CALL_H - ph) / 2, pw, ph, lang, (t_click,))
+    parts.append(g(m.at(t_prompt, t_click + 0.15, 0.2), prompt))
 
     # afterwards, op-reason-log shows the call
-    ly = screen_h - 184  # its top
-    log = Term(c, 16, ly, 848, 118, "Ubuntu", 10.5)
+    ly = 378
+    log = Term(c, 16, ly, CALL_W - 32, 130, "Ubuntu", 13)
     table = log_table(lang, CALLS[:1])
-    rows = [log.line(ly + 68 + 16 * i, [(cell, TERM_FG)], at) for i, row in enumerate(table) for at, cell in row]
-    c.add(
+    rows = [log.line(ly + 76 + 19 * i, [(cell, TERM_FG)], at) for i, row in enumerate(table) for at, cell in row]
+    parts.append(
         g(
             m.at(t_log, None, 0.3),
             log.frame,
             log.content(
-                log.prompt(ly + 52, "op-reason-log"),
-                g(m.at(t_log, t_table), log.caret(ly + 52, cols(f"{PROMPT_PATH}$ op-reason-log"))),
+                log.prompt(ly + 56, "op-reason-log"),
+                g(m.at(t_log, t_table), log.caret(ly + 56, cols(f"{PROMPT_PATH}$ op-reason-log"))),
                 g(
                     m.at(t_table),
-                    log.band(ly + 84, 0, max(at + cols(cell) for at, cell in table[1]), m.band(9.7, 11.6)),
+                    log.band(ly + 95, 0, max(at + cols(cell) for at, cell in table[1]), m.band(9.7, 11.6)),
                     *rows,
-                    log.prompt(ly + 100),
-                    log.caret(ly + 100, cols(f"{PROMPT_PATH}$ ")),
+                    log.prompt(ly + 114),
+                    log.caret(ly + 114, cols(f"{PROMPT_PATH}$ ")),
                 ),
             ),
         )
     )
 
-    rest = screen_h - 46  # the mouse's height before and after the click, between the log and the taskbar
-    c.add(
-        mouse(m, (650, rest), ((4.8, 5.6, approve), (6.3, 7.1, (690, rest)))),
+    rest = CALL_H - TASKBAR_H - 20  # the mouse's height before and after the click, between the log and the taskbar
+    parts += [
+        mouse(m, (760, rest), ((4.8, 5.6, approve), (6.3, 7.1, (800, rest)))),
         ripple(m, approve, t_click),
-        captions(c, screen_h, 44, list(zip((0.0, t_window, 4.8, 6.9, 8.6), tx["call.steps"], strict=True))),
+    ]
+    c.add(
+        desktop(c, CALL_W, CALL_H, *parts),
+        captions(c, SCREEN_H, CAPTION_H, list(zip((0.0, t_window, 4.8, 6.9, 8.6), tx["call.steps"], strict=True))),
     )
     return c.render(tx["call.title"], tx["call.desc"])
 
@@ -2342,11 +2349,10 @@ def scene_lang(lang: str) -> str:
     tx = TEXTS[lang]
     r = REASONS[lang]
     d = 14.0
-    screen_h = call_screen_h()  # as in the one-call scene: the prompt in the middle clears the window
     # without motion: just after the click, the window in Japanese, the prompt with the focus, the saved choice
-    c = Canvas(screen_h + 44, d, rest=4.8)
+    c = Canvas(SCREEN_H + CAPTION_H, d, rest=4.8)
     m = c.m
-    c.add(desk(0, 0, W, screen_h), taskbar(screen_h - 28, 28, "10:43"))
+    parts = [desk(0, 0, CALL_W, CALL_H), taskbar(CALL_H - TASKBAR_H, TASKBAR_H, "10:43", CALL_W)]
     t_call, t_window, t_prompt = 0.6, 1.2, 1.35
     t_lang = 3.7  # the click on 日本語
     t_switch = t_lang + 0.05
@@ -2354,9 +2360,9 @@ def scene_lang(lang: str) -> str:
     t_call2, t_window2 = 8.6, 9.2  # the next call
 
     # Claude Code below: the first call, its value, then the next call
-    ty = screen_h - 196
-    term = Term(c, 16, ty, 848, 158, "Claude Code", 12)
-    y1, y_value, y2 = ty + 54, ty + 80, ty + 108
+    ty = 384
+    term = Term(c, 16, ty, CALL_W - 32, 148, "Claude Code", 13)
+    y1, y_value, y2 = ty + 56, ty + 86, ty + 118
 
     def bash(y: float, reason: str, item: str, done: float | None) -> str:
         changes = [(0.0, f"fill:{TOOL_WAIT}")] + ([(done, f"fill:{TOOL_DONE}")] if done else [])
@@ -2364,7 +2370,7 @@ def scene_lang(lang: str) -> str:
             y, [("Bash", TERM_FG, True), (f'(op --reason "{reason}" read "{item}")', TERM_FG)], 2
         )
 
-    c.add(
+    parts += [
         term.frame,
         term.content(
             g(m.at(t_call), bash(y1, r["proxmox"], PROXMOX, t_value)),
@@ -2376,55 +2382,55 @@ def scene_lang(lang: str) -> str:
             ),
             g(m.at(t_call2), bash(y2, r["db"], DB, None)),
         ),
-    )
-
-    # the approval prompt in the middle of the screen, ringed as the window with the focus; a glow and a note on it
-    # after the click on the switch
-    pw, ph = PROMPT_W, PROMPT_H
-    px, py = (W - pw) / 2, (screen_h - ph) / 2
-    prompt, approve = prompt_box(m, px, py, pw, ph, lang, (t_click,), focus=True)
-    glow = (
-        f'<rect x="{num(px - 4)}" y="{num(py - 4)}" width="{num(pw + 8)}" height="{num(ph + 8)}" rx="11" fill="none" '
-        f'stroke="{APPROVE}" stroke-width="8" stroke-opacity=".35"{m.band(t_switch, 5.2)}/>'
-    )
-    badge_w = len(tx["lang.badge"]) * (13.2 if lang == "ja" else 8) + 24  # room for the widest fonts
-    bx, by = W / 2 - badge_w / 2, py + ph + 12
-    badge = (
-        f'<path d="M{num(W / 2 - 6)},{num(by)}l6,-6l6,6Z" fill="{APPROVE}"/>'
-        f'<rect x="{num(bx)}" y="{num(by)}" width="{num(badge_w)}" height="24" rx="12" fill="{APPROVE}"/>'
-        + text(W / 2, by + 16.5, tx["lang.badge"], 12.5, "#ffffff", True, "middle")
-    )
-    c.add(
-        g(m.shown([(t_prompt, t_click + 0.15), (t_window2 + 0.15, None)], 0.2), prompt, glow),
-        g(m.at(t_switch + 0.15, t_click, 0.2), badge),
-    )
+    ]
 
     # op-reason's window at the top right: English, then Japanese at once after the click (it keeps its top right
     # corner and takes its new height); the next call's window opens in Japanese, its switch lit up
-    wx = W - WIN_RIGHT - WIN_W
+    wx = CALL_W - WIN_RIGHT - WIN_W
     first, second = op_call(lang, "proxmox", "10:42:07"), op_call(lang, "db", "10:43:18")
     win_en, _, link = op_window(c, wx, WIN_TOP, "en", first)
     win_ja, _, _ = op_window(c, wx, WIN_TOP, "ja", first)
     win_next, _, _ = op_window(c, wx, WIN_TOP, "ja", second, (("pill", t_window2 + 0.5, 11.6),))
     slide = {"hidden": "opacity:0;transform:translateY(-8px)", "shown": "opacity:1;transform:translateY(0)"}
-    c.add(
+    parts += [
         g(m.at(t_window, t_close, 0.3, **slide), g(m.at(0.0, t_switch), win_en), g(m.at(t_switch), win_ja)),
         g(m.at(t_window2, None, 0.3, **slide), win_next),
+    ]
+
+    # the approval prompt in the middle of the screen (drawn in front of the window's bottom-left corner), ringed as
+    # the window with the focus; a glow and a note on it after the click on the switch
+    pw, ph = PROMPT_W, PROMPT_H
+    px, py = (CALL_W - pw) / 2, (CALL_H - ph) / 2
+    prompt, approve = prompt_box(m, px, py, pw, ph, lang, (t_click,), focus=True)
+    glow = (
+        f'<rect x="{num(px - 4)}" y="{num(py - 4)}" width="{num(pw + 8)}" height="{num(ph + 8)}" rx="11" fill="none" '
+        f'stroke="{APPROVE}" stroke-width="8" stroke-opacity=".35"{m.band(t_switch, 5.2)}/>'
     )
+    badge_w = max(est_width(tx["lang.badge"], 13, True) + 38, 200)
+    bx, by = CALL_W / 2 - badge_w / 2, py + ph + 12
+    badge = (
+        f'<path d="M{num(CALL_W / 2 - 6)},{num(by)}l6,-6l6,6Z" fill="{APPROVE}"/>'
+        f'<rect x="{num(bx)}" y="{num(by)}" width="{num(badge_w)}" height="26" rx="13" fill="{APPROVE}"/>'
+        + text(CALL_W / 2, by + 17.5, tx["lang.badge"], 13, "#ffffff", True, "middle")
+    )
+    parts += [
+        g(m.shown([(t_prompt, t_click + 0.15), (t_window2 + 0.15, None)], 0.2), prompt, glow),
+        g(m.at(t_switch + 0.15, t_click, 0.2), badge),
+    ]
 
     # the choice, kept for the next calls
     card = (
-        f'<rect x="16" y="16" width="318" height="70" rx="8" fill="#111827" fill-opacity=".92"/>'
+        f'<rect x="16" y="16" width="344" height="76" rx="8" fill="#111827" fill-opacity=".92"/>'
         f'<path d="M30,30h12l4,4v14h-16Z" fill="none" stroke="{BAND}" stroke-width="1.6" stroke-linejoin="round"/>'
         f'<path d="M33,40l3,3l6,-6" fill="none" stroke="{BAND}" stroke-width="1.8"/>'
-        + text(56, 43, tx["lang.saved"], 12.5, "#f9fafb", True)
-        + mono(30, 64, SETTINGS[0], 11, "#d1d5db")
-        + mono(30, 79, SETTINGS[1], 11, BAND, True)
+        + text(56, 44, tx["lang.saved"], 13, "#f9fafb", True)
+        + mono(30, 66, SETTINGS[0], 11.5, "#d1d5db")
+        + mono(30, 82, SETTINGS[1], 11.5, BAND, True)
     )
-    c.add(g(m.at(t_switch + 0.6, None, 0.3), card))
+    parts.append(g(m.at(t_switch + 0.6, None, 0.3), card))
 
-    rest = (800, py + ph / 2)  # the mouse before and after: on the desktop, under the window and right of the prompt
-    c.add(
+    rest = (280, py + ph / 2)  # the mouse before and after: on the desktop, left of the prompt
+    parts += [
         mouse(
             m,
             rest,
@@ -2433,7 +2439,10 @@ def scene_lang(lang: str) -> str:
         ),
         ripple(m, link, t_lang),
         ripple(m, approve, t_click),
-        captions(c, screen_h, 44, list(zip((0.0, 2.4, t_switch, t_close + 0.2), tx["lang.steps"], strict=True))),
+    ]
+    c.add(
+        desktop(c, CALL_W, CALL_H, *parts),
+        captions(c, SCREEN_H, CAPTION_H, list(zip((0.0, 2.4, t_switch, t_close + 0.2), tx["lang.steps"], strict=True))),
     )
     return c.render(tx["lang.title"], tx["lang.desc"])
 
@@ -2856,16 +2865,17 @@ def relay_window(c: Canvas, x: float, y: float, lang: str, call: dict, shown: tu
 def notification(x: float, y: float, w: float, lang: str, lines: tuple) -> str:
     """A Windows notification (light, as Windows 11 draws one): the app's name, the title and two lines."""
     app = TEXTS[lang]["relay.app"]
+    title = fit(lines[0], 12.5, w - 28, True)
     body = [fit(s, 12, w - 28) for s in lines[1:]]
     return (
         f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="96" rx="8" fill="#f9f9f9" stroke="#d6d6d6" '
         'filter="url(#shadow)"/>'
         f'<rect x="{num(x + 14)}" y="{num(y + 12)}" width="13" height="13" rx="2.5" fill="#2671be"/>'
         f'<path d="M{num(x + 17)},{num(y + 15.5)}l3,3l-3,3" fill="none" stroke="#fff" stroke-width="1.4"/>'
-        + text(x + 34, y + 22.5, app, 10.5, "#5f5f5f")
-        + text(x + 14, y + 46, fit(lines[0], 12.5, w - 28, True), 12.5, INK, True)
-        + text(x + 14, y + 65, body[0], 12, "#333333")
-        + text(x + 14, y + 83, body[1], 12, "#333333")
+        + wline(x + 34, y + 11.5, app, 10.5, "#5f5f5f")
+        + wline(x + 14, y + 32.5, title, 12.5, INK, True)
+        + wline(x + 14, y + 52, body[0], 12, "#333333")
+        + wline(x + 14, y + 70, body[1], 12, "#333333")
     )
 
 
@@ -2885,7 +2895,7 @@ def editor_window(x: float, y: float, w: float, h: float) -> str:
     )
 
 
-NOTE_W, NOTE_H = 320, 96  # a Windows notification
+NOTE_W, NOTE_H = 340, 96  # a Windows notification
 
 
 def relay_call(lang: str) -> dict:
@@ -2906,25 +2916,21 @@ def relay_call(lang: str) -> dict:
     }
 
 
-def relay_screen_h() -> float:
-    """The screen of the relay's scene, down to the bottom of the taskbar: the window that asks at the top right, and
-    the notification under it at the bottom right."""
-    tallest = max(frame_h(lay_out(relay_view(lang, relay_call(lang)), lang)) for lang in LANGS)
-    return math.ceil(WIN_TOP + tallest + 14 + NOTE_H + 12 + 28)
-
-
 def scene_relay(lang: str) -> str:
     """The SSH relay: toasts at the top left (one per call, three at most, four seconds), and the window that asks at
     the top right with its notification at the bottom right, gone together."""
     tx = TEXTS[lang]
     r = RELAY[lang]
     d = 33.0
-    screen_h = relay_screen_h()
     # without motion: the window asks, its notification is at the bottom right, and a toast is at the top left
-    c = Canvas(screen_h + 44, d, rest=24.4)
+    c = Canvas(SCREEN_H + CAPTION_H, d, rest=24.4)
     c.css.append(".tl{transform-box:fill-box;transform-origin:0 50%}")
     m = c.m
-    c.add(desk(0, 0, W, screen_h), editor_window(80, 92, 440, screen_h - 200), taskbar(screen_h - 28, 28, "10:42"))
+    parts = [
+        desk(0, 0, RELAY_W, RELAY_H),
+        editor_window(64, 48, 540, 490),
+        taskbar(RELAY_H - TASKBAR_H, TASKBAR_H, "10:42", RELAY_W),
+    ]
     events = [(300, "pwsh", "a1", toast_texts(lang, "pwsh"))]
     events += [(6000 + 300 * i, "ansible", "a2", toast_texts(lang, "ansible", f"web-{i + 1:02d}")) for i in range(8)]
     events += [(t, k, f"a-{k}", toast_texts(lang, k)) for t, k in ((13200, "c1"), (14000, "c2"), (14800, "c3"))]
@@ -2935,23 +2941,32 @@ def scene_relay(lang: str) -> str:
     events += [(t, "deploy", "a-deploy", toast_texts(lang, "deploy")) for t in (26700, 27100, 27500)]
     t_open, t_notify, t_press, t_close = 22.8, 22.9, 25.5, 26.1
 
-    # the window that asks, at the top right (it opens and closes with a slide), and its notification
+    # the window that asks, at the top right (it opens and closes with a slide), and its notification at the bottom
+    # right (overlapping only the window's bottom-right corner so the tree, countdown and Allow stay clear)
     call = relay_call(lang)
     reason, command = call["reason"], call["command"]
-    win, _, allow = relay_window(c, W - WIN_RIGHT - WIN_W, WIN_TOP, lang, call, (t_open, t_close), t_press)
+    win, win_h, allow = relay_window(c, RELAY_W - WIN_RIGHT - WIN_W, WIN_TOP, lang, call, (t_open, t_close), t_press)
+    assert WIN_TOP + win_h <= RELAY_H - TASKBAR_H, f"relay window ({win_h:.1f}) exceeds 16:9 desktop work area"
+    note_top = RELAY_H - TASKBAR_H - 12 - NOTE_H
     slide = {"hidden": "opacity:0;transform:translateY(-8px)", "shown": "opacity:1;transform:translateY(0)"}
-    c.add(g(m.at(t_open, t_close, 0.3, **slide), win))
+    parts.append(g(m.at(t_open, t_close, 0.3, **slide), win))
     nw = NOTE_W
     note = notification(
-        W - 12 - nw,
-        screen_h - 28 - 12 - NOTE_H,
+        RELAY_W - 12 - nw,
+        note_top,
         nw,
         lang,
         (r["title"], NOTIFY[lang]["toast_reason"].replace("{0}", reason), f"Claude Code · {command}"),
     )
-    c.add(
+    parts.append(
         g(
-            m.at(t_notify, t_close, 0.3, hidden="opacity:0;transform:translateX(24px)", shown="opacity:1;transform:translateX(0)"),
+            m.at(
+                t_notify,
+                t_close,
+                0.3,
+                hidden="opacity:0;transform:translateX(24px)",
+                shown="opacity:1;transform:translateX(0)",
+            ),
             note,
         )
     )
@@ -2959,17 +2974,20 @@ def scene_relay(lang: str) -> str:
     # the toasts, drawn last so that they are on top
     cards, pushed = simulate_toasts(events, round(d * 1000))
     for card in cards:
-        c.add(toast_card(c, card))
-    c.add(more_tag(c, more_steps(pushed)))
+        parts.append(toast_card(c, card))
+    parts.append(more_tag(c, more_steps(pushed)))
 
-    rest = (500, screen_h - 60)  # the mouse before and after: on the desktop, above the taskbar
-    c.add(
+    rest = (480, RELAY_H - TASKBAR_H - 24)  # the mouse before and after: on the desktop, above the taskbar
+    parts += [
         mouse(m, rest, ((24.6, 25.3, allow), (25.9, 26.6, rest))),
         ripple(m, allow, t_press),
+    ]
+    c.add(
+        desktop(c, RELAY_W, RELAY_H, *parts),
         captions(
             c,
-            screen_h,
-            44,
+            SCREEN_H,
+            CAPTION_H,
             list(zip((0.0, 5.6, 13.0, 15.8, 18.4, 22.4), tx["relay.steps"], strict=True)),
         ),
     )
