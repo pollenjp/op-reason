@@ -9,10 +9,10 @@ op-reason は、WSL と Windows で使う [1Password CLI](https://developer.1pas
 
 1. 理由が要ります: `op --reason "<なぜ>" <op の引数…>`
 2. 1Password のデスクトップアプリの承認を、その 1 回の呼び出しに閉じ込めます
-3. 1Password の承認の画面と一緒に、誰が・どこで・なぜ・何を打つかを出す窓を出します
+3. 1Password の承認の画面と一緒に、誰が・どこで・なぜ・何を打つかを出すウィンドウを出します
 4. 記録に残します (`op-reason-log`)
 
-![アニメーション: WSL の端末で Claude Code が op --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token" を打つ。画面の右上に op-reason の窓が暗い色で開き、一番上に理由を大きな字で、呼び手 (Claude Code と process id)・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に出し、1Password の画面がふつう出る所を帯で示す。画面の真ん中に 1Password の承認の画面 (素の箱で描いたもの) が出る。許可を押すと op が値を出し (図では伏せた)、op-reason が sign out して窓が消え、op-reason-log にその呼び出しが 1 行で出る (許可・Claude・理由・コマンド)。](docs/images/readme-1-call.ja.svg)
+![アニメーション: WSL の端末で Claude Code が op --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token" を打つ。画面の右上に op-reason のウィンドウが暗い色で開き、一番上に理由を大きな字で、呼び手 (Claude Code と process id)・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に出し、1Password の画面がふつう出る所を帯で示す。画面の真ん中に 1Password の承認の画面 (素の箱で描いたもの) が出る。許可を押すと op が値を出し (図では伏せた)、op-reason が sign out してウィンドウが消え、op-reason-log にその呼び出しが 1 行で出る (許可・Claude・理由・コマンド)。](docs/images/readme-1-call.ja.svg)
 
 AI のコーディングエージェント (Claude Code など) に `op` を打たせるために作りました。承認する前に何のための依頼かが分かり、
 1 回の承認が後の依頼に届かず、後からすべての呼び出しを見返せます。
@@ -27,11 +27,11 @@ op-reason は 1Password の SSH agent の前にも立てます。SSH の鍵を�
   ほかの端末にも届きます。op-reason は呼び出しごとに Windows で新しい `op-reason.exe` を起こし、それが `op.exe` を起こして、
   終わったら sign out します。Windows から呼ぶときは、`op-reason.exe` 自身が呼び出しごとの新しいプロセスです。
 - **画面は誰が頼んでいるかを言わない。** 1Password の承認の画面は、どのプロセスが頼んでも端末の名前 (「WindowsTerminal」、
-  WSL からは「wslhost」) しか出しません。op-reason の窓は、呼び手 (人か、process id つきの Claude Code)・repo・branch・
+  WSL からは「wslhost」) しか出しません。op-reason のウィンドウは、呼び手 (人か、process id つきの Claude Code)・repo・branch・
   ディレクトリ・理由・コマンドを出します。
 - **エージェントが何をしたかが残らない。** op-reason はすべての呼び出し・断り・見つけたことを JSON Lines で記録します。
 
-![アニメーション。2 つの画面を並べる。左は WSL から op だけを使うとき: 端末 1 が op を呼び、画面の真ん中に出る 1Password の承認の画面で 1 回許可すると、端末 2 が op を呼んだときは画面なしで値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason の窓が呼び手と理由を出すので、端末 2 もまた承認を求められ、誰が・なぜが分かる。](docs/images/readme-2-approval-leak.ja.svg)
+![アニメーション。2 つの画面を並べる。左は WSL から op だけを使うとき: 端末 1 が op を呼び、画面の真ん中に出る 1Password の承認の画面で 1 回許可すると、端末 2 が op を呼んだときは画面なしで値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason のウィンドウが呼び手と理由を出すので、端末 2 もまた承認を求められ、誰が・なぜが分かる。](docs/images/readme-2-approval-leak.ja.svg)
 
 ## 仕組み
 
@@ -39,13 +39,13 @@ op-reason は 1Password の SSH agent の前にも立てます。SSH の鍵を�
 
 WSL からの呼び出しでは、WSL の実行ファイルが理由を確かめ、呼び手と場所を集め、Windows で新しい `op-reason.exe --run` を
 起こして呼び出しを渡します。`op-reason.exe` は WSL と Windows で共通の lock を取り (承認の画面は一度に 1 つ)、作業している
-画面 (前面の窓のある画面) の右上に窓を出し (窓が閉じると消える Windows の通知も出します)、あなたの stdin・stdout・stderr の
+画面 (前面のウィンドウのある画面) の右上にウィンドウを出し (ウィンドウが閉じると消える Windows の通知も出します)、あなたの stdin・stdout・stderr の
 まま `op.exe` を起こし、`op` が終わると `op.exe whoami` を打ち、session があれば
 `op.exe signout --all` を打ちます。Windows から呼ぶときは、`op-reason.exe` がこれを全部自分のプロセスで行います
-(lock・窓の文・記録は同じです)。
+(lock・ウィンドウの文・記録は同じです)。
 
 `op-reason.exe` が動かないところ (署名が無いので、Smart App Control に止められることがあります) では、PowerShell の
-launcher `launcher.ps1` が新しい `powershell.exe` で同じ仕事をします (その窓はいつも主画面の右上に出て、通知は通知
+launcher `launcher.ps1` が新しい `powershell.exe` で同じ仕事をします (そのウィンドウはいつも主画面の右上に出て、通知は通知
 センターに残ります)。WSL からの呼び出しはひとりでにそちらへ回り、Windows
 では PowerShell の入口がそれを使います。詳しくは [docs/architecture/README.md](docs/architecture/README.md) (英語)。
 
@@ -55,7 +55,7 @@ launcher `launcher.ps1` が新しい `powershell.exe` で同じ仕事をしま�
   `wslpath` が見つかること)
 - Windows に、**設定 → 開発者 → 1Password CLI と連携** を入れた 1Password のデスクトップアプリ、1Password CLI
   (`op.exe`。たとえば `winget install AgileBits.1Password.CLI`)、op-reason の Windows の zip (WSL からの呼び出しも、その
-  `op-reason.exe` で窓を出します)
+  `op-reason.exe` でウィンドウを出します)
 - Windows PowerShell 5.1 (Windows に入っています)。回避経路 (`launcher.ps1` と PowerShell の入口) だけが使います
 
 ## 入れ方
@@ -64,7 +64,7 @@ launcher `launcher.ps1` が新しい `powershell.exe` で同じ仕事をしま�
 
 Release は v0.1.0 から始まります。各 Release に、x86_64 と aarch64 の Linux の静的な実行ファイルと Windows の zip が、
 それぞれ SHA-256 のファイルつきであります。**WSL では両方を入れてください**: 下の Linux の実行ファイルと、
-[Windows で](#windows-で) に書いた Windows の zip です (WSL からの呼び出しは、その `op-reason.exe` で窓を出します。両方とも
+[Windows で](#windows-で) に書いた Windows の zip です (WSL からの呼び出しは、その `op-reason.exe` でウィンドウを出します。両方とも
 同じ版にしてください)。
 
 ```sh
@@ -96,8 +96,8 @@ flake の input にもできます: `packages.<system>.default` と `packages.<s
 
 各 Release に `op-reason-windows.zip` (と `.sha256`) があります:
 
-- `op-reason.exe`: Windows の入口です。理由・lock・窓・`op.exe`・sign out・記録まで、1 回の呼び出しを 1 つの program で
-  こなします。WSL からの呼び出しの窓を出すのもこれです。
+- `op-reason.exe`: Windows の入口です。理由・lock・ウィンドウ・`op.exe`・sign out・記録まで、1 回の呼び出しを 1 つの program で
+  こなします。WSL からの呼び出しのウィンドウを出すのもこれです。
 - `launcher.ps1`: WSL からの呼び出しの回避経路です。
 - `powershell-entry\`: PowerShell の入口です。Smart App Control に `op-reason.exe` を止められるマシン向けです (下)。
 - `SKILL.md`・README・ライセンス。
@@ -130,9 +130,9 @@ if (($userPath -split ';') -notcontains $dir) {
 - PowerShell・cmd.exe・ほかの program のどれからも同じように呼べ、引数はそのまま `op` に届きます (`--` も引用符なしで
   届きます)。
 - **端末の外から起こすと** (タスク スケジューラーのタスク・ダブルクリック・ショートカット)、Windows 11 24H2 以降
-  (と Windows Server 2025) では `op-reason.exe` にコンソールの窓が出ません: 受け継ぐコンソールが無ければ作らないよう
-  求めます。ダブルクリックは設定の窓を開きます。そうして起こしたときの出力はどこにも出ないので、`op-reason` は端末で
-  打ってください。それより前の Windows は、コンソールの窓を一瞬だけ出します。
+  (と Windows Server 2025) では `op-reason.exe` にコンソールウィンドウが出ません: 受け継ぐコンソールが無ければ作らないよう
+  求めます。ダブルクリックは設定ウィンドウを開きます。そうして起こしたときの出力はどこにも出ないので、`op-reason` は端末で
+  打ってください。それより前の Windows は、コンソールウィンドウを一瞬だけ出します。
 - **PowerShell での出力**: PowerShell は program の出力を `[Console]::OutputEncoding` で読みます。`op` の出力に ASCII 以外が
   あるときは、`$x = op-reason …` の前に `[Console]::OutputEncoding = [Text.Encoding]::UTF8` を打ってください。binary の
   出力は `op` の `--out-file` で受けてください。
@@ -146,7 +146,7 @@ if (($userPath -split ';') -notcontains $dir) {
 
 zip の `powershell-entry` フォルダーに、`op-reason.ps1` (入口)・`op-reason.cmd` (cmd.exe やほかの program 向けの shim)・
 `launcher.ps1` と `SKILL.md` の写しがあります。Windows に入っている Windows PowerShell で動く script で、Smart App Control が
-オンのマシンでも動きました。そのかわり遅く、窓が出るのは呼んでから 1〜1.5 秒ほど後です (`op-reason.exe` は数十ミリ秒。
+オンのマシンでも動きました。そのかわり遅く、ウィンドウが出るのは呼んでから 1〜1.5 秒ほど後です (`op-reason.exe` は数十ミリ秒。
 GitHub の Windows の runner で測った値)。`<フォルダー>\powershell-entry` を `PATH` の `<フォルダー>` **より前に**足して
 ください。`op-reason` で PowerShell の入口が走り、WSL はそのまま `<フォルダー>` の `op-reason.exe` と `launcher.ps1` を
 見つけます (WSL からの呼び出しは何も変えなくてよい)。入口だけ別のフォルダーなのは、PowerShell が同じフォルダーの
@@ -183,26 +183,26 @@ Nix の package は補完も入れます。
 op --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token"
 ```
 
-- 理由は、何のために何を読む・書くかを 1 文で書きます。窓と記録に出ます。
+- 理由は、何のために何を読む・書くかを 1 文で書きます。ウィンドウと記録に出ます。
 - `--reason "<理由>"` でも `--reason=<理由>` でもよく、`--` より前ならどこに置いてもかまいません (`--` より後ろは、
   `op run` の子のコマンドのように `op` の引数です)。
-- `op --version`・`op --help`・`op help <コマンド>`・`op <コマンド> --help` は理由なしで通ります (画面も窓も出ません)。
+- `op --version`・`op --help`・`op help <コマンド>`・`op <コマンド> --help` は理由なしで通ります (画面もウィンドウも出ません)。
 - 引数なしの `op` は wrapper の使い方を出します。
-- **op-reason の窓が出ていない 1Password CLI の承認の画面は、拒否してください。**
+- **op-reason のウィンドウが出ていない 1Password CLI の承認の画面は、拒否してください。**
 
-![アニメーション: 理由 (--reason) の無い op read "op://Private/proxmox/token" は、窓も承認の画面も出る前にすぐ断られる。短い使い方と「op-reason: 理由 (--reason) がありません。人が打つときも要ります。」が出て、echo $? で終了コード 2 が出る。](docs/images/readme-3-no-reason.ja.svg)
+![アニメーション: 理由 (--reason) の無い op read "op://Private/proxmox/token" は、ウィンドウも承認の画面も出る前にすぐ断られる。短い使い方と「op-reason: 理由 (--reason) がありません。人が打つときも要ります。」が出て、echo $? で終了コード 2 が出る。](docs/images/readme-3-no-reason.ja.svg)
 
 例は symlink の `op` で書いています。`op-reason` の名前で呼んでも同じ動きで、`--help` と `--version` を単独で渡したとき
 だけ wrapper 自身のものになります。Windows では `op-reason` と打ちます。
 
-### 窓
+### ウィンドウ
 
-`op-reason.exe` は呼び出しの窓を、作業している画面の右上に出します。一番上に理由を大きな字で、呼び手 (Claude Code とその
+`op-reason.exe` は呼び出しのウィンドウを、作業している画面の右上に出します。一番上に理由を大きな字で、呼び手 (Claude Code とその
 process id、または人)・herdr の workspace と pane・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に
 プログラムとファイル名を色分けして、読む参照を ([下](#読む参照)) 出します。その下の帯には画面の小さな絵があり、
 1Password の画面がふつう出る所 (画面の中央) と、出ないときに待っている所 (右下のトレイの 1Password のアイコン。隠れていれば
-^ の中) を示します。最後に、この窓が出ていない承認の画面は拒否してください、の赤い行が出ます。色は Windows のアプリの
-モード (設定 → 個人用設定 → 色) の暗い・明るいに合わせ、窓が開いている間に変えてもついてきます。PowerShell の launcher の窓
+^ の中) を示します。最後に、このウィンドウが出ていない承認の画面は拒否してください、の赤い行が出ます。色は Windows のアプリの
+モード (設定 → 個人用設定 → 色) の暗い・明るいに合わせ、ウィンドウが開いている間に変えてもついてきます。PowerShell の launcher のウィンドウ
 (代わりの道) は、前の飾りの無い見た目のままです。
 
 ### wrapper の option (最初の引数のときだけ)
@@ -214,7 +214,7 @@ process id、または人)・herdr の workspace と pane・repository と branc
 | `op-reason --skill` | AI エージェント向けの手引き (SKILL.md)。断るときの文からも案内します |
 | `op-reason --completion fish [<コマンド>]` | `op` (か `<コマンド>`) の fish の補完 |
 | `op-reason-log`・`op-reason --log` | 記録を見る (下) |
-| `op-reason --settings …` | op-reason の設定: `list`・`get`・`set`・`check`・SSH の中継。後ろに何も無ければ設定の窓 ([設定](#設定)) |
+| `op-reason --settings …` | op-reason の設定: `list`・`get`・`set`・`check`・SSH の中継。後ろに何も無ければ設定ウィンドウ ([設定](#設定)) |
 
 ### 記録
 
@@ -234,8 +234,8 @@ token は書かず、`--session`・`--secret-key` と `name=value` の引数の�
 
 ### 読む参照
 
-窓のコマンドの行の下に、その呼び出しが読む `op://` の参照が並びます。引数の参照、`op inject` のテンプレート (`-i` の
-ファイルか、stdin のテンプレート) の参照、`op run` の `--env-file` の参照です。窓には 8 件まで出し、残りは「ほか N 件」と
+ウィンドウのコマンドの行の下に、その呼び出しが読む `op://` の参照が並びます。引数の参照、`op inject` のテンプレート (`-i` の
+ファイルか、stdin のテンプレート) の参照、`op run` の `--env-file` の参照です。ウィンドウには 8 件まで出し、残りは「ほか N 件」と
 します。記録には全部残り、`op-reason-log` はファイルか stdin から読んだ参照の数をコマンドに添えます。
 
 ```text
@@ -249,11 +249,11 @@ token は書かず、`--session`・`--secret-key` と `name=value` の引数の�
 
 - vault と項目が ID (小文字と数字の 26 字。`op item get … --format json` やプライベートリンクに出る形) の参照はリンクです。
   押して離すと、1Password のアプリがその項目を開いて前に出ます。承認の画面はその手前に残り、そのまま答えられます。
-  op-reason の窓はフォーカスを取りません。1Password がロック中のときは、押しても何も変わりません。名前や変数
+  op-reason のウィンドウはフォーカスを取りません。1Password がロック中のときは、押しても何も変わりません。名前や変数
   (`$APP_ENV`) の参照は文字のままです。
 - リンクにはアカウントの ID が要ります。op-reason は承認が通った呼び出しの終わりにもともと `op whoami` を打っており、その
   JSON の出力からアカウントの ID とサインインのアドレスを読み、その 2 つだけを `%LOCALAPPDATA%\op-reason\account.json` に
-  控えます。そのため **最初の呼び出しにはリンクが付きません** (窓にわけが出ます)。次からは、`op` が既定で使うアカウントの
+  控えます。そのため **最初の呼び出しにはリンクが付きません** (ウィンドウにわけが出ます)。次からは、`op` が既定で使うアカウントの
   参照にリンクが付きます。`--account` を付けたときは、そのアカウントが前に whoami に出たもの (ID・サインインのアドレス・
   アドレスの最初の部分のどれかが合うもの) でなければなりません。ファイルを消すと、控えたアカウントを忘れます。
 - WSL では stdin のテンプレートを op-reason が先に読みます (op には同じ中身を渡します)。PowerShell の入口 (Smart App
@@ -268,13 +268,13 @@ Windows なら `op-reason --settings set skill.windows on`、WSL の distro な�
 
 ### 表示の言語
 
-既定は英語です。窓の右下の **日本語** (か **English**) を押すと切り替わります。窓はその場で変わり、1Password の承認の
-画面からフォーカスを奪いません。次の呼び出しからは、窓・通知・文・`op-reason-log` がその言語になります (Windows でも
+既定は英語です。ウィンドウの右下の **日本語** (か **English**) を押すと切り替わります。ウィンドウはその場で変わり、1Password の承認の
+画面からフォーカスを奪いません。次の呼び出しからは、ウィンドウ・通知・文・`op-reason-log` がその言語になります (Windows でも
 WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残ります。`op-reason --settings set lang ja` でも
 選べ、`set lang default` で `OPREASON_LANG` に戻ります (WSL の控え `~/.local/state/op-reason/lang.json` は
 `op-reason --settings` が直します。そうでなければ次の呼び出しが直します)。
 
-![アニメーション: 画面の右上に op-reason の窓が既定の英語で開き、最下行の右に言語の切り替え (English と 日本語 を並べた丸いスイッチ) が出る。画面の真ん中には 1Password の承認の画面 (素の箱で描いたもの) が出る。日本語 を押すと、窓はその場で日本語に変わる (日本語 が明るい側で太字になり、English が押せる側になる)。フォーカスは承認の画面のままで、選んだ言語は %LOCALAPPDATA%\op-reason\settings.json に残る。許可したあとの次の呼び出しは、窓が日本語で開く。](docs/images/readme-5-language.ja.svg)
+![アニメーション: 画面の右上に op-reason のウィンドウが既定の英語で開き、最下行の右に言語の切り替え (English と 日本語 を並べた丸いスイッチ) が出る。画面の真ん中には 1Password の承認の画面 (素の箱で描いたもの) が出る。日本語 を押すと、ウィンドウはその場で日本語に変わる (日本語 が明るい側で太字になり、English が押せる側になる)。フォーカスは承認の画面のままで、選んだ言語は %LOCALAPPDATA%\op-reason\settings.json に残る。許可したあとの次の呼び出しは、ウィンドウが日本語で開く。](docs/images/readme-5-language.ja.svg)
 
 ### 終了コード
 
@@ -291,14 +291,14 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 
 | 変数 | 意味 |
 | --- | --- |
-| `OPREASON_LANG` | `en` か `ja`: 窓で言語を選んでいない間の、文・窓・記録の表の言語 ([表示の言語](#表示の言語))。既定は英語 (`LANG` と Windows の表示の言語は見ません) |
+| `OPREASON_LANG` | `en` か `ja`: ウィンドウで言語を選んでいない間の、文・ウィンドウ・記録の表の言語 ([表示の言語](#表示の言語))。既定は英語 (`LANG` と Windows の表示の言語は見ません) |
 | `OPREASON_LOCK_WAIT` | ほかの呼び出しの承認待ちを待つ秒 (既定 90。Claude Code の Bash の既定の時間切れ 120 秒より短い) |
 | `OPREASON_OP_EXE` | `op.exe` のパス (既定は `PATH` の `op.exe`) |
 | `OPREASON_EXE` | WSL: `op-reason.exe` のパス (既定は `PATH` の `op-reason.exe`)。`launcher.ps1` はそのフォルダーから探します |
 | `OPREASON_RUNNER` | WSL: `auto` (既定。`op-reason.exe` を起こし、それが呼び出しを始めなかったときだけ `launcher.ps1`)・`exe` (launcher を使わない)・`launcher` (exe を使わない) |
 | `OPREASON_POWERSHELL` | WSL: launcher を起こす `powershell.exe` のコマンド (既定 `powershell.exe`) |
-| `OP_SERVICE_ACCOUNT_TOKEN`、`OP_CONNECT_HOST` と `OP_CONNECT_TOKEN` | service account か Connect: `op` はデスクトップアプリなしで走り (窓も画面も無し)、token を受け取ります。デスクトップの呼び出しには渡しません |
-| `HERDR_ENV`・`HERDR_WORKSPACE_ID`・`HERDR_PANE_ID` | [herdr](https://herdr.dev/) の中では、窓に workspace と pane を出します (任意) |
+| `OP_SERVICE_ACCOUNT_TOKEN`、`OP_CONNECT_HOST` と `OP_CONNECT_TOKEN` | service account か Connect: `op` はデスクトップアプリなしで走り (ウィンドウも画面も無し)、token を受け取ります。デスクトップの呼び出しには渡しません |
+| `HERDR_ENV`・`HERDR_WORKSPACE_ID`・`HERDR_PANE_ID` | [herdr](https://herdr.dev/) の中では、ウィンドウに workspace と pane を出します (任意) |
 | `OPREASON_SSH_REASON` | [SSH の中継](#ssh-の鍵-中継) を通す ssh の呼び出しの理由 (Windows の client と、WSL の `op-reason-ssh`) |
 | `OPREASON_SSH_EXE` | WSL: `op-reason-ssh` が起こす `ssh.exe` (既定は `PATH` の `ssh.exe`) |
 | `OPREASON_SSH_CALL` | `op-reason-ssh` が中継のために置く (WSL からの呼び出しの事実)。自分では置きません |
@@ -323,12 +323,12 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 
 | モード | どこで決めるか | 1Password の設定 |
 | --- | --- | --- |
-| `per-call` (既定) | op-reason の窓で、呼び出しごとに 1 回: **この呼び出しを許可**・**拒否**、端末で打った `ssh`・`git`・`scp`・`sftp`・`rsync`・`ansible` なら **このターミナルを 60 分許可** も。Windows の Claude Code の PowerShell は ssh ごとに 1 回: **この ssh を許可**・**この呼び出しを許可**・**拒否**。1Password は、ロックするまでに中継を 1 回承認するだけ | 「アプリケーションおよびターミナルセッション」(勧める)。「アプリケーション」でも動くが、中継と同じ端末のプログラムから 1Password に直につなぐ client を、1Password が確認しなくなる ([止められないもの](#止められないもの)) |
-| `show-only` | 署名のたびに 1Password の画面で。op-reason の窓は、その横に誰が何のためにを出す | 「リクエスト」 |
+| `per-call` (既定) | op-reason のウィンドウで、呼び出しごとに 1 回: **この呼び出しを許可**・**拒否**、端末で打った `ssh`・`git`・`scp`・`sftp`・`rsync`・`ansible` なら **このターミナルを 60 分許可** も。Windows の Claude Code の PowerShell は ssh ごとに 1 回: **この ssh を許可**・**この呼び出しを許可**・**拒否**。1Password は、ロックするまでに中継を 1 回承認するだけ | 「アプリケーションおよびターミナルセッション」(勧める)。「アプリケーション」でも動くが、中継と同じ端末のプログラムから 1Password に直につなぐ client を、1Password が確認しなくなる ([止められないもの](#止められないもの)) |
+| `show-only` | 署名のたびに 1Password の画面で。op-reason のウィンドウは、その横に誰が何のためにを出す | 「リクエスト」 |
 
 **呼び出し** は、起点の process・鍵・理由の組です。起点は、Claude Code の tool の呼び出し・端末で打ったコマンド (`git push`・
 `ansible-playbook`・`ssh`)・自分で ssh を起こすプログラムのどれかで、WSL では `op-reason-ssh` が Linux の側で見つけます。
-許可した呼び出しの後の署名は窓なしで通り、左上のトーストに出ます ([窓・トースト・通知](#窓トースト通知)。ansible の fork は
+許可した呼び出しの後の署名はウィンドウなしで通り、左上のトーストに出ます ([ウィンドウ・トースト・通知](#ウィンドウトースト通知)。ansible の fork は
 1 つの答えを待ちます)。拒否した呼び出しの後の署名はすぐに断ります。答えは、起点の process が終わるか (WSL の起点は時間切れだけ)、60 分たつか (`--time-limit`)、中継が止まるまで効き、
 メモリーにだけ置きます。ターミナルの答えが効くのは、その shell で後から打った ssh の仲間のコマンドで、動き続けるプログラム
 (端末のプログラム・ほかの AI エージェントのコマンドラインの道具) には効きません。リモートのホストから転送で戻ってきた依頼
@@ -337,11 +337,11 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 
 **Claude Code の PowerShell は ssh ごとに聞きます**
 ([設計](docs/superpowers/specs/2026-11-27-relay-process-tree-design.md))。スクリプトがコマンドラインに無いので、
-呼び出しがほかに何を動かすかを窓に出せないためです。**この ssh を許可** (最初のボタン) は、その ssh の process が終わるまで効きます。
-同じ呼び出しのほかの ssh は、それぞれの窓で聞きます。**この呼び出しを許可** は上のとおり呼び出しに効き、**拒否** は
+呼び出しがほかに何を動かすかをウィンドウに出せないためです。**この ssh を許可** (最初のボタン) は、その ssh の process が終わるまで効きます。
+同じ呼び出しのほかの ssh は、それぞれのウィンドウで聞きます。**この呼び出しを許可** は上のとおり呼び出しに効き、**拒否** は
 呼び出しを断ります。
 
-窓は一番上に理由を出し (無ければ同じ所に「理由なし」)、誰が呼んだかをチップで (Claude Code・人・プログラム。WSL からなら
+ウィンドウは一番上に理由を出し (無ければ同じ所に「理由なし」)、誰が呼んだかをチップで (Claude Code・人・プログラム。WSL からなら
 あわせてディストリビューションと herdr の workspace と pane。repository・branch・ディレクトリ)、続けて **プロセスの木** を
 出します。呼び手から ssh の process までを、親を上に、それぞれ PID とともに並べたものです。木は Claude Code (または
 あなたの shell、プログラム) から、呼び出しの起点 (**起点** の印) と間の process (4 つを超えると、先頭の 1 つと末尾の 2 つの
@@ -354,61 +354,61 @@ ssh の process まで続きます。コマンドの等幅の枠は、その字�
   下に出し、起点の段に「Claude Code の PowerShell」と添える
 - WSL の呼び出しは、`op-reason-ssh` が渡すもの (呼び手と起点)、続けて「… WSL の中は見えない」、そして `ssh.exe`
 
-聞く窓では、木の上の囲みで、ボタンごとに許可が効く範囲を示します: **この呼び出し** (起点から下)、端末で打ったコマンドなら
+聞くウィンドウでは、木の上の囲みで、ボタンごとに許可が効く範囲を示します: **この呼び出し** (起点から下)、端末で打ったコマンドなら
 **このターミナル** (shell から下)。PowerShell なら **この ssh** と **この呼び出し**。塗りのボタンの囲みは実線、枠だけのボタンの
 囲みは点線です。木の下に、署名の用途 (どのユーザーとしてのログインか、`git` のような SSHSIG の namespace か)・行き先と
 そのホストの鍵・1Password での鍵の名前を出します。帯で答えを待つ残り秒を、その横に許可がいつまで効くか (「許可は、この
 git push が終わるまで効きます (長くても 60 分)」。PowerShell なら「許可は、選んだ枠 (この ssh か、この呼び出し) が終わるまで
 効きます」) を出し、許可すると 1Password の画面が出ること (ふつうは画面の中央、出ないときは
 トレイから) を帯で示します。答えるのはクリック
-(ボタンの上で押して離す) だけです。窓はフォーカスを取らずに出て、既定のボタンもないので、ほかで打ったキーが窓に答えることは
-ありません。**許可するボタンを押すと、窓は前面に出ます。** 1Password が答えるまで
+(ボタンの上で押して離す) だけです。ウィンドウはフォーカスを取らずに出て、既定のボタンもないので、ほかで打ったキーがウィンドウに答えることは
+ありません。**許可するボタンを押すと、ウィンドウは前面に出ます。** 1Password が答えるまで
 (「SSH の鍵: 1Password が確認しています」) 前面にいて、1Password が確認の画面をすぐ出せるようにします
-([わけ](#起こし方))。答えが出たら、押す前に前面にいた窓へ前面を返します (その間にほかの窓が前面を取っていれば返しません)。
-前面の窓が中継を起こしたプログラム (端末のプログラム。1Password からはそれがもう前面に見えています) のものなら、窓は
+([わけ](#起こし方))。答えが出たら、押す前に前面にいたウィンドウへ前面を返します (その間にほかのウィンドウが前面を取っていれば返しません)。
+前面のウィンドウが中継を起こしたプログラム (端末のプログラム。1Password からはそれがもう前面に見えています) のものなら、ウィンドウは
 後ろのままです。**拒否** では前面に出ません。60 秒答えが無ければ、その署名を断り、何も覚えません。
 
-押した後、窓は 1Password の画面が出るかを見張ります
-([設計](docs/superpowers/specs/2026-11-26-prompt-guide-design.md))。1Password の窓が出たら (前面に、または新しく)、
+押した後、ウィンドウは 1Password の画面が出るかを見張ります
+([設計](docs/superpowers/specs/2026-11-26-prompt-guide-design.md))。1Password のウィンドウが出たら (前面に、または新しく)、
 「1Password の画面で承認してください」と、問いの略図を出します。2 秒たっても出なければ (1Password は依頼を裏のものと見ると、
-確認の画面をアイコンの後ろに伏せます。ロック中に一度起きました)、窓が光り、1Password が依頼を閉じるまでの残り秒 (約 60 秒)
-を数え、通知領域の横の小さな窓がトレイを指します: 1Password のアイコン (隠れていれば ^ の中) →「**SSHリクエストを待機中**」。
-この小窓はクリックを下へ通し、フォーカスを取らず、画面が出るか依頼が終われば消えます。署名の記録には、中継が見たこと
-(`prompt`: 窓が前面に出たか、画面や案内がいつ出たか) が残ります。
+確認の画面をアイコンの後ろに伏せます。ロック中に一度起きました)、ウィンドウが光り、1Password が依頼を閉じるまでの残り秒 (約 60 秒)
+を数え、通知領域の横の小さなウィンドウがトレイを指します: 1Password のアイコン (隠れていれば ^ の中) →「**SSHリクエストを待機中**」。
+この小さなウィンドウはクリックを下へ通し、フォーカスを取らず、画面が出るか依頼が終われば消えます。署名の記録には、中継が見たこと
+(`prompt`: ウィンドウが前面に出たか、画面や案内がいつ出たか) が残ります。
 
-> **per-call では決まりが変わります。** op-reason のほかの所では、決めるのは 1Password の画面で、op-reason の窓は事実を
-> 見せるだけです。per-call では op-reason の窓で決めます。1Password には呼び出しの区別が付かず、署名ごとに聞かせるのは
+> **per-call では決まりが変わります。** op-reason のほかの所では、決めるのは 1Password の画面で、op-reason のウィンドウは事実を
+> 見せるだけです。per-call では op-reason のウィンドウで決めます。1Password には呼び出しの区別が付かず、署名ごとに聞かせるのは
 > 使えないためです。show-only は前の決まりのままです。
 
-### 窓・トースト・通知
+### ウィンドウ・トースト・通知
 
 op-reason が画面に出すものは 4 つで、それぞれの場所に出ます
 ([設計](docs/superpowers/specs/2026-11-18-pass-toasts-design.md))。
 
 | もの | 場所 | 消えるとき |
 | --- | --- | --- |
-| op-reason の窓: 聞く (per-call)、または 1Password が確認している間に誰が・なぜを出す | 前面の窓のある画面の右上 | 依頼に答えが出たとき |
-| トースト: 窓を出さずに通った署名 (per-call) | その画面の左上 | その呼び出しの最後の署名から 4 秒後 |
-| トレイを指す小窓: 許可から 2 秒たっても 1Password の画面が出ない | タスクバーの通知領域の横 | 画面が出たか、依頼が終わったとき |
-| 窓に付く Windows の通知 | 右下 (Windows の通知) | 窓と一緒に。窓が答えを待ったまま時間切れになったときは残る |
+| op-reason のウィンドウ: 聞く (per-call)、または 1Password が確認している間に誰が・なぜを出す | 前面のウィンドウのある画面の右上 | 依頼に答えが出たとき |
+| トースト: ウィンドウを出さずに通った署名 (per-call) | その画面の左上 | その呼び出しの最後の署名から 4 秒後 |
+| トレイを指す小さなウィンドウ: 許可から 2 秒たっても 1Password の画面が出ない | タスクバーの通知領域の横 | 画面が出たか、依頼が終わったとき |
+| ウィンドウに付く Windows の通知 | 右下 (Windows の通知) | ウィンドウと一緒に。ウィンドウが答えを待ったまま時間切れになったときは残る |
 
-- **トースト**: 前の答え (**この呼び出しを許可**・**この ssh を許可**・**このターミナルを 60 分許可**) で通った署名は、op-reason の窓と同じ色
+- **トースト**: 前の答え (**この呼び出しを許可**・**この ssh を許可**・**このターミナルを 60 分許可**) で通った署名は、op-reason のウィンドウと同じ色
   (Windows のアプリのモードの暗い・明るい) のカードを 4 秒出して薄れて消えます。中身は `通過 · <呼び手>`、ssh のコマンドと接続先、通った訳 (この呼び出しの許可・この ssh の許可・ターミナルの許可) と
   理由です。同じ呼び出しの署名は 1 枚にまとめ、数 (×N) と最後の接続先を出して 4 秒を数え直します。ほかの呼び出しは
   1 枚ずつ一番上に入り、同時に 3 枚までです。4 枚目が来たら一番古いものをすぐ消し、消したカードはその最後の署名から
   4 秒まで 3 枚目の下の `+N` が数えます。カードは後ろの字がうっすら透ける濃さ 90% で出します。トーストはフォーカスを
-  取らず、クリックを下の窓へ通し、音を鳴らさず、通知センターにも入りません。Windows のアニメーション効果を切っていれば、
+  取らず、クリックを下のウィンドウへ通し、音を鳴らさず、通知センターにも入りません。Windows のアニメーション効果を切っていれば、
   ずれたり薄れたりせずに出て消えます。
-- **窓**は、作業している画面 (前面の窓のある画面。前面の窓が無ければ主画面) に出て、出た後は動きません。`op` の呼び出しの
-  窓も、`op-reason.exe` が出すものは同じです。PowerShell の launcher の窓は主画面の右上のままで、その通知も残ります。
-  どの窓もフォーカスを取らずに出ます。前面に出るのは中継の窓だけで、許可を押した後、1Password が答えるまでです。
-- **通知**は窓と一緒に消えるので、通知センターに溜まりません。per-call の窓が時間切れで閉じたときは、答えなかった依頼の
+- **ウィンドウ**は、作業している画面 (前面のウィンドウのある画面。前面のウィンドウが無ければ主画面) に出て、出た後は動きません。`op` の呼び出しの
+  ウィンドウも、`op-reason.exe` が出すものは同じです。PowerShell の launcher のウィンドウは主画面の右上のままで、その通知も残ります。
+  どのウィンドウもフォーカスを取らずに出ます。前面に出るのは中継のウィンドウだけで、許可を押した後、1Password が答えるまでです。
+- **通知**はウィンドウと一緒に消えるので、通知センターに溜まりません。per-call のウィンドウが時間切れで閉じたときは、答えなかった依頼の
   印として残ります。1 回だけの知らせ (1Password が確認しなかった・1Password が答えなかった・中継に親の process が無い) は
   残ります。
 
-![アニメーション。Windows の画面で、窓を出さずに通った署名は、左上に op-reason の窓と同じ暗い色の小さなカード (トースト) を後ろの字がうっすら透ける濃さ 90% で出す: 通過 · 人、ssh のコマンドと接続先、ターミナルの許可 · 理由なし。4 秒で薄れて消える。ansible の 1 回の実行は同じ呼び出しで 8 回署名し、1 枚のカードが数 (×2 … ×8) と最後のホストを出し、署名のたびに光る。ほかの 3 つの呼び出しはそれぞれ一番上にカードを入れてほかを下へずらし、4 枚目と 5 枚目は一番古いものをすぐ消す。消したカードは、その最後の署名から 4 秒まで 3 枚目の下の +N が数える (+1、+2)。どのカードも最後の署名から 4 秒で薄れて消える。最後に、新しい呼び出しが右上の op-reason の窓で聞き (Claude Code から ssh.exe までのプロセスの木を出し、起点の段に起点のコマンドの枠と「この呼び出し」の囲みを付け、答えを待つ残り秒が減っていく)、右下に Windows の通知が出て、その間に左上には別のトーストが出る。この呼び出しを許可 を押すと窓と通知が一緒に消え、その呼び出しの続きの署名は左上の 1 枚のトースト (×3) に出る。](docs/images/readme-6-relay-screens.ja.svg)
+![アニメーション。Windows の画面で、ウィンドウを出さずに通った署名は、左上に op-reason のウィンドウと同じ暗い色の小さなカード (トースト) を後ろの字がうっすら透ける濃さ 90% で出す: 通過 · 人、ssh のコマンドと接続先、ターミナルの許可 · 理由なし。4 秒で薄れて消える。ansible の 1 回の実行は同じ呼び出しで 8 回署名し、1 枚のカードが数 (×2 … ×8) と最後のホストを出し、署名のたびに光る。ほかの 3 つの呼び出しはそれぞれ一番上にカードを入れてほかを下へずらし、4 枚目と 5 枚目は一番古いものをすぐ消す。消したカードは、その最後の署名から 4 秒まで 3 枚目の下の +N が数える (+1、+2)。どのカードも最後の署名から 4 秒で薄れて消える。最後に、新しい呼び出しが右上の op-reason のウィンドウで聞き (Claude Code から ssh.exe までのプロセスの木を出し、起点の段に起点のコマンドの枠と「この呼び出し」の囲みを付け、答えを待つ残り秒が減っていく)、右下に Windows の通知が出て、その間に左上には別のトーストが出る。この呼び出しを許可 を押すとウィンドウと通知が一緒に消え、その呼び出しの続きの署名は左上の 1 枚のトースト (×3) に出る。](docs/images/readme-6-relay-screens.ja.svg)
 
-🌐 [HTML 版: SSH の中継の窓・トースト・通知](docs/html/relay-screens.html#ja)
+🌐 [HTML 版: SSH の中継のウィンドウ・トースト・通知](docs/html/relay-screens.html#ja)
 
 ### 起こし方
 
@@ -423,22 +423,22 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   がこの形のタスク (op-reason 自身のもの) を作って中継を起こします ([設定](#設定))。以下はその形です。タスクが既に実行中の場合の規則は
   **新しいインスタンスを開始しない** (既定。`-MultipleInstances IgnoreNew`) のままにします:「既存のインスタンスの停止」では
   中継が 1 分ごとに止められて起こし直され、中継が動いている間に起こした 2 つ目はすぐに終了コード 1 で終わって、タスクは
-  それを最後の結果に出します。Windows 11 24H2 以降 (と Windows Server 2025) では、タスクが起こした中継はコンソールの窓を
+  それを最後の結果に出します。Windows 11 24H2 以降 (と Windows Server 2025) では、タスクが起こした中継はコンソールウィンドウを
   出しません: `op-reason.exe` は、受け継ぐコンソール (端末のもの) が無ければコンソールを作らないよう Windows に求めます。
   それより前の Windows は中継にコンソールを作り、中継がそれを手放すまで一瞬だけ見えます。
 - **1Password が確認の画面を出すのは、求めたアプリが前面に見えている間だけです。** そうでないと、画面をタスクバーの右の
   アイコンに伏せ (アイコンに点が付き、メニューに **SSHリクエストを待機中** が出ます)、約 60 秒で依頼を閉じます。そのアプリは、
   端末のプログラムで起こした中継なら端末のプログラム、タスクから起こした中継 (親の process が終わった中継も) なら中継そのもの
-  (op-reason) です。そのため per-call では、許可を押したときに op-reason の窓が前面に出て、1Password の画面がすぐ出ます
+  (op-reason) です。そのため per-call では、許可を押したときに op-reason のウィンドウが前面に出て、1Password の画面がすぐ出ます
   (名前は op-reason。1Password は、ロックするまでに中継の 1 回の起動ごとに 1 回承認します)。show-only のときと、前の答えで
-  通した依頼に 1Password が確認するとき (ロックの解除など) は、だれも押していないので、アイコンから開きます。op-reason の窓
+  通した依頼に 1Password が確認するとき (ロックの解除など) は、だれも押していないので、アイコンから開きます。op-reason のウィンドウ
   「1Password が確認しています」の最後の行にもそう出ます ([設計](docs/superpowers/specs/2026-11-22-front-after-allow-design.md))。
   中継は、親が無いとき・終わったときに toast と記録でそう知らせます。
 - 中継はログオン セッションに 1 つです。option: `--mode per-call|show-only`・`--pipe <名前>`・`--upstream <名前>`・
-  `--time-limit <数>[s|m|h]` (既定 60m、24h まで)・`--answer-wait <数>[s|m]` (窓がクリックを待つ長さ。既定 60s、60m まで)。
+  `--time-limit <数>[s|m|h]` (既定 60m、24h まで)・`--answer-wait <数>[s|m]` (ウィンドウがクリックを待つ長さ。既定 60s、60m まで)。
   option が無ければ、中継はこれらの値を `settings.json` から取ります ([設定](#設定))。op-reason のタスクは
   `--task <タスクの名前>` も渡し、中継はそれを `relay.json` に書きます (`op-reason --settings` が自分の中継と分かるように)。
-- 窓を出している間、中継は op-reason の lock を持ちます。中継の窓と 1Password の画面は、`op` の呼び出しのものと混ざらずに
+- ウィンドウを出している間、中継は op-reason の lock を持ちます。中継のウィンドウと 1Password の画面は、`op` の呼び出しのものと混ざらずに
   組で出ます。
 
 ### ssh を中継へ向ける
@@ -478,7 +478,7 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   (「アプリケーションおよびターミナルセッション」なら、アプリとターミナルセッションの組) からの依頼で、1Password がアプリと
   見るのは client ではなく、それを動かしている端末のプログラムです。そのため「アプリケーション」では、中継を承認したあと、
   中継と同じ端末のプログラムから直につなぐ client は確認なしに通ります。「アプリケーションおよびターミナルセッション」なら、
-  別のターミナルセッションの client には確認が出ます。**op-reason の窓が出ていない 1Password の SSH の確認が、その印です。**
+  別のターミナルセッションの client には確認が出ます。**op-reason のウィンドウが出ていない 1Password の SSH の確認が、その印です。**
 - ほかの AI エージェントのコマンドラインの道具は、人 (端末で打った) かプログラムとして見えます。見分けるのは Claude Code の
   tool の呼び出しだけです。その依頼もクリックを待ち、ターミナルの答えは効きません。
 - WSL からの呼び出しは、`ssh.exe` の親 (`wsl.exe`・`wslhost.exe`・`C:\Windows\System32\bash.exe`) で見分けます。
@@ -494,7 +494,7 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
 に置く) と、Windows・タスク スケジューラー・Claude Code がほかの所から読むもの (中継のタスク・動いている中継・skill の
 ファイル) です。どの設定にも同じ 3 つの操作があります: `get` が今の値を読み、`set` がそうし (打ち直しても何も変わりません)、
 `check` が望む値と今の値を比べます。後ろに何も付けなければ、同じことをボタンでする
-[設定の窓](#窓スタートメニューアイコン) を開きます。設計: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md) (英語)。
+[設定ウィンドウ](#ウィンドウスタートメニューアイコン) を開きます。設計: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md) (英語)。
 
 | 設定 | 値 (既定) | 置き場 |
 | --- | --- | --- |
@@ -528,7 +528,7 @@ op-reason --settings set skill.windows on          # Claude Code が見つける
   あなたの権限で動き、隠してあります (タスク スケジューラーの **表示 → 隠しタスクの表示** で見えます)。中継は起きるときに
   `settings.json` からモードと時間を読みます。値が変わると `set` が op-reason の中継を起こし直します (1Password はもう一度
   尋ね、覚えた答えは忘れます)。**`relay stop`** はタスクを無効にして中継を止めます。`relay start` まで、ログオンし直しても
-  止まったままです。止める・起こし直すときは先に op-reason の lock を取ります: 中継の窓が開いている間や、呼び出しが
+  止まったままです。止める・起こし直すときは先に op-reason の lock を取ります: 中継のウィンドウが開いている間や、呼び出しが
   1Password を待っている間は断り、1Password に渡った依頼には終わるまで 25 秒まで待ちます。
 - ほかのタスクや端末が起こした中継は、出すだけで止めません。それが動いている間は、`set relay.autostart on` が op-reason の
   タスクを無効で作ります (それが止まってから `relay start`)。
@@ -541,28 +541,28 @@ op-reason --settings set skill.windows on          # Claude Code が見つける
 - 変えたことはすべて、打った人とともにログに残ります (`op-reason --log`)。エージェントには、ユーザーに頼まれたときだけ
   設定を変えるよう伝えてあります。`op` と同じく、あなたのアカウントのプログラムは変えられてしまいます。
 
-### 窓・スタートメニュー・アイコン
+### ウィンドウ・スタートメニュー・アイコン
 
-後ろに何も付けない `op-reason --settings` と、`op-reason.exe` のダブルクリックは、設定の窓を開いてすぐに戻ります
-(窓はログオンごとに 1 つで、もう一度起こすと前に出ます)。窓は `lang` の言語で話し、言語を変えるとすぐに切り替わります:
+後ろに何も付けない `op-reason --settings` と、`op-reason.exe` のダブルクリックは、設定ウィンドウを開いてすぐに戻ります
+(ウィンドウはログオンごとに 1 つで、もう一度起こすと前に出ます)。ウィンドウは `lang` の言語で話し、言語を変えるとすぐに切り替わります:
 
 - **SSH の中継**: 中継が動いているか・その process・モード・誰が起こしたかを 1 行で出します。op-reason が手を出せない
   とき (ほかのタスクが起こした中継など) は **起こす**・**止める**・**起こし直す** が灰色になります。チェックボックスは
   `relay.autostart` と `relay.tray-icon` です。モードと時間は変えたときに書き、中継が次に起きるときに効きます:
   **適用** が問いの後に op-reason の中継をその値で起こし直します (1Password がもう一度尋ね、覚えた答えは忘れます)。
 - **AI エージェント向けの skill**: 置き場とその状態です。**置く・更新する**・**消す**・**確かめる**・**フォルダを足す…**。
-  動いていない WSL の distro は窓を開いたときには見に行きません。その行で操作すると、それで起こします。
+  動いていない WSL の distro はウィンドウを開いたときには見に行きません。その行で操作すると、それで起こします。
 - **スタートメニューと記録**: `start-menu`・記録のフォルダ (**開く**)・リンクのために覚えたアカウント (**忘れる**)。
-- どの操作もコマンドラインと同じ層を通り (`set`。`settings.json` に置く値は、中継を起こし直さずに書きます)、窓とは別の
+- どの操作もコマンドラインと同じ層を通り (`set`。`settings.json` に置く値は、中継を起こし直さずに書きます)、ウィンドウとは別の
   thread で動き、`from: window` として記録に残ります。
 
-`set start-menu on` はスタートメニューに **op-reason** を出し、Windows の検索で窓を見つけられるようにします:
+`set start-menu on` はスタートメニューに **op-reason** を出し、Windows の検索でウィンドウを見つけられるようにします:
 `op-reason.lnk` がこの `op-reason.exe` を `--settings` 付きで起こします (Windows 11 24H2 より前は、コンソールが
 タスクバーに一瞬だけ出ます)。exe を
 動かしたら、`set start-menu on` がショートカットを作り直します。同じ名前でも op-reason のものでないショートカットには触りません。
 
 中継は動いている間、通知領域に鍵のアイコンを出します (Windows 11 は新しいアイコンを `^` の中に入れます。タスクバーへ
-ドラッグすると常に見えます)。クリックで設定の窓が開きます。メニューは中継の行を出し、設定や記録のフォルダを開き、
+ドラッグすると常に見えます)。クリックで設定ウィンドウが開きます。メニューは中継の行を出し、設定や記録のフォルダを開き、
 op-reason の中継を起こし直し・止め (op-reason のタスクが起こしたのでない中継では灰色)、アイコンを隠します
 (`relay.tray-icon off`)。メニューの操作は `op-reason.exe --settings …` を別の process で起こし、`from: tray` として記録に残ります。
 
@@ -580,15 +580,15 @@ op-reason の中継を起こし直し・止め (op-reason のタスクが起こ�
   `op --reason "…" item edit <項目の ID> --vault <vault> 'notesPlain=…' </dev/null >/dev/null`。0.9.0 までは op に
   pipe が渡り、`op item edit` が承認の後に `invalid JSON provided` で落ちました
   ([設計](docs/superpowers/specs/2026-12-04-op-stdin-design.md))。
-- **長く動く `op run`。** lock と窓は `op` が終わるまで残ります。server を `op run` で起こさず、値を解いたら `op` を終わらせて
+- **長く動く `op run`。** lock とウィンドウは `op` が終わるまで残ります。server を `op run` で起こさず、値を解いたら `op` を終わらせて
   ください。
-- **呼び出しを止める道具。** 承認の画面が出ている間に道具が `op-reason` を止めると (コマンドの時間切れなど)、窓が消えて
+- **呼び出しを止める道具。** 承認の画面が出ている間に道具が `op-reason` を止めると (コマンドの時間切れなど)、ウィンドウが消えて
   画面だけが残ることがあります。拒否してください。許可してしまったら 1Password をロックしてください (承認は、終わった
   プロセスに付いたまま 1Password の 10 分の期限まで残ります)。`op-reason.exe` そのものが止められたときは、`op.exe` と
   その画面も一緒に終わります (Job Object)。WSL から止めたときにそれが `op-reason.exe` へどう届くかは、まだ手で確かめていま
   せん ([docs/manual-verification.ja.md](docs/manual-verification.ja.md))。
 - **共有の承認。** op-reason は各呼び出しの前と後に、WSL から直に `op.exe whoami` を打ちます。通れば、どの端末からも使える
-  承認がある (窓の出ていない画面を許可したか、道具が `op.exe` を直に打った) ので、sign out して記録し、通知を出します。
+  承認がある (ウィンドウの出ていない画面を許可したか、道具が `op.exe` を直に打った) ので、sign out して記録し、通知を出します。
 - **Windows の Ctrl+C**: `op-reason.exe` は `op` を止め、sign out し、`中断` と記録して 130 で終わります。PowerShell の入口
   では、Ctrl+C で止めた呼び出しは、PowerShell が入口の後始末を走らせれば `中断` (終了コード 130) として記録します。
   PowerShell のプロセス自身の終了コードは PowerShell が決めます。
@@ -612,17 +612,17 @@ python3 docs/images/make_readme_svgs.py      # README の動く図 (docs/images/
 ```
 
 - README の動く図は `docs/images/make_readme_svgs.py` (標準ライブラリだけの Python) で作ります。文言や配置を
-  直すときは SVG ではなく script を直し、devShell の中で流して作り直してください。図の文は op-reason の文 (窓・断り・
-  記録の表・中継の窓とトースト) の写しです。CI が流す `--check` は、SVG が script の出力と違うときと、写した文や時間が
+  直すときは SVG ではなく script を直し、devShell の中で流して作り直してください。図の文は op-reason の文 (ウィンドウ・断り・
+  記録の表・中継のウィンドウとトースト) の写しです。CI が流す `--check` は、SVG が script の出力と違うときと、写した文や時間が
   Rust のソースか中継のトーストの HTML 版 (`docs/html/relay-screens.html`) から消えたときに落ちます。
 - 本物の 1Password で確かめる手順: [docs/manual-verification.ja.md](docs/manual-verification.ja.md)
 - 設計: [docs/superpowers/specs/2026-11-15-op-reason-design.md](docs/superpowers/specs/2026-11-15-op-reason-design.md) (英語)。
   `op-reason.exe` は [docs/superpowers/specs/2026-11-15-windows-exe-design.md](docs/superpowers/specs/2026-11-15-windows-exe-design.md) (英語)、
   WSL からの呼び出しを exe に通す形は [docs/superpowers/specs/2026-11-15-wsl-through-exe-design.md](docs/superpowers/specs/2026-11-15-wsl-through-exe-design.md) (英語)、
-  窓の表示の言語は [docs/superpowers/specs/2026-11-15-language-toggle-design.md](docs/superpowers/specs/2026-11-15-language-toggle-design.md) (英語)、
+  ウィンドウの表示の言語は [docs/superpowers/specs/2026-11-15-language-toggle-design.md](docs/superpowers/specs/2026-11-15-language-toggle-design.md) (英語)、
   SSH の中継は [docs/superpowers/specs/2026-11-17-ssh-relay-design.md](docs/superpowers/specs/2026-11-17-ssh-relay-design.md) (英語)、
-  中継のトースト・窓の出る画面・通知は [docs/superpowers/specs/2026-11-18-pass-toasts-design.md](docs/superpowers/specs/2026-11-18-pass-toasts-design.md) (英語)、
-  許可の後に前面に出る中継の窓と、伏せた画面の待つ所は [docs/superpowers/specs/2026-11-22-front-after-allow-design.md](docs/superpowers/specs/2026-11-22-front-after-allow-design.md) (英語)、
+  中継のトースト・ウィンドウの出る画面・通知は [docs/superpowers/specs/2026-11-18-pass-toasts-design.md](docs/superpowers/specs/2026-11-18-pass-toasts-design.md) (英語)、
+  許可の後に前面に出る中継のウィンドウと、伏せた画面の待つ所は [docs/superpowers/specs/2026-11-22-front-after-allow-design.md](docs/superpowers/specs/2026-11-22-front-after-allow-design.md) (英語)、
   設定は [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md) (英語)
 - 版ごとに変わったこと: [CHANGELOG.md](CHANGELOG.md) (英語)
 - どこに何があるか: [docs/README.md](docs/README.md)

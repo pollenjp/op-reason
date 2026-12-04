@@ -1138,7 +1138,7 @@ OPREASON_LANG='' LC_ALL=ja_JP.UTF-8 LANG=ja_JP.UTF-8 run_op localeja item get a
 detail="rc=${rc} err=$(cat "${work}/localeja.err")"
 check "LANG and LC_ALL alone no longer choose Japanese" grep -q 'There is no reason (--reason)' "${work}/localeja.err"
 reset
-FAKE_CHOSEN='"en"' run_op chosen1 --reason "窓で English を選んだ" item get a
+FAKE_CHOSEN='"en"' run_op chosen1 --reason "ウィンドウで English を選んだ" item get a
 first_lang=$(payload_field '.lang')
 copied=$(cat "${copy}" 2>/dev/null)
 run_op chosen2 item get a

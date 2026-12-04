@@ -88,7 +88,7 @@ fn labels(lang: Lang) -> Labels {
             forwarded: " (転送)",
             running: "実行中か中断",
             refused: "断った",
-            no_window: " (窓なし)",
+            no_window: " (ウィンドウなし)",
             lock_skipped: " (lock を待たず)",
             fallback: " (回避経路)",
             cleared: "共有の承認を消した",
@@ -146,7 +146,7 @@ fn ssh_result_label(lang: Lang, result: &str) -> String {
         (Lang::Ja, "passed") => "通過",
         (Lang::Ja, "denied") => "拒否",
         (Lang::Ja, "timeout") => "時間切れ",
-        (Lang::Ja, "dismissed") => "窓を閉じた",
+        (Lang::Ja, "dismissed") => "ウィンドウを閉じた",
         (Lang::Ja, "gone") => "呼び手が去った",
         (Lang::Ja, "failed") => "1Password で失敗",
         (Lang::Ja, "no-answer") => "1Password が答えない",
@@ -154,7 +154,7 @@ fn ssh_result_label(lang: Lang, result: &str) -> String {
         (Lang::Ja, "lock-timeout") => "承認待ちが終わらない",
         (Lang::Ja, "signed") => "署名",
         (Lang::Ja, "malformed") => "壊れた依頼",
-        (Lang::Ja, "no-window") => "窓を出せなかった",
+        (Lang::Ja, "no-window") => "ウィンドウを出せなかった",
         _ => return format!("SSH {result}"),
     };
     format!("SSH {label}")
@@ -179,8 +179,12 @@ fn relay_label(lang: Lang, what: &str, mode: &str, detail: &str) -> String {
         (Lang::Ja, "no-prompt") => format!("SSH: 1Password が確認しなかった ({mode})"),
         (Lang::Ja, "no-parent") => "SSH の中継に親の process が無い".to_string(),
         (Lang::Ja, "parent-ended") => "SSH の中継の親の process が終わった".to_string(),
-        (Lang::Ja, "window-stuck") => format!("SSH: op-reason の窓が止まっている ({detail})"),
-        (Lang::Ja, "window-unstuck") => format!("SSH: op-reason の窓が動き出した ({detail})"),
+        (Lang::Ja, "window-stuck") => {
+            format!("SSH: op-reason のウィンドウが止まっている ({detail})")
+        }
+        (Lang::Ja, "window-unstuck") => {
+            format!("SSH: op-reason のウィンドウが動き出した ({detail})")
+        }
         (Lang::Ja, "stop") if detail.is_empty() => {
             "SSH の中継を op-reason --settings が止めた".to_string()
         }
@@ -854,7 +858,7 @@ mod tests {
         assert_eq!(ssh_result_label(Lang::En, "no-window"), "SSH no window");
         assert_eq!(
             ssh_result_label(Lang::Ja, "no-window"),
-            "SSH 窓を出せなかった"
+            "SSH ウィンドウを出せなかった"
         );
         let json = view(&dir, Lang::En, &["--all", "--json"]);
         assert_eq!(json.len(), 5);
@@ -901,7 +905,7 @@ mod tests {
         );
         assert_eq!(
             relay_label(Lang::Ja, "window-stuck", "per-call", "show"),
-            "SSH: op-reason の窓が止まっている (show)"
+            "SSH: op-reason のウィンドウが止まっている (show)"
         );
         assert_eq!(
             relay_label(Lang::En, "start", "per-call", ""),

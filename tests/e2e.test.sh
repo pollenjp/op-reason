@@ -227,7 +227,7 @@ settings_file=${HOME}/.local/share/op-reason/settings.json
 mkdir -p "$(dirname "${settings_file}")"
 printf '%s' '{"v":1,"lang":"en"}' >"${settings_file}"
 export OPREASON_LANG=ja
-run_op chosen --reason "窓で English を選んである" item get x
+run_op chosen --reason "ウィンドウで English を選んである" item get x
 copied=$(cat "${XDG_STATE_HOME}/op-reason/lang.json" 2>/dev/null)
 run_op chosen-refused item get x
 if [[ ${copied} == '{"v":1,"lang":"en"}' && $(<"${work}/chosen-refused.err") == *"There is no reason (--reason)"* ]]; then

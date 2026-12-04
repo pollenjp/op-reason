@@ -50,7 +50,7 @@ op-reason {version} is unofficial: it is not made or supported by 1Password.
 
 この op は、呼ぶ理由を必須にした 1Password CLI の wrapper (op-reason) です。
 呼び出しごとに Windows で新しい op-reason.exe を起こして op.exe を起こさせ、
-1Password の承認をその 1 回に閉じます。理由は、承認の画面と一緒に出る窓と、
+1Password の承認をその 1 回に閉じます。理由は、承認の画面と一緒に出るウィンドウと、
 記録 (op-reason-log) に残ります。
 
 理由 (--reason)
@@ -76,7 +76,7 @@ wrapper の option (最初の引数のときだけ)
 
 AI エージェントは、最初に `op-reason --skill` を打って呼び方を読んでください。
 
-op-reason の窓が出ていない 1Password CLI の承認の画面は、拒否してください。
+op-reason のウィンドウが出ていない 1Password CLI の承認の画面は、拒否してください。
 op-reason {version} は非公式の道具です (1Password の製品ではありません)。
 "#
         ),
@@ -96,7 +96,7 @@ pub fn usage_short(lang: Lang) -> String {
 "#
         .to_string(),
         Lang::Ja => r#"使い方: op --reason "<なぜ op を呼ぶか>" <op の引数…>
-  この op は、呼ぶ理由を必須にした wrapper (op-reason) です。理由は 1Password の承認の画面と一緒に出る窓と、
+  この op は、呼ぶ理由を必須にした wrapper (op-reason) です。理由は 1Password の承認の画面と一緒に出るウィンドウと、
   記録 (op-reason-log) に残ります。何のために何を読む・書くかを 1 文で書いてください。
   例: op --reason "infra の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token"
   理由なしで通るのは --version と help (--help・-h・help) だけです。詳しい使い方は引数なしの op で出ます。
@@ -378,7 +378,7 @@ pub fn lock_timeout(lang: Lang, secs: u64, holder: &str) -> Vec<String> {
         Lang::Ja => vec![
             format!("ほかの op の承認待ちが {secs} 秒たっても終わらないので、打たずに終えます。"),
             format!("待たせている呼び出し: {holder}"),
-            "その承認の画面に応えてから (窓の出ていない画面なら拒否してから)、打ち直してください。".into(),
+            "その承認の画面に応えてから (ウィンドウの出ていない画面なら拒否してから)、打ち直してください。".into(),
         ],
     }
 }
@@ -395,7 +395,7 @@ pub fn mutex_timeout(lang: Lang, holder: &str) -> Vec<String> {
         Lang::Ja => vec![
             "ほかの op-reason の呼び出し (Windows か WSL) の承認待ちが終わらないので、打たずに終えました。".into(),
             format!("待たせている呼び出し: {holder}"),
-            "その承認の画面に応えてから (窓の出ていない画面なら拒否してから)、打ち直してください。".into(),
+            "その承認の画面に応えてから (ウィンドウの出ていない画面なら拒否してから)、打ち直してください。".into(),
         ],
     }
 }
@@ -450,7 +450,7 @@ pub fn shared_notice(lang: Lang, when: &str, cleared: bool) -> (String, String) 
                 (
                     "共有の 1Password CLI の承認を消しました".into(),
                     format!(
-                        "WSL のどの pane からも使える承認が残っていたので、op.exe signout --all で消しました ({when_desc})。窓の出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。"
+                        "WSL のどの pane からも使える承認が残っていたので、op.exe signout --all で消しました ({when_desc})。ウィンドウの出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。"
                     ),
                 )
             } else {

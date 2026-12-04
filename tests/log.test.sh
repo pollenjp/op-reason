@@ -17,7 +17,7 @@
 #     - start and end merge into one row with the result (許可・拒否・時間切れ・成功) and the seconds; a service account
 #       call is "成功 (SA)"
 #     - a start without an end is "実行中か中断"; refused rows are "断った (理由なし)" / "断った (始める前に止められた)";
-#       shared-approval rows are "共有の承認を消した"; a desktop call whose window failed gets "(窓なし)"; a call that
+#       shared-approval rows are "共有の承認を消した"; a desktop call whose window failed gets "(ウィンドウなし)"; a call that
 #       skipped the lock gets "(lock を待たず)"
 #     - the caller is Claude / 人 with the herdr label and pane; the reason stays Japanese; the command starts with op
 #     - the time is HH:MM:SS today and MM/DD HH:MM:SS on other days; lines that are not JSON (also a broken last line)
@@ -73,7 +73,7 @@ human='{type: "human", claude_pid: null, herdr: null, cwd: "/w", repo: null, bra
   echo 'not json'
   rec "{v: 1, id: \"d\", event: \"refused\", epoch: (\$now - 200), why: \"no-reason\", caller: ${claude}, reason: \"\", args: [\"item\", \"get\", \"y\"]}"
   rec '{v: 1, id: "e", event: "shared-approval", epoch: ($now - 100), when: "end", cleared: true}'
-  rec "{v: 1, id: \"h\", event: \"start\", epoch: (\$now - 60), kind: \"desktop\", caller: ${human}, reason: \"窓が出ない\", args: [\"whoami\"]}"
+  rec "{v: 1, id: \"h\", event: \"start\", epoch: (\$now - 60), kind: \"desktop\", caller: ${human}, reason: \"ウィンドウが出ない\", args: [\"whoami\"]}"
   rec '{v: 1, id: "h", event: "end", epoch: ($now - 55), result: "approved", exit: 0, seconds: 5, window: "failed: no WPF"}'
   rec "{v: 1, id: \"k\", event: \"refused\", epoch: (\$now - 50), why: \"interrupted\", caller: ${human}, reason: \"止めた2\", args: [\"read\", \"x\"]}"
   rec "{v: 1, id: \"g\", event: \"start\", epoch: (\$now - 120), kind: \"service-account\", caller: ${human}, reason: \"CI\", args: [\"read\", \"op://v/i/f\"]}"
@@ -142,10 +142,10 @@ if [[ $(row default 止めた) == *実行中か中断* && $(row default "op item
 else
   ng "a start without an end is 実行中か中断; refused and shared-approval rows too" "$(cat "${work}/default.out")"
 fi
-if [[ $(row default 窓が出ない) == *"許可 (窓なし)"* && $(row default 止めた2) == *"断った (始める前に止められた)"* ]]; then
-  ok "(窓なし) for a failed window; a name for refused-before-start"
+if [[ $(row default ウィンドウが出ない) == *"許可 (ウィンドウなし)"* && $(row default 止めた2) == *"断った (始める前に止められた)"* ]]; then
+  ok "(ウィンドウなし) for a failed window; a name for refused-before-start"
 else
-  ng "(窓なし) for a failed window; a name for refused-before-start" "$(cat "${work}/default.out")"
+  ng "(ウィンドウなし) for a failed window; a name for refused-before-start" "$(cat "${work}/default.out")"
 fi
 if [[ $(row default パイプの前) == *"許可 (lock を待たず)"* && $(row default 設定を読む) != *"lock を待たず"* ]]; then
   ok "(lock を待たず) for a call that skipped the lock"
@@ -230,7 +230,7 @@ OPREASON_LANG=en run en
 en_out=$(<"${work}/en.out")
 if [[ $(head -n 1 "${work}/en.out") == Time* && $(row en 設定を読む) == *approved* &&
 $(row en "op item get y") == *"refused (no reason)"* && $(row en 止めた) == *"running or interrupted"* &&
-$(row en CI) == *"ok (SA)"* && $(row en 窓が出ない) == *"approved (no window)"* &&
+$(row en CI) == *"ok (SA)"* && $(row en ウィンドウが出ない) == *"approved (no window)"* &&
 $(row en "Claude 作業 1") == *Claude* ]]; then
   ok "English headers, results and refusals"
 else
