@@ -46,6 +46,8 @@
 #     no block without references
 #   stderr scan: op's stderr reaches the launcher's stderr; a denial or a timeout from op's [ERROR] lines is reported in
 #     status.stderrMatch (a child's "Connection timed out" is not); stdin and stdout stay binary-safe
+#   stdin null (design 2026-12-04-op-stdin-design.md): op reads nothing of the launcher's stdin (stderr inherit and
+#     scan); stdin inherit: op gets it
 #   The named mutex Local\op-reason (.NET supports named mutexes on Linux too): a call takes it (status lock held) and
 #     removes its holder.json; while another process holds it, a call waits lockWait seconds, says so once on stderr and
 #     exits 75 (status lock timeout, error lock-timeout, the holder from holder.json); a lock-skipped call runs anyway
@@ -107,7 +109,7 @@ exit "${FAKE_RC:-0}"
 EOF
 
 # payload <mode> <op> <arg>...: the payload JSON (args64: UTF-8 then base64 per argument). FACTS (JSON) and LANG_CODE
-# change the facts and the language.
+# change the facts and the language; STDIN_MODE sets stdin.
 payload() {
   local mode=$1 op=$2 a
   shift 2
@@ -117,9 +119,10 @@ payload() {
   done
   jq -cn --arg mode "${mode}" --arg op "${op}" --arg status "${work}/status.json" --arg lang "${LANG_CODE:-ja}" \
     --argjson facts "${FACTS:-null}" --arg lock "${LOCK_MODE:-held}" --argjson wait "${LOCK_WAIT:-90}" \
-    --arg stderr "${STDERR_MODE:-inherit}" \
+    --arg stderr "${STDERR_MODE:-inherit}" --arg stdin "${STDIN_MODE:-}" \
     '{v: 1, mode: $mode, op: $op, status: $status, lang: $lang, lock: $lock, lockWait: $wait, stderr: $stderr,
-      args64: $ARGS.positional} + (if $facts == null then {} else {facts: $facts} end)' --args -- "${enc[@]}"
+      args64: $ARGS.positional} + (if $facts == null then {} else {facts: $facts} end)
+      + (if $stdin == "" then {} else {stdin: $stdin} end)' --args -- "${enc[@]}"
 }
 
 # run <name> <payload>: runs the launcher with -File. stdin from stdin_file (default /dev/null); stdout and stderr to
@@ -416,6 +419,23 @@ STDERR_MODE=scan run scan-bin "$(STDERR_MODE=scan payload desktop "${fake_op}" i
 stdin_file=""
 detail="in=$(stat -c %s "${in_bin}") out=$(stat -c %s "${work}/scan-bin.out")"
 check "scan: stdin and stdout stay binary-safe" cmp -s "${in_bin}" "${work}/scan-bin.out"
+
+echo "== stdin null (design 2026-12-04-op-stdin-design.md)"
+# On Windows op.exe gets NUL (tests/windows/launcher.test.ps1 checks the handle); here op reads nothing
+stdin_file=${in_bin}
+STDIN_MODE=null run stdin-null "$(STDIN_MODE=null payload service "${fake_op}" item edit x notesPlain=a)"
+null_rc=${rc} null_out=$(stat -c %s "${work}/stdin-null.out")
+STDIN_MODE=null STDERR_MODE=scan run stdin-null-scan "$(STDIN_MODE=null STDERR_MODE=scan payload service "${fake_op}" item edit x)"
+scan_rc=${rc} scan_out=$(stat -c %s "${work}/stdin-null-scan.out")
+STDIN_MODE=inherit run stdin-inherit "$(STDIN_MODE=inherit payload service "${fake_op}" item get -)"
+stdin_file=""
+detail="rc=${null_rc},${scan_rc} out=${null_out},${scan_out} inherit=$(stat -c %s "${work}/stdin-inherit.out")"
+if [[ ${null_rc} == 0 && ${scan_rc} == 0 && ${null_out} == 0 && ${scan_out} == 0 ]] \
+  && cmp -s "${in_bin}" "${work}/stdin-inherit.out"; then
+  ok "stdin null: op reads nothing of the launcher's stdin (stderr inherit and scan); inherit: op gets it"
+else
+  ng "stdin null: op reads nothing of the launcher's stdin (stderr inherit and scan); inherit: op gets it" "${detail}"
+fi
 
 echo "== The named mutex"
 holder_file=${HOME}/.local/share/op-reason/holder.json

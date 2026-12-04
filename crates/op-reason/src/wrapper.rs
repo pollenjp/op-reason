@@ -18,7 +18,7 @@ use op_reason_core::contract::{
 use op_reason_core::lang::{self, Lang};
 use op_reason_core::log::{self, Caller, Fallback};
 use op_reason_core::messages::FallbackWhy;
-use op_reason_core::{base64, logview, messages, place, refs, result, settings, time};
+use op_reason_core::{base64, logview, messages, place, refs, result, settings, stdin, time};
 
 use crate::launch::{self, print_stderr, print_stdout};
 use crate::lock::{self, Holder, Outcome};
@@ -493,7 +493,14 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
     // bytes (design 2026-11-17-refs-in-window-design.md §2)
     let op_text = parsed.op_args_text();
     let template_on_stdin = mode == Mode::Desktop && refs::plan(&op_text).stdin;
+    // op item create and op item edit read an item template from a pipe: op.exe gets NUL unless the caller gives one
+    // (design 2026-12-04-op-stdin-design.md). WSL hands a Windows program a pipe in place of a terminal or /dev/null.
+    let stdin_plan = stdin::plan(
+        stdin::reads_item_template(&op_text),
+        signals::stdin_caller(),
+    );
     let mut drained = ((template_on_stdin && !std::io::stdin().is_terminal())
+        || stdin_plan == stdin::Plan::Drain
         || procfs::op_upstream())
     .then(lock::drain_stdin);
 
@@ -621,6 +628,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
             );
         }
     }
+    let null_stdin = stdin::null_after(stdin_plan, drained.as_deref());
     let payload = Payload {
         v: contract::CONTRACT_VERSION,
         mode: mode.as_str().to_string(),
@@ -635,6 +643,12 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         lock: lock_mode.to_string(),
         lock_wait: remaining.max(1),
         stderr: "inherit".to_string(),
+        stdin: if null_stdin {
+            stdin::NULL
+        } else {
+            stdin::INHERIT
+        }
+        .to_string(),
         facts,
         notify: None,
     };
@@ -698,7 +712,14 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         p.fallback = fallback.clone();
     };
     set_runner(&used, &fallback);
-    let mut outcome = start_runner(&used, &payload_json, kind, drained.as_deref(), &progress);
+    let mut outcome = start_runner(
+        &used,
+        &payload_json,
+        kind,
+        drained.as_deref(),
+        null_stdin,
+        &progress,
+    );
     if let RunnerPlan::Exe {
         folder,
         fallback: true,
@@ -732,7 +753,14 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
                 used = Runner::Launcher(launcher);
                 fallback = Some(record);
                 set_runner(&used, &fallback);
-                outcome = start_runner(&used, &payload_json, kind, drained.as_deref(), &progress);
+                outcome = start_runner(
+                    &used,
+                    &payload_json,
+                    kind,
+                    drained.as_deref(),
+                    null_stdin,
+                    &progress,
+                );
             }
             Err(missing) => {
                 say(&[
@@ -846,20 +874,24 @@ fn runner_env(cmd: &mut std::process::Command, payload_json: &str, kind: Kind) {
     }
 }
 
-/// Starts a runner and waits for it. stdin is ours (or the drained copy, given again to a fallback), stdout is ours,
-/// stderr is relayed to ours while its tail is kept. Returns the runner's exit code (`op`'s) and the tail of its
-/// stderr.
+/// Starts a runner and waits for it. stdin is ours (or the drained copy, given again to a fallback; nothing when the
+/// payload gives op.exe `NUL`), stdout is ours, stderr is relayed to ours while its tail is kept. Returns the runner's
+/// exit code (`op`'s) and the tail of its stderr.
 fn start_runner(
     runner: &Runner,
     payload_json: &str,
     kind: Kind,
     drained: Option<&[u8]>,
+    null_stdin: bool,
     progress: &Arc<Mutex<Progress>>,
 ) -> std::io::Result<(i32, Vec<u8>)> {
     let mut cmd = runner.command();
     runner_env(&mut cmd, payload_json, kind);
     cmd.stdout(Stdio::inherit()).stderr(Stdio::piped());
-    cmd.stdin(if drained.is_some() {
+    let drained = drained.filter(|_| !null_stdin);
+    cmd.stdin(if null_stdin {
+        Stdio::null()
+    } else if drained.is_some() {
         Stdio::piped()
     } else {
         Stdio::inherit()
@@ -1014,6 +1046,7 @@ fn notify_shared(
         lock: "skipped".into(),
         lock_wait: 0,
         stderr: "inherit".into(),
+        stdin: stdin::INHERIT.into(),
         facts: None,
         notify: Some(Notify {
             kind: "shared-approval".into(),

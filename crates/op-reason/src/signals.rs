@@ -7,6 +7,8 @@
 
 use std::thread;
 
+use op_reason_core::stdin::Caller;
+
 /// Blocks SIGINT, SIGTERM and SIGHUP here and calls `handler(exit_code)` on a dedicated thread when one arrives. The
 /// handler is expected to exit the process. Exit codes: 130 (INT), 143 (TERM), 129 (HUP).
 pub fn install(handler: impl Fn(i32) + Send + 'static) {
@@ -35,4 +37,24 @@ pub fn install(handler: impl Fn(i32) + Send + 'static) {
 pub fn isatty(fd: i32) -> bool {
     // SAFETY: isatty only reads the descriptor number.
     unsafe { libc::isatty(fd) == 1 }
+}
+
+/// What our stdin is: a terminal, another character device (`/dev/null`), something to read (a pipe, a file, a
+/// socket), or closed.
+pub fn stdin_caller() -> Caller {
+    // SAFETY: stat is plain data (zeroed is a valid value); fstat gets a valid pointer to it.
+    let (rc, st) = unsafe {
+        let mut st: libc::stat = std::mem::zeroed();
+        (libc::fstat(0, &mut st), st)
+    };
+    if rc != 0 {
+        return Caller::Closed;
+    }
+    if st.st_mode & libc::S_IFMT != libc::S_IFCHR {
+        Caller::Readable
+    } else if isatty(0) {
+        Caller::Terminal
+    } else {
+        Caller::Device
+    }
 }

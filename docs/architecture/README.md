@@ -31,7 +31,12 @@ This page describes op-reason as it is now. Why it is built this way is in the d
 3. **Check** the tools (`op.exe`, the runner chosen by `OPREASON_RUNNER` below, `wslpath`; exit 127) and the size
    (arguments travel in a Windows environment variable; exit 2).
 4. **Pipes**: if another op-reason feeds stdin, read stdin to the end first. So does a desktop `op inject` without
-   `-i` when stdin is not a terminal (its template is on stdin): the runner gets the same bytes.
+   `-i` when stdin is not a terminal (its template is on stdin): the runner gets the same bytes. **stdin for
+   `op.exe`** ([2026-12-04-op-stdin-design.md](../superpowers/specs/2026-12-04-op-stdin-design.md)): a Windows program
+   started from WSL gets a pipe in place of a terminal or `/dev/null`, and `op item create` / `op item edit` read an
+   item template from a pipe. For those two, stdin is read first when it is a pipe or a file; with a terminal,
+   `/dev/null`, a closed or an empty stdin the payload says `stdin: "null"` (`op.exe` gets `NUL`), and so does
+   `/dev/null` for any call. The runner is then started with `/dev/null`.
 5. **Lock** `<state>/lock` (flock), waiting up to `OPREASON_LOCK_WAIT` seconds (exit 75). While waiting: drain stdin if
    another op-reason starts feeding it; skip the lock if the holder reads our output. `<state>/current.json` names the
    holder.
@@ -87,7 +92,8 @@ what the PowerShell entry and the launcher do, in one process:
    from the screen and the notification center when the window closes, unless no window could be shown);
    `op.exe` with the caller's stdin and stdout, its stderr copied through while the tail is kept for `denied` and
    `timeout`. A desktop `op inject` without `-i` reads its template from stdin before the lock (when stdin is not a
-   console), and `op.exe` gets the same bytes. `op.exe` runs in a kill-on-close Job Object (created suspended, put in
+   console), and `op.exe` gets the same bytes; so do `op item create` / `op item edit` from a pipe or a file, and an
+   empty one gives `op.exe` `NUL` instead (an empty template can only fail). `op.exe` runs in a kill-on-close Job Object (created suspended, put in
    the job, resumed): if the exe dies, `op.exe` ends too; when `op.exe` ends by itself the flag is cleared.
 6. **Close** the session (`whoami --format json`, then `signout --all` when signed in; not for service calls; the
    account ID and host of a whoami that succeeded go to `account.json`), **end** record, remove `holder.json`, release
@@ -113,7 +119,8 @@ window keeps its plain look.
 3. Take `Local\op-reason` unless `lock` is `skipped`, waiting up to `lockWait` seconds (after a second it says once on
    stderr that it waits); `holder.json` while it holds it; a time-out writes `lock-timeout` and exits 75.
 4. `desktop`: the window (with the herdr line, the notes and the references of the facts) and the toast; `op.exe` in
-   the Job Object with the exe's stdin, stdout and stderr (or a scanned stderr with `stderr: scan`); `whoami --format
+   the Job Object with the exe's stdin (`NUL` with `stdin: null`), stdout and stderr (or a scanned stderr with
+   `stderr: scan`); `whoami --format
    json` (its account goes to `account.json`) and `signout --all` unless `lock` is `skipped`. `help` and `service`:
    `op.exe` without a window. `notify`: the toast only.
 5. Release the mutex, write the whole status (with `runner: "exe"` and `ui`), exit with `op`'s code. No log record:

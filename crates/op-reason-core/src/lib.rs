@@ -7,6 +7,7 @@
 //! - [`lang`] and [`messages`]: English and Japanese texts; [`settings`]: the language chosen in the window
 //! - [`result`]: the result of a call from the status, the exit code and `op`'s stderr
 //! - [`refs`]: the `op://` references a call reads (the reference table keeps the PowerShell entry in step)
+//! - [`stdin`]: what `op.exe` gets on stdin (`NUL` when op would read an empty item template)
 //! - [`ssh`]: the SSH relay's portable parts (the agent protocol, the roots of calls, decisions, records);
 //!   [`sha256`]: the digest of its key fingerprints
 
@@ -24,4 +25,5 @@ pub mod result;
 pub mod settings;
 pub mod sha256;
 pub mod ssh;
+pub mod stdin;
 pub mod time;

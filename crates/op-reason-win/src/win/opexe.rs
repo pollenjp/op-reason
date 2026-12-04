@@ -1,5 +1,6 @@
 //! Finding and starting op.exe. stdin and stdout are the caller's handles, passed down untouched (stdin is fed from
-//! bytes instead when the entry has read an `op inject` template from it); stderr goes
+//! bytes instead when the entry has read a template from it, and is the `NUL` device when op would read an empty item
+//! template, design `2026-12-04-op-stdin-design.md`); stderr goes
 //! through a pipe that a thread copies to our stderr while keeping a bounded copy (to tell `denied` and `timeout`), or,
 //! for a WSL call whose wrapper keeps that copy itself, is passed down too. op.exe runs in a kill-on-close Job Object
 //! ([`super::job`]).
@@ -108,6 +109,19 @@ fn apply_env(cmd: &mut Command, env: Env) {
     cmd.env_remove(OP_EXE_VAR).env_remove(ENV_PAYLOAD);
 }
 
+/// op.exe's stdin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    /// Ours, passed down.
+    Inherit,
+    /// The `NUL` device: a character device, which op does not read an item template from (the payload's
+    /// `stdin: "null"`, or an empty pipe that the entry read for `op item create` / `op item edit`).
+    Null,
+    /// These bytes, written from a thread (a template the entry read from stdin, design
+    /// `2026-11-17-refs-in-window-design.md` §2).
+    Bytes(Vec<u8>),
+}
+
 /// A running op.exe, the thread that copies its stderr (with [`Stderr::Tee`]) and its Job Object.
 pub struct Running {
     pub child: Child,
@@ -118,8 +132,7 @@ pub struct Running {
 /// The longest stderr copy kept for classifying the result (the end of the stream).
 const KEEP: usize = 64 * 1024;
 
-/// Starts op.exe with the caller's stdin (or `input`, written to it from a thread: the template the entry read from
-/// stdin, design `2026-11-17-refs-in-window-design.md` §2) and stdout, in a kill-on-close Job Object: created
+/// Starts op.exe with the caller's stdin (or what `input` says) and stdout, in a kill-on-close Job Object: created
 /// suspended, put into the job, then resumed (without the job when one cannot be made or joined).
 ///
 /// op.exe shares our console. When we have none (a scheduled task, a shortcut, or a program without a console that
@@ -132,7 +145,7 @@ pub fn start(
     args: &[OsString],
     env: Env,
     stderr: Stderr,
-    input: Option<Vec<u8>>,
+    input: Input,
 ) -> std::io::Result<Running> {
     let flags = if super::console::none() {
         CREATE_SUSPENDED | CREATE_NO_WINDOW
@@ -141,10 +154,10 @@ pub fn start(
     };
     let mut cmd = Command::new(op);
     cmd.args(args)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::inherit()
+        .stdin(match input {
+            Input::Inherit => Stdio::inherit(),
+            Input::Null => Stdio::null(),
+            Input::Bytes(_) => Stdio::piped(),
         })
         .stdout(Stdio::inherit())
         .stderr(match stderr {
@@ -162,7 +175,7 @@ pub fn start(
             "op.exe was created but could not be resumed",
         ));
     }
-    if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
+    if let (Input::Bytes(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
         // Dropping the pipe at the end closes op.exe's stdin, so that it sees the end of the template.
         thread::spawn(move || {
             let _ = pipe.write_all(&bytes);

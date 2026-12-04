@@ -60,12 +60,13 @@ function Get-Status {
   return ([System.IO.File]::ReadAllText($statusFile) | ConvertFrom-Json)
 }
 
-function New-Payload([string]$mode, [string[]]$opArgs, [string]$lang = 'ja', [string]$lock = 'held', [int]$lockWait = 90, [string]$stderr = 'inherit', $facts = $null) {
+function New-Payload([string]$mode, [string[]]$opArgs, [string]$lang = 'ja', [string]$lock = 'held', [int]$lockWait = 90, [string]$stderr = 'inherit', $facts = $null, [string]$stdin = '') {
   $p = [ordered]@{
     v = 1; mode = $mode; op = $opExe; status = $statusFile; lang = $lang; lock = $lock; lockWait = $lockWait; stderr = $stderr
     args64 = @($opArgs | ForEach-Object { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([string]$_)) })
   }
   if ($null -ne $facts) { $p.facts = $facts }
+  if ($stdin) { $p.stdin = $stdin }
   $json = ConvertTo-Json -InputObject $p -Compress -Depth 6
   $sb = New-Object System.Text.StringBuilder
   foreach ($c in $json.ToCharArray()) {
@@ -269,6 +270,21 @@ $r = Invoke-Launcher (New-Payload 'service' @('vault', 'list') 'en') 'service'
 $calls = @(Get-Calls)
 $st = Get-Status
 Check 'service passes the token and runs neither whoami nor signout' ($calls.Count -eq 1 -and $calls[0].sa -eq 'tok-test' -and $st.signout -eq 'skipped') ("calls=$($calls.Count) status=" + ($st | ConvertTo-Json -Compress))
+
+Write-Host '== stdin "null" (docs/superpowers/specs/2026-12-04-op-stdin-design.md)'
+# op.exe gets NUL, whether .NET passes the standard handles (stderr scan) or op.exe inherits them (stderr inherit)
+Reset-Fake
+$edit = @('item', 'edit', 'x', 'notesPlain=a')
+$r1 = Invoke-Launcher (New-Payload 'service' $edit 'en' 'held' 90 'inherit' $null 'null') 'nullinherit' $bin
+$o1 = (Get-Item $r1.out).Length
+$r2 = Invoke-Launcher (New-Payload 'service' $edit 'en' 'held' 90 'scan' $null 'null') 'nullscan' $bin
+$o2 = (Get-Item $r2.out).Length
+$r3 = Invoke-Launcher (New-Payload 'service' $edit 'en' 'held' 90 'inherit' $null 'inherit') 'stdininherit' $bin
+$calls = @(Get-Calls)
+$kinds = @($calls | ForEach-Object { $_.stdin }) -join ','
+Check 'stdin null: op.exe gets NUL (stderr inherit and scan); inherit: the launcher''s stdin' (
+  $r1.rc -eq 0 -and $r2.rc -eq 0 -and $kinds -ceq 'char,char,disk' -and $o1 -eq 0 -and $o2 -eq 0 -and (Test-SameBytes $bin $r3.out)
+) "rc=$($r1.rc),$($r2.rc) stdin=$kinds out=$o1,$o2"
 
 Write-Host "== The language chosen in op-reason.exe's window"
 $settingsFile = Join-Path $env:LOCALAPPDATA 'op-reason\settings.json'

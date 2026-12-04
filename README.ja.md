@@ -573,6 +573,13 @@ op-reason の中継を起こし直し・止め (op-reason のタスクが起こ�
   つないだ 2 つの呼び出しは、送り手が session に触らない形で扱います)。
 - **一度に 1 つ。** ある呼び出しが承認を待つ間、次の呼び出しは `OPREASON_LOCK_WAIT` 秒まで待ち、超えたら 75 で終わります。
   `op … | op …` は動きます (受け手が、待つ前に送り手の出力を読み切ります)。
+- **`op item create`・`op item edit` の stdin。** op は stdin が pipe かファイルなら、そこから項目のテンプレート (JSON) を
+  読みます。WSL から起こした Windows の program には、端末や `/dev/null` も pipe として渡ります。そこで op-reason は、
+  stdin が端末・`/dev/null`・空のとき `op.exe` に `NUL` を渡します (`/dev/null` はどの呼び出しでも `NUL`)。pipe で流した
+  テンプレートはそのまま op に届きます。項目のメモを足すには
+  `op --reason "…" item edit <項目の ID> --vault <vault> 'notesPlain=…' </dev/null >/dev/null`。0.9.0 までは op に
+  pipe が渡り、`op item edit` が承認の後に `invalid JSON provided` で落ちました
+  ([設計](docs/superpowers/specs/2026-12-04-op-stdin-design.md))。
 - **長く動く `op run`。** lock と窓は `op` が終わるまで残ります。server を `op run` で起こさず、値を解いたら `op` を終わらせて
   ください。
 - **呼び出しを止める道具。** 承認の画面が出ている間に道具が `op-reason` を止めると (コマンドの時間切れなど)、窓が消えて

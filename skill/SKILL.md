@@ -53,10 +53,38 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
 | exit 75, "Another op call is still waiting for its approval" | another call holds the lock while its prompt is open | tell the user; call again after that prompt is answered |
 | exit 127 | `op.exe`, `op-reason.exe`, `launcher.ps1`, `powershell.exe` or `wslpath` was not found, or could not be started (the message says which) | tell the user; do not work around it with another op |
 | exit 1 with an `op-reason:` line (`could not start op.exe`, `op-reason: launcher: …`, or `op-reason.exe ended without starting the call`) | op could not be started | report the line |
+| op's `[ERROR] … invalid JSON provided` or `invalid JSON in piped input` from `op item create` / `op item edit`, after the approval | op read your stdin as an item template (below) | do not call again as it is; give stdin `/dev/null` (`</dev/null`) or a whole template with `-`, then call once |
 | an `op-reason:` line that says the call runs through `launcher.ps1` instead | op-reason.exe did not start (Smart App Control, for example); the call went on through the fallback | nothing to do for this call; mention it to the user once |
 
 Do not retry denied or timed-out calls: every retry shows another prompt, and people who see many prompts start
 approving them out of habit, which defeats the rule "deny any prompt that comes without the window".
+
+## Creating and editing items
+
+`op item create` and `op item edit` read an item template (JSON) from stdin whenever stdin is a pipe or a file, with
+or without `-`. op-reason gives op nothing to read when your stdin is a terminal, `/dev/null` or empty; anything else on
+stdin is taken for the template.
+
+- Add or change a field of an existing item with an assignment, stdin from `/dev/null`:
+
+  ```sh
+  op --reason "add how the token is used to the note of the item" \
+    item edit <item ID> --vault <vault> 'notesPlain=Used by the deploy job.
+  Scope: read-only.' </dev/null >/dev/null
+  ```
+
+  - Name the item by its ID and give `--vault`: a title can match more than one item.
+  - An assignment replaces the field's whole value: to add to a note, write the old text and the new one together
+    (you know the old text if you wrote it; reading it is another call).
+  - A value may span lines: a newline inside the quotes is kept.
+  - `>/dev/null`: op prints the whole item (with its values) after an edit.
+  - Values in assignments are visible to other processes on the machine: never put a secret in one. Give a secret in a
+    template on stdin (`op item create … -`) or let the user type it into 1Password.
+- Create an item from a template: pipe the whole JSON and end the arguments with `-`
+  (`printf '%s' "$json" | op --reason "…" item create --vault <vault> -`). Without a template, give `</dev/null`.
+- op-reason 0.9.0 and earlier passed a pipe to `op.exe` even for a terminal or `/dev/null` (from WSL, every call):
+  `op item edit` then fails after the approval with `invalid JSON provided`. Tell the user to update op-reason instead
+  of calling again.
 
 ## Secrets
 
