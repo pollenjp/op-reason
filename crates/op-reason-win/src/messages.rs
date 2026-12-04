@@ -55,7 +55,7 @@ op-reason {version} is unofficial: it is not made or supported by 1Password.
 
 op-reason は、呼ぶ理由を必須にした 1Password CLI の wrapper です。op-reason.exe は
 呼び出しごとに自分で op.exe を起こし、1Password の承認をその 1 回に閉じます。理由は、
-承認の画面と一緒に出る窓と、記録 (op-reason --log) に残ります。
+承認の画面と一緒に出るウィンドウと、記録 (op-reason --log) に残ります。
 
 理由 (--reason)
   何のために何を読む・書くかを 1 文で書きます。人が打つときも要り、無ければ 2 で
@@ -84,10 +84,10 @@ SSH の鍵 (1Password の SSH agent の前に置く中継)
   op-reason --ssh-agent --status   中継がパイプで答えるか
   ssh は SSH_AUTH_SOCK=\\.\pipe\op-reason-ssh-agent で中継に向け、理由は
   OPREASON_SSH_REASON で渡します。per-call (既定) は呼び出しごとに 1 回、op-reason の
-  窓で確認します。show-only は、1Password が確認する間、誰が何のためにを見せるだけ
+  ウィンドウで確認します。show-only は、1Password が確認する間、誰が何のためにを見せるだけ
   です。中継はタスク スケジューラーのタスクから起こしたままにしてください。
 
-op-reason の窓が出ていない 1Password CLI の承認の画面は、拒否してください。
+op-reason のウィンドウが出ていない 1Password CLI の承認の画面は、拒否してください。
 op-reason {version} は非公式の道具です (1Password の製品ではありません)。
 "#
         ),
@@ -107,7 +107,7 @@ pub fn usage_short(lang: Lang) -> String {
 "#
         .to_owned(),
         Lang::Ja => r#"使い方: op-reason --reason "<なぜ op を呼ぶか>" <op の引数…>
-  op-reason は、呼ぶ理由を必須にした wrapper です。理由は 1Password の承認の画面と一緒に出る窓と、記録
+  op-reason は、呼ぶ理由を必須にした wrapper です。理由は 1Password の承認の画面と一緒に出るウィンドウと、記録
   (op-reason --log) に残ります。何のために何を読む・書くかを 1 文で書いてください。
   例: op-reason --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token"
   理由なしで通るのは --version と help (--help・-h・help) だけです。詳しくは op-reason --help。

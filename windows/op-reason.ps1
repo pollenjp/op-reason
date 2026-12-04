@@ -68,7 +68,7 @@ function Get-Messages([string]$lang) {
 
 op-reason は、呼ぶ理由を必須にした 1Password CLI の wrapper です。呼び出しごとに新しい
 powershell.exe を挟んで op.exe を起こし、1Password の承認をその 1 回に閉じます。理由は、
-承認の画面と一緒に出る窓と、記録 (%LOCALAPPDATA%\op-reason\log.jsonl) に残ります。
+承認の画面と一緒に出るウィンドウと、記録 (%LOCALAPPDATA%\op-reason\log.jsonl) に残ります。
 
 理由 (--reason)
   何のために何を読む・書くかを 1 文で書きます。無ければ 2 で断ります。
@@ -90,12 +90,12 @@ cmd.exe やほかの program からは op-reason.cmd を呼びます (cmd.exe �
 
 AI エージェントは、最初に op-reason --skill を打って呼び方を読んでください。
 
-op-reason の窓が出ていない 1Password CLI の承認の画面は、拒否してください。
+op-reason のウィンドウが出ていない 1Password CLI の承認の画面は、拒否してください。
 op-reason {0} は非公式の道具です (1Password の製品ではありません)。
 "@
       usageShort = @"
 使い方: op-reason --reason "<なぜ op を呼ぶか>" <op の引数…>
-  op-reason は、呼ぶ理由を必須にした wrapper です。理由は 1Password の承認の画面と一緒に出る窓と、記録に残ります。
+  op-reason は、呼ぶ理由を必須にした wrapper です。理由は 1Password の承認の画面と一緒に出るウィンドウと、記録に残ります。
   何のために何を読む・書くかを 1 文で書いてください。
   理由なしで通るのは --version と help (--help・-h・help) だけです。詳しくは op-reason --help。
   AI エージェントは op-reason --skill で手引きを読んでください。
@@ -110,7 +110,7 @@ op-reason {0} は非公式の道具です (1Password の製品ではありませ
       longHint      = '長い値は op の --template やファイル (op document create <パス> など) で渡してください。'
       mutexTimeout  = 'ほかの op-reason の呼び出し (Windows か WSL) の承認待ちが終わらないので、打たずに終えました。'
       waitingFor    = '待たせている呼び出し: {0}'
-      answerFirst   = 'その承認の画面に応えてから (窓の出ていない画面なら拒否してから)、打ち直してください。'
+      answerFirst   = 'その承認の画面に応えてから (ウィンドウの出ていない画面なら拒否してから)、打ち直してください。'
       unknown       = '(分からない)'
       completion    = 'fish の補完は WSL の op-reason (op-reason --completion fish) が出します。'
       settings      = '設定は op-reason.exe が扱います (op-reason.exe --settings)。この PowerShell の入口では変えられません。'

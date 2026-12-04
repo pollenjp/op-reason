@@ -663,7 +663,7 @@ mod run_tests {
         );
         assert!(en.contains("op-reason --settings help"), "{en}");
         let ja = usage(Lang::Ja);
-        assert!(ja.contains("設定の窓"), "{ja}");
+        assert!(ja.contains("設定ウィンドウ"), "{ja}");
         assert!(ja.contains("op-reason --settings help"), "{ja}");
     }
 }

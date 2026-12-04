@@ -388,7 +388,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
         <span data-l="ja"><button type="button" class="sw" data-to="en" lang="en">English</button><span class="sep" aria-hidden="true"> | </span><b lang="ja">日本語</b></span>
       </p>
     </div>
-    <h1><span data-l="en">The relay's windows, toasts and notifications</span><span data-l="ja" lang="ja">SSH の中継の窓・トースト・通知</span></h1>
+    <h1><span data-l="en">The relay's windows, toasts and notifications</span><span data-l="ja" lang="ja">SSH の中継のウィンドウ・トースト・通知</span></h1>
     <p class="lede" data-l="en">On Windows, op-reason's SSH relay shows three things, each in its own corner of the screen. The desktop below plays them in six scenes with the implementation's times, sizes and texts, and starts again at the end; a scene's button plays it from there.</p>
     <p class="lede" data-l="ja" lang="ja">Windows で op-reason の SSH の中継が画面に出すものは 3 つで、それぞれ画面の別の角に出ます。下の画面は、実装の時間・大きさ・文言で 6 つの場面を順に流し、最後まで行くと初めに戻ります。場面のボタンを押すと、そこから見られます。</p>
   </header>
@@ -510,26 +510,26 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       <thead><tr><th scope="col">何が</th><th scope="col">どこに出るか</th><th scope="col">いつ消えるか</th></tr></thead>
       <tbody>
         <tr>
-          <th scope="row">op-reason の窓 (聞く (per-call)、または 1Password が確認している間に誰が・なぜを出す)</th>
-          <td data-label="どこに出るか"><span class="corner tr" aria-hidden="true"></span>前面の窓のある画面の右上</td>
+          <th scope="row">op-reason のウィンドウ (聞く (per-call)、または 1Password が確認している間に誰が・なぜを出す)</th>
+          <td data-label="どこに出るか"><span class="corner tr" aria-hidden="true"></span>前面のウィンドウのある画面の右上</td>
           <td data-label="いつ消えるか">依頼に答えが出たとき</td>
         </tr>
         <tr>
-          <th scope="row">トースト (窓を出さずに通った署名。per-call)</th>
+          <th scope="row">トースト (ウィンドウを出さずに通った署名。per-call)</th>
           <td data-label="どこに出るか"><span class="corner tl" aria-hidden="true"></span>その画面の左上</td>
           <td data-label="いつ消えるか">その呼び出しの最後の署名から 4 秒後</td>
         </tr>
         <tr>
-          <th scope="row">窓に付く Windows の通知</th>
+          <th scope="row">ウィンドウに付く Windows の通知</th>
           <td data-label="どこに出るか"><span class="corner br" aria-hidden="true"></span>右下 (Windows の通知)</td>
-          <td data-label="いつ消えるか">窓と一緒に消える。窓が答えを待ったまま時間切れになったときは残る</td>
+          <td data-label="いつ消えるか">ウィンドウと一緒に消える。ウィンドウが答えを待ったまま時間切れになったときは残る</td>
         </tr>
       </tbody>
     </table>
   </section>
 
   <section class="panel">
-    <h2><span data-l="en">Toasts, windows and notifications</span><span data-l="ja" lang="ja">トースト・窓・通知</span></h2>
+    <h2><span data-l="en">Toasts, windows and notifications</span><span data-l="ja" lang="ja">トースト・ウィンドウ・通知</span></h2>
     <figure class="anatomy" data-l="en">
       <div class="anat-cards"><div class="card"><svg class="t-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8"/><path d="M4 8.3 6.8 11.1 12.2 5"/></svg><div class="t-l1"><span class="t-w">Passed</span><span class="t-c"> · Claude Code</span><span class="t-n">×3</span></div><div class="t-l2"><span class="t-cmd">ssh.exe deploy@web-02 "systemctl status app"</span><span class="t-dst"> → deploy@web-02</span></div><div class="t-l3">allowed for this call · check that the service runs</div><i class="t-bar" style="transform: scaleX(0.62)"></i></div><span class="more">+2</span></div>
       <figcaption>A card of a call that signed three times, at 90% opacity as on the screen: line 1 who, line 2 the command and its destination (the command is cut, the destination stays whole), line 3 why it passed and the reason; the green line is what is left of its four seconds. Under the third card, +2 counts the cards pushed out, until four seconds after their last signature.</figcaption>
@@ -544,9 +544,9 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       <li><b>Notifications</b> go with their window, so they do not pile up in the notification center; a per-call window that timed out leaves its notification as the sign of a request that went unanswered. The one-time notices (1Password did not ask, 1Password did not answer, the relay has no parent process) stay.</li>
     </ul>
     <ul data-l="ja" lang="ja">
-      <li><b>トースト</b>: 前の答え (この呼び出しを許可・このターミナルを 60 分許可) で通った署名は、カードを 4 秒出して薄れて消えます。中身は <code>通過 · &lt;呼び手&gt;</code>、ssh のコマンドと接続先、通った訳 (この呼び出しの許可・ターミナルの許可) と理由です。同じ呼び出しの署名は 1 枚にまとめ、数 (×N) と最後の接続先を出して 4 秒を数え直します。ほかの呼び出しは 1 枚ずつ一番上に入り、同時に 3 枚まで (4 枚目が来たら一番古いものをすぐ消し、消したカードはその最後の署名から 4 秒まで 3 枚目の下の <code>+N</code> が数える)。カードは後ろの字がうっすら透ける濃さ 90% で出します。トーストはフォーカスを取らず、クリックを下の窓へ通し、音を鳴らさず、通知センターにも入りません。Windows のアニメーション効果を切っていれば、ずれたり薄れたりせずに出て消えます。</li>
-      <li><b>窓</b>は、作業している画面 (前面の窓のある画面。前面の窓が無ければ主画面) に出て、出た後は動きません。<code>op</code> の呼び出しの窓も、<code>op-reason.exe</code> が出すものは同じです。PowerShell の launcher の窓は主画面の右上のままで、その通知も残ります。</li>
-      <li><b>通知</b>は窓と一緒に消えるので、通知センターに溜まりません。per-call の窓が時間切れで閉じたときは、答えなかった依頼の印として残ります。1 回だけの知らせ (1Password が確認しなかった・1Password が答えなかった・中継に親の process が無い) は残ります。</li>
+      <li><b>トースト</b>: 前の答え (この呼び出しを許可・このターミナルを 60 分許可) で通った署名は、カードを 4 秒出して薄れて消えます。中身は <code>通過 · &lt;呼び手&gt;</code>、ssh のコマンドと接続先、通った訳 (この呼び出しの許可・ターミナルの許可) と理由です。同じ呼び出しの署名は 1 枚にまとめ、数 (×N) と最後の接続先を出して 4 秒を数え直します。ほかの呼び出しは 1 枚ずつ一番上に入り、同時に 3 枚まで (4 枚目が来たら一番古いものをすぐ消し、消したカードはその最後の署名から 4 秒まで 3 枚目の下の <code>+N</code> が数える)。カードは後ろの字がうっすら透ける濃さ 90% で出します。トーストはフォーカスを取らず、クリックを下のウィンドウへ通し、音を鳴らさず、通知センターにも入りません。Windows のアニメーション効果を切っていれば、ずれたり薄れたりせずに出て消えます。</li>
+      <li><b>ウィンドウ</b>は、作業している画面 (前面のウィンドウのある画面。前面のウィンドウが無ければ主画面) に出て、出た後は動きません。<code>op</code> の呼び出しのウィンドウも、<code>op-reason.exe</code> が出すものは同じです。PowerShell の launcher のウィンドウは主画面の右上のままで、その通知も残ります。</li>
+      <li><b>通知</b>はウィンドウと一緒に消えるので、通知センターに溜まりません。per-call のウィンドウが時間切れで閉じたときは、答えなかった依頼の印として残ります。1 回だけの知らせ (1Password が確認しなかった・1Password が答えなかった・中継に親の process が無い) は残ります。</li>
     </ul>
   </section>
 
@@ -557,7 +557,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       <li><a href="https://github.com/pollenjp/op-reason/blob/main/docs/superpowers/specs/2026-11-18-pass-toasts-design.md" target="_blank" rel="noopener">The design: <code>docs/superpowers/specs/2026-11-18-pass-toasts-design.md</code></a></li>
     </ul>
     <ul data-l="ja" lang="ja">
-      <li><a href="https://github.com/pollenjp/op-reason/blob/main/README.ja.md#窓トースト通知" target="_blank" rel="noopener">README の「窓・トースト・通知」</a></li>
+      <li><a href="https://github.com/pollenjp/op-reason/blob/main/README.ja.md#ウィンドウトースト通知" target="_blank" rel="noopener">README の「ウィンドウ・トースト・通知」</a></li>
       <li><a href="https://github.com/pollenjp/op-reason/blob/main/docs/superpowers/specs/2026-11-18-pass-toasts-design.md" target="_blank" rel="noopener">設計: <code>docs/superpowers/specs/2026-11-18-pass-toasts-design.md</code></a></li>
     </ul>
     <p class="fine" data-l="en">The times, sizes, colors and texts on this page are the implementation's: <a href="https://github.com/pollenjp/op-reason/blob/main/crates/op-reason-win/src/pass_toast.rs" target="_blank" rel="noopener">pass_toast.rs</a> (the cards and their motion), <a href="https://github.com/pollenjp/op-reason/blob/main/crates/op-reason-win/src/win/pass_window.rs" target="_blank" rel="noopener">pass_window.rs</a> (their look) and <a href="https://github.com/pollenjp/op-reason/blob/main/crates/op-reason-win/src/relay_ui.rs" target="_blank" rel="noopener">relay_ui.rs</a> (the texts).</p>
@@ -657,14 +657,14 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       ]
     },
     ja: {
-      doc: 'SSH の中継の窓・トースト・通知 · op-reason',
+      doc: 'SSH の中継のウィンドウ・トースト・通知 · op-reason',
       player: '動きを場面ごとに',
       rail: '場面',
       scene: (i, n) => `場面 ${i} / ${n}`,
       play: '再生',
       pause: '一時停止',
       scenes: [
-        { t: '窓を出さずに通った署名: 左上にトースト',
+        { t: 'ウィンドウを出さずに通った署名: 左上にトースト',
           b: '前の答えで通った署名 (ここでは 60 分許可したターミナルで打った ssh) は、画面の左上に、後ろの字がうっすら透ける濃さ 90% のカードを出します。下の緑の線が残りの 4 秒で、なくなると 0.8 秒で薄れて消えます。' },
         { t: '同じ呼び出しは 1 枚: ×N と最後の接続先、4 秒を数え直す',
           b: 'ansible は 1 回の実行でホストごとに署名します。同じ呼び出しの署名は 1 枚にまとめ、署名のたびに ×N が 1 つ増え、2 行目が最後の接続先になり、カードが一度光って (まわりに緑の輪が出る。カードは 90% のまま) 4 秒を数え直します。' },
@@ -674,8 +674,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
           b: '同時に出すのは 3 枚まで。4 枚目が来たら、最後の署名が一番古いカードを、薄れるのを待たずにすぐ消します。消したカードは、その最後の署名から 4 秒まで 3 枚目の下の +N が数えます。5 つ目の呼び出しで +2 になり、4 秒が過ぎたものから減って消えます。' },
         { t: '最後の署名から 4 秒で薄れて消える',
           b: 'カードは、その呼び出しの最後の署名から 4 秒たつと、0.8 秒かけて薄れて消えます。下にカードがあれば上へ詰めます。' },
-        { t: '聞く呼び出し: 窓は右上、通知は右下。窓と一緒に消える',
-          b: '新しい呼び出しは右上の op-reason の窓で聞き、窓に付く Windows の通知は右下に出ます。その間に通った署名は左上のトーストに出ます。許可すると窓と通知が一緒に消え、その呼び出しの続きの署名は窓を出さずに通ってトーストに出ます。' }
+        { t: '聞く呼び出し: ウィンドウは右上、通知は右下。ウィンドウと一緒に消える',
+          b: '新しい呼び出しは右上の op-reason のウィンドウで聞き、ウィンドウに付く Windows の通知は右下に出ます。その間に通った署名は左上のトーストに出ます。許可するとウィンドウと通知が一緒に消え、その呼び出しの続きの署名はウィンドウを出さずに通ってトーストに出ます。' }
       ]
     }
   };
@@ -689,11 +689,11 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
     evict: { en: 'A fourth card: the oldest goes at once', ja: '4 枚目: 一番古いものをすぐ消す' },
     more: { en: '+N counts the cards pushed out, until their four seconds pass', ja: '+N は消したカードの数 (4 秒たつまで)' },
     fade: { en: 'Four seconds after its last signature, a card fades out in 0.8 s', ja: '最後の署名から 4 秒で、0.8 秒かけて薄れる' },
-    win: { en: "A call that asks: op-reason's window, top right", ja: '聞く呼び出し: op-reason の窓は右上' },
-    ntf: { en: 'Its Windows notification: bottom right', ja: '窓に付く Windows の通知は右下' },
+    win: { en: "A call that asks: op-reason's window, top right", ja: '聞く呼び出し: op-reason のウィンドウは右上' },
+    ntf: { en: 'Its Windows notification: bottom right', ja: 'ウィンドウに付く Windows の通知は右下' },
     meanwhile: { en: 'A signature that passes meanwhile: top left', ja: 'その間に通った署名は左上' },
-    gone: { en: 'Allowed: the window and its notification go together', ja: '許可すると、窓と通知が一緒に消える' },
-    later: { en: "The call's later signatures pass without a window", ja: 'その呼び出しの続きの署名は窓なしで通る' }
+    gone: { en: 'Allowed: the window and its notification go together', ja: '許可すると、ウィンドウと通知が一緒に消える' },
+    later: { en: "The call's later signatures pass without a window", ja: 'その呼び出しの続きの署名はウィンドウなしで通る' }
   };
 
   const lin = x => x;

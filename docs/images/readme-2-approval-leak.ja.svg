@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="536" viewBox="0 0 880 536" role="img" aria-labelledby="title desc">
 <!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
 <title id="title">1 回の承認と次の呼び出し: op だけと op-reason</title>
-<desc id="desc">アニメーション。2 つの画面を並べる。左は WSL から op だけを使うとき: 端末 1 が op を呼び、画面の真ん中に出る 1Password の承認の画面で 1 回許可すると、端末 2 が op を呼んだときは画面なしで値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason の窓が呼び手と理由を出すので、端末 2 もまた承認を求められ、誰が・なぜが分かる。</desc>
+<desc id="desc">アニメーション。2 つの画面を並べる。左は WSL から op だけを使うとき: 端末 1 が op を呼び、画面の真ん中に出る 1Password の承認の画面で 1 回許可すると、端末 2 が op を呼んだときは画面なしで値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason のウィンドウが呼び手と理由を出すので、端末 2 もまた承認を求められ、誰が・なぜが分かる。</desc>
 <style>
 text{font-family:"Segoe UI", "Yu Gothic UI", Meiryo, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif}
 .m{font-family:"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", "Noto Sans Mono", "Noto Sans Mono CJK JP", "BIZ UDGothic", ui-monospace, monospace}
@@ -81,7 +81,7 @@ text{font-family:"Segoe UI", "Yu Gothic UI", Meiryo, "Hiragino Sans", "Hiragino 
 <g transform="translate(830,434)"><g class="k20"><path d="M0,0V18L5,13L8.5,21L11.5,19.8L8,12H15Z" fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></g></g>
 <circle cx="729" cy="283" r="9" fill="none" stroke="#2563eb" stroke-width="2.5" class="tb k11"/>
 <circle cx="729" cy="283" r="9" fill="none" stroke="#2563eb" stroke-width="2.5" class="tb k21"/>
-<g class="k12"><text x="450" y="504" font-size="13" fill="#1a1a1a">1. 端末 1 が op を呼ぶ: 窓と承認の画面が出る</text></g>
+<g class="k12"><text x="450" y="504" font-size="13" fill="#1a1a1a">1. 端末 1 が op を呼ぶ: ウィンドウと承認の画面が出る</text></g>
 <g class="k13"><text x="450" y="504" font-size="13" fill="#15803d" class="b">2. 端末 2 が op を呼ぶ: また承認を求め、誰が・なぜを出す</text></g>
 </g>
 </svg>

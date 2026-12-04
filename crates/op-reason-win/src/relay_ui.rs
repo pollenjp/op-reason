@@ -378,11 +378,11 @@ const JA: Table = Table {
     asking_per_call: "ここでは許可済み。いまは 1Password 自身が確認することがあります",
     asking_slow: "いまは 1Password 自身が確認することがあります (ロックの解除など)",
     asking_show_only: "決めるのは 1Password の画面です",
-    footer_asking: "この窓が出ていない 1Password の確認は拒否してください",
+    footer_asking: "このウィンドウが出ていない 1Password の確認は拒否してください",
     tray: "1Password の画面が出ないとき",
     tray_how: "⟪タスクバーの右の 1Password のアイコン⟫ (隠れていれば ^ の中) →「SSHリクエストを待機中」",
     seen_title: "1Password の画面で承認してください",
-    seen_line: "SSH の鍵 ⟦{0}⟧ を使ってよいかを聞いています。ほかの窓の後ろに隠れたら⟪右下のトレイ⟫から",
+    seen_line: "SSH の鍵 ⟦{0}⟧ を使ってよいかを聞いています。ほかのウィンドウの後ろに隠れたら⟪右下のトレイ⟫から",
     hidden_title: "1Password の画面が前に出ていません",
     hidden_line: "⟪タスクバーの右の 1Password のアイコン⟫ (隠れていれば ^ の中) →「SSHリクエストを待機中」から開いてください",
     closes: "1Password が依頼を閉じるまで 約 {0} 秒",
@@ -1015,7 +1015,7 @@ pub fn parent_toast(lang: Lang, ended: bool) -> Vec<String> {
 }
 
 const PARENT_BODY_EN: &str = "1Password now most likely takes the relay itself for the application that asks: its prompt comes while op-reason's window is in front (after Allow), and otherwise waits behind the 1Password icon at the right of the taskbar (SSH request waiting).";
-const PARENT_BODY_JA: &str = "1Password はこれから、おそらく中継そのものを求めたアプリと見ます。確認の画面は op-reason の窓が前面にある間 (許可を押した後) に出て、そうでないときはタスクバーの右の 1Password のアイコン (SSHリクエストを待機中) で待ちます。";
+const PARENT_BODY_JA: &str = "1Password はこれから、おそらく中継そのものを求めたアプリと見ます。確認の画面は op-reason のウィンドウが前面にある間 (許可を押した後) に出て、そうでないときはタスクバーの右の 1Password のアイコン (SSHリクエストを待機中) で待ちます。";
 
 /// 1Password closed a request without an answer: most likely its prompt waited behind its icon, unseen, because the
 /// application it sees was not in front (design `2026-11-22-front-after-allow-design.md` §3); `parent_gone` adds why that
@@ -1912,7 +1912,7 @@ mod tests {
             );
             assert_eq!(
                 ja.footer,
-                "この窓が出ていない 1Password の確認は拒否してください"
+                "このウィンドウが出ていない 1Password の確認は拒否してください"
             );
             assert_eq!(build(&f, Phase::Asking, Lang::Ja).footer, ja.footer);
         }
@@ -1945,7 +1945,7 @@ mod tests {
         assert_eq!(ja.band.title, "1Password の画面で承認してください");
         assert_eq!(
             look::marked(&ja.band.line).text,
-            "SSH の鍵 GitHub を使ってよいかを聞いています。ほかの窓の後ろに隠れたら右下のトレイから"
+            "SSH の鍵 GitHub を使ってよいかを聞いています。ほかのウィンドウの後ろに隠れたら右下のトレイから"
         );
         let mut nameless = facts();
         nameless.request = Request::Sign {

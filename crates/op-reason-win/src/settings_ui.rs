@@ -149,7 +149,7 @@ pub fn texts(lang: Lang) -> Texts {
             tray_icon: "通知領域にアイコンを出す",
             mode: "モード",
             time_limit: "答えの有効な時間 (分)",
-            answer_wait: "窓が待つ時間 (秒)",
+            answer_wait: "ウィンドウが待つ時間 (秒)",
             apply: "適用",
             apply_note: "モードと時間は、中継を起こし直したときに効きます。",
             skill: "AI エージェント向けの skill (SKILL.md)",
@@ -176,7 +176,7 @@ pub fn texts(lang: Lang) -> Texts {
 pub fn not_started(lang: Lang, why: &str) -> String {
     match lang {
         Lang::En => format!("the settings window could not be started: {why}"),
-        Lang::Ja => format!("設定の窓を起こせませんでした: {why}"),
+        Lang::Ja => format!("設定ウィンドウを起こせませんでした: {why}"),
     }
 }
 
@@ -425,7 +425,7 @@ pub fn out_of_range(lang: Lang, name: &Name) -> String {
             format!("答えの有効な時間: 1 から {max_minutes} までの分")
         }
         (_, Lang::En) => format!("Answer wait: a whole number of seconds from 1 to {max_seconds}"),
-        (_, Lang::Ja) => format!("窓が待つ時間: 1 から {max_seconds} までの秒"),
+        (_, Lang::Ja) => format!("ウィンドウが待つ時間: 1 から {max_seconds} までの秒"),
     }
 }
 
@@ -719,7 +719,7 @@ mod tests {
         );
         let ja = not_started(Lang::Ja, "access denied");
         assert!(
-            ja.contains("設定の窓") && ja.ends_with("access denied"),
+            ja.contains("設定ウィンドウ") && ja.ends_with("access denied"),
             "{ja}"
         );
     }

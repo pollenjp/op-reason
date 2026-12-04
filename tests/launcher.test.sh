@@ -32,7 +32,7 @@
 #   notify exits 0 and does not start op
 #   Texts built from the facts (status.ui)
 #     - Japanese: labels 時刻・呼び手・(herdr)・場所・理由・コマンド・注意, caller "Claude Code (pid 999)" / "人 (端末)",
-#       place "o/r (feat/x) · ~/w", footer with この窓が出ていない, toast of 3 texts (理由: … cut at 100 characters)
+#       place "o/r (feat/x) · ~/w", footer with このウィンドウが出ていない, toast of 3 texts (理由: … cut at 100 characters)
 #     - English: labels Time, Caller, Place, Reason, Command, caller "Human (terminal)", footer "… without this window"
 #     - notify: toast title and body for cleared and not cleared, before and after the call
 #   The language chosen in op-reason.exe's window (settings.json in the launcher's state directory: on Linux,
@@ -277,7 +277,7 @@ line_of() {
 }
 if [[ $(line_of 呼び手) == "Claude Code (pid 999)" && $(line_of herdr) == "workspace「作業 1 テスト」 · pane wX:p1" &&
 $(line_of 場所) == "o/r (feat/x) · ~/w" && $(line_of 理由) == 設定を読む && $(line_of コマンド) == "op item get x" &&
-$(status_field '.ui.footer') == *この窓が出ていない* && $(status_field '.ui.toast | length') == 3 &&
+$(status_field '.ui.footer') == *このウィンドウが出ていない* && $(status_field '.ui.toast | length') == 3 &&
 $(status_field '.ui.toast[2]') == "Claude Code · 作業 1 テスト · op item get x" &&
 $(status_field '[.ui.lines[] | select(.[0] == "注意") | .[1]] | last') == *「受ける」* ]]; then
   ok "Japanese caller, herdr, place, reason, command, footer, toast and notes"

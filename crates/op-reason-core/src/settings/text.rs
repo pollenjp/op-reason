@@ -41,7 +41,7 @@ Every change is recorded in the log (op-reason --log).
         .to_owned(),
         Lang::Ja => r"使い方: op-reason --settings <語> …
 
-  op-reason --settings                              設定の窓 (Windows のデスクトップに開く)
+  op-reason --settings                              設定ウィンドウ (Windows のデスクトップに開く)
   op-reason --settings help                         この文
   op-reason --settings list [--json]                すべての設定: 今の値・既定・置き場
   op-reason --settings get <名前> [--json]          1 つの設定の今の値
@@ -304,7 +304,7 @@ pub fn why(lang: Lang, w: &Why) -> String {
     match w {
         Why::Locked => {
             if ja {
-                "中継が窓を開いているか、op の呼び出しが 1Password を待っています: 答えてから打ち直してください".into()
+                "中継がウィンドウを開いているか、op の呼び出しが 1Password を待っています: 答えてから打ち直してください".into()
             } else {
                 "the relay has a window open, or an op call waits for 1Password: answer it and try again".into()
             }
