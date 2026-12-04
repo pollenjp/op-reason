@@ -230,7 +230,8 @@ the PowerShell entry.
 - `OPREASON_PAYLOAD`: the payload JSON (5.2), written with ASCII only (non-ASCII as `\uXXXX`). `op.exe` never gets it
   (the launcher removes it from its environment, `op-reason.exe` from `op.exe`'s). From WSL it is added to `WSLENV`.
 - Standard input, output and error of `op.exe` are the runner's own (no redirection, no PowerShell pipeline touches
-  the bytes), unless the payload asks for `stderr: "scan"` (PR 2, Windows entry).
+  the bytes), unless the payload asks for `stderr: "scan"` (PR 2, Windows entry) or `stdin: "null"`
+  (`2026-12-04-op-stdin-design.md`).
 - Service mode from WSL: `OP_SERVICE_ACCOUNT_TOKEN` (or `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN`) and
   `OP_BIOMETRIC_UNLOCK_ENABLED=false` are passed with `/w` in `WSLENV`. Desktop and help modes remove all three token
   variables from the environment.
@@ -248,6 +249,7 @@ the PowerShell entry.
   "lock": "held",
   "lockWait": 90,
   "stderr": "inherit",
+  "stdin": "inherit",
   "facts": {
     "time": "2026-11-15 12:34:56",
     "caller": { "type": "claude", "pid": 999, "session": "…", "detail": null },
@@ -271,6 +273,7 @@ the PowerShell entry.
 | `lock` | `held`: take the global lock (the named mutex, PR 2); `skipped`: do not (a pipe: the lock holder is waiting for this call's output). Missing: `held` |
 | `lockWait` | seconds to wait for the mutex (PR 2). Missing: 90 |
 | `stderr` | `inherit` (default) or `scan` (PR 2: the launcher relays `op.exe`'s stderr and reports whether it saw a denial or a timeout) |
+| `stdin` | `inherit` (default) or `null`: `op.exe` gets the `NUL` device instead of the runner's stdin (the caller's stdin is a terminal or `/dev/null`, which a Windows program started from WSL sees as a pipe; `op item create` / `op item edit` read an item template from a pipe; `2026-12-04-op-stdin-design.md`) |
 | `facts` | desktop mode: what the window shows; the launcher builds the texts |
 | `notify` | notify mode: `{ "kind": "shared-approval", "when": "start" \| "end", "cleared": true \| false, "time": "HH:MM:SS" }` |
 

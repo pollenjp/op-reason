@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **`op item edit` from WSL no longer fails after the approval with `invalid JSON provided`.** op reads an item
+  template (JSON) from stdin when stdin is a pipe or a file (`op item create` too, with or without `-`), and a Windows
+  program started from WSL gets a pipe even for a terminal or `/dev/null`. op-reason now gives `op.exe` the `NUL` device
+  when the caller's stdin is a terminal, `/dev/null`, closed or empty, and for any call when it is `/dev/null`; a
+  template piped in still reaches op. The payload has a new field `stdin` (`inherit` or `null`), which
+  `op-reason.exe --run` and `launcher.ps1` follow; `op-reason.exe` called on Windows gives `NUL` for an empty pipe of
+  these two calls. The guide for agents (`op-reason --skill`) shows how to add a note to an item, and what
+  `invalid JSON provided` means.
+
 ## 0.9.0 — 2026-11-27
 
 - **The SSH relay's window shows the call's processes as a tree**, parent above child, from the caller (Claude Code,

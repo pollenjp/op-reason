@@ -57,7 +57,7 @@ shell の中で build します: `nix develop "path:$PWD/nix" --command cargo bu
 
 ## WSL から op-reason.exe を通すときに確かめること
 
-CI では WSL から Windows の program を起こせないので、ここは手でしか確かめられません。約 15 分かかり、画面は 6 回ほど
+CI では WSL から Windows の program を起こせないので、ここは手でしか確かめられません。約 20 分かかり、画面は 11 回ほど
 出ます。見込みに「書き留める」とある所は、まだ誰も見ていないことです。見たとおりに書いてください。
 
 | # | すること | 見込み |
@@ -69,6 +69,7 @@ CI では WSL から Windows の program を起こせないので、ここは手
 | R5 | Smart App Control が `op-reason.exe` を止めるマシンで `op --reason "確認 R5: 回避" vault list >/dev/null`、許可。止めないマシンでは、`C:\Windows\System32\whoami.exe` を `op-reason.exe` という名前で空のフォルダーに写し、そこに zip の `launcher.ps1` を置き、`OPREASON_EXE` をその `op-reason.exe` に向けて同じことをする | WSL に出た文をそのまま書き留める (止められたときの interop の文があれば)。続けて「launcher.ps1 で打ち直します」の 1 行が出て、launcher の窓が出る。許可すると終了コード 0。`op-reason-log` に `許可 (回避経路)`、`op-reason-log --json` の最後の呼び出しの `end` に `fallback` |
 | R6 | R5 の形のまま `printf 'plain text\n' \| op --reason "確認 R6: 回避でも stdin" inject`、許可 | `plain text` と出る (回避しても stdin が欠けずに届く) |
 | R7 | R5 の形のまま `OPREASON_RUNNER=launcher op --reason "確認 R7: launcher だけ" vault list >/dev/null`、許可 | 「打ち直します」の行が出ずに launcher の窓が出る (Smart App Control の通知も出ない) |
+| R8 | 使い捨てのセキュアノートを作る (`printf '%s' '{"title":"確認 R8","category":"SECURE_NOTE"}' \| op --reason "確認 R8: 作る" item create --vault <vault> --format json - \| jq -r .id`)。続けて `op --reason "確認 R8: 直す" item edit <その ID> --vault <vault> $'notesPlain=1 行目\n2 行目' </dev/null >/dev/null` を script から (stdin は `/dev/null`)、同じものを端末で手で、`: \| op --reason "確認 R8: 空の pipe" item edit <その ID> --vault <vault> 'notesPlain=x' >/dev/null` も打つ。それぞれ許可し、最後にそのノートを消す | どの `item edit` も承認の後に終了コード 0 (0.9.0 までは `invalid JSON provided`)。stdin にテンプレートを流した作成も 0。最初の edit は `OPREASON_RUNNER=launcher` でも打つ |
 
 ## 窓の表示の言語を確かめること
 

@@ -57,8 +57,8 @@ Checks 1–14 run with the default (no `OPREASON_RUNNER`), through `op-reason.ex
 
 ## Checks from WSL through op-reason.exe
 
-CI cannot start Windows programs from WSL, so these can only be checked by hand. They take about 15 minutes and show
-about six prompts. Where the expectation says "note", nobody has seen it yet: write down what you see.
+CI cannot start Windows programs from WSL, so these can only be checked by hand. They take about 20 minutes and show
+about eleven prompts. Where the expectation says "note", nobody has seen it yet: write down what you see.
 
 | # | Do | Expect |
 | --- | --- | --- |
@@ -69,6 +69,7 @@ about six prompts. Where the expectation says "note", nobody has seen it yet: wr
 | R5 | On a machine where Smart App Control blocks `op-reason.exe`: `op --reason "check R5: fallback" vault list >/dev/null`, approve. On a machine where it does not: copy `C:\Windows\System32\whoami.exe` as `op-reason.exe` into an empty folder, put the zip's `launcher.ps1` next to it, point `OPREASON_EXE` at that copy, and do the same | Note what WSL prints (the interop's message, if any, when Windows refuses the exe). Then one line says the call runs through launcher.ps1 instead, and the launcher's window appears. Approve: exit 0. `op-reason-log` shows `approved (fallback)`, and the last call of `op-reason-log --json` has `fallback` in its `end` |
 | R6 | With the setup of R5: `printf 'plain text\n' \| op --reason "check R6: stdin through the fallback" inject`, approve | `plain text` comes out (stdin arrives whole after a fallback) |
 | R7 | With the setup of R5: `OPREASON_RUNNER=launcher op --reason "check R7: launcher only" vault list >/dev/null`, approve | The launcher's window appears without the fallback line (and without a Smart App Control notice) |
+| R8 | Create a throwaway secure note (`printf '%s' '{"title":"check R8","category":"SECURE_NOTE"}' \| op --reason "check R8: create" item create --vault <vault> --format json - \| jq -r .id`), then `op --reason "check R8: edit" item edit <its ID> --vault <vault> $'notesPlain=line 1\nline 2' </dev/null >/dev/null` from a script (stdin `/dev/null`), the same typed in a terminal, and `: \| op --reason "check R8: empty pipe" item edit <its ID> --vault <vault> 'notesPlain=x' >/dev/null`; approve each, then delete the note | Each `item edit` exits 0 after the approval (up to 0.9.0: `invalid JSON provided`); the create with the template on stdin exits 0 too. Do it again with `OPREASON_RUNNER=launcher` for the first edit |
 
 ## Checks of the window's language
 

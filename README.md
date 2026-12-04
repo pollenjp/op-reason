@@ -602,6 +602,13 @@ of their own and are recorded with `from: tray`.
   sessions (two calls connected by a pipe are handled: the sender leaves the sessions alone).
 - **One call at a time.** While one call waits for its approval, the next waits up to `OPREASON_LOCK_WAIT` seconds and
   then gives up with exit 75. `op … | op …` works: the receiver reads the sender's output before waiting.
+- **stdin of `op item create` and `op item edit`.** op reads an item template (JSON) from stdin when it is a pipe or
+  a file. A Windows program started from WSL gets a pipe even for a terminal or `/dev/null`, so op-reason gives
+  `op.exe` the `NUL` device when your stdin is a terminal, `/dev/null` or empty (and `/dev/null` stays `NUL` for every
+  call); a template you pipe in reaches op. To add a note to an item:
+  `op --reason "…" item edit <item ID> --vault <vault> 'notesPlain=…' </dev/null >/dev/null`. Up to 0.9.0 op got the
+  pipe, and `op item edit` failed after the approval with `invalid JSON provided`
+  ([design](docs/superpowers/specs/2026-12-04-op-stdin-design.md)).
 - **Long-running `op run`.** The lock and the window stay until `op` exits. Avoid `op run` for servers; resolve the
   values and let `op` exit.
 - **A tool that kills the call.** If a tool stops `op-reason` while the prompt is open (for example a command
