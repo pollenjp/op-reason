@@ -27,6 +27,9 @@
 #   lockWait  seconds to wait for the named mutex
 #   stderr    inherit: op.exe writes to this process's stderr directly; scan: this script relays op.exe's stderr to
 #             its own and reports whether op denied or timed out the approval (the Windows entry cannot tee stderr)
+#   stdin     inherit (default): op.exe gets this process's stdin; null: op.exe gets the NUL device, a character device
+#             (the caller's stdin is a terminal or /dev/null, which a call from WSL turns into a pipe, and op item create
+#             / op item edit read an item template from a pipe: docs/superpowers/specs/2026-12-04-op-stdin-design.md)
 #   facts     desktop: time, caller, herdr, place, reason, command, notes, refs; this script builds the texts. refs
 #             (optional): the op:// references the call reads (total, from, the first 8 in list, the call's
 #             --account), shown after the command line; one whose vault and item are IDs is a link that opens the
@@ -501,6 +504,51 @@ function Close-Session([string]$op) {
   }
 }
 
+# stdin "null" on Windows: this process's standard input becomes an inheritable handle of NUL while op.exe starts, so
+# that op.exe gets it whether .NET passes the standard handles (a redirected stream) or op.exe inherits them. Returns
+# what Restore-Stdin needs, or $null when NUL could not be opened (op.exe then gets this process's stdin).
+function Use-NulStdin {
+  if (-not ('OpReasonStdin' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class OpReasonStdin
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, ref SecurityAttributes sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll")]
+    static extern bool SetStdHandle(int which, IntPtr handle);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+    const int StdInput = -10;
+    // { the previous stdin, the NUL handle }, or null
+    public static IntPtr[] Use()
+    {
+        var sa = new SecurityAttributes();
+        sa.Length = Marshal.SizeOf(typeof(SecurityAttributes));
+        sa.Inherit = 1;
+        // GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
+        IntPtr nul = CreateFileW("NUL", 0x80000000, 3, ref sa, 3, 0, IntPtr.Zero);
+        if (nul == IntPtr.Zero || nul == new IntPtr(-1)) return null;
+        IntPtr old = GetStdHandle(StdInput);
+        if (!SetStdHandle(StdInput, nul)) { CloseHandle(nul); return null; }
+        return new IntPtr[] { old, nul };
+    }
+    public static void Restore(IntPtr[] saved)
+    {
+        SetStdHandle(StdInput, saved[0]);
+        CloseHandle(saved[1]);
+    }
+}
+'@
+  }
+  return [OpReasonStdin]::Use()
+}
+
 function Start-Op([string]$op, $argList) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $op
@@ -508,7 +556,16 @@ function Start-Op([string]$op, $argList) {
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $false
   if ($script:scan) { $psi.RedirectStandardError = $true }
-  $proc = [System.Diagnostics.Process]::Start($psi)
+  # stdin "null" off Windows (the tests on Linux): an input that ends at once
+  if ($script:nullStdin -and -not $script:onWindows) { $psi.RedirectStandardInput = $true }
+  $saved = $null
+  if ($script:nullStdin -and $script:onWindows) { $saved = Use-NulStdin }
+  try {
+    $proc = [System.Diagnostics.Process]::Start($psi)
+  } finally {
+    if ($null -ne $saved) { [OpReasonStdin]::Restore($saved) }
+  }
+  if ($psi.RedirectStandardInput) { $proc.StandardInput.Close() }
   $script:status.started = $true
   if ($script:scan) { Start-StderrPump $proc }
   return $proc
@@ -890,6 +947,7 @@ try {
   # and its own signout --all closes this call's session too.
   $closeSessions = ([string]$payload.lock -ne 'skipped')
   $script:scan = ([string]$payload.stderr -eq 'scan')
+  $script:nullStdin = ([string]$payload.stdin -eq 'null')
   $lockWait = 90
   if ($null -ne $payload.lockWait) { $lockWait = [int]$payload.lockWait }
 

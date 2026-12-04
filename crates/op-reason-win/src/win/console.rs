@@ -15,6 +15,8 @@ use windows::Win32::System::Console::{
 };
 use windows::core::BOOL;
 
+use op_reason_core::stdin::Caller;
+
 const NONE: u8 = 0;
 const INTERRUPT: u8 = 1;
 const CLOSE: u8 = 2;
@@ -87,6 +89,23 @@ pub fn stderr_is_console() -> bool {
 /// `op inject` template is read from it only then (design `2026-11-17-refs-in-window-design.md` §2).
 pub fn stdin_is_readable() -> bool {
     has_handle(STD_INPUT_HANDLE) && !is_console(STD_INPUT_HANDLE)
+}
+
+/// What our stdin is: a console, another character device (`NUL`), something to read (a pipe, a file), or missing.
+pub fn stdin_caller() -> Caller {
+    if !has_handle(STD_INPUT_HANDLE) {
+        return Caller::Closed;
+    }
+    if is_console(STD_INPUT_HANDLE) {
+        return Caller::Terminal;
+    }
+    // SAFETY: GetStdHandle and GetFileType only read process state; GetFileType fails for a value that is no handle.
+    let kind = unsafe { GetStdHandle(STD_INPUT_HANDLE).map(|h| GetFileType(h)) };
+    match kind {
+        Ok(FILE_TYPE_CHAR) => Caller::Device,
+        Ok(FILE_TYPE_DISK | FILE_TYPE_PIPE) => Caller::Readable,
+        _ => Caller::Closed,
+    }
 }
 
 /// How many processes share this process's console; 0 when it has none.

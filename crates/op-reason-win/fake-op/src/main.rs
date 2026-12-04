@@ -1,7 +1,8 @@
 //! A stand-in for op.exe in tests. Never talks to 1Password.
 //!
 //! - `FAKE_OP_DIR`: each call takes the next free number `n` and writes `call.<n>` (the arguments) and `env.<n>`
-//!   (which variables it saw, and `PID=` its process id). Windows arguments are written as UTF-16LE units separated by
+//!   (which variables it saw, `PID=` its process id and `STDIN=` what its stdin is: `char` (a console or `NUL`),
+//!   `pipe`, `disk`, `none` or, outside Windows, `n/a`). Windows arguments are written as UTF-16LE units separated by
 //!   a NUL unit, so the test can compare them exactly (unpaired surrogates included); elsewhere as UTF-8 bytes
 //!   separated by NUL.
 //! - `whoami`: prints `FAKE_WHOAMI_OUT` (when set) and exits with `FAKE_WHOAMI_RC` (default 1, "not signed in").
@@ -68,10 +69,37 @@ fn record(dir: &Path, args: &[OsString]) {
         .iter()
         .map(|k| seen(k))
         .collect::<String>()
-            + &format!("PID={}\n", std::process::id());
+            + &format!("PID={}\nSTDIN={}\n", std::process::id(), stdin_kind());
         let _ = fs::write(dir.join(format!("env.{n}")), env);
         return;
     }
+}
+
+/// What stdin is, by `GetFileType`.
+#[cfg(windows)]
+fn stdin_kind() -> &'static str {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> isize;
+        fn GetFileType(handle: isize) -> u32;
+    }
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    // SAFETY: both only read process state; GetFileType fails (FILE_TYPE_UNKNOWN) for a value that is no handle.
+    let kind = unsafe {
+        let h = GetStdHandle(STD_INPUT_HANDLE);
+        if h == 0 || h == -1 { 0 } else { GetFileType(h) }
+    };
+    match kind {
+        1 => "disk",
+        2 => "char",
+        3 => "pipe",
+        _ => "none",
+    }
+}
+
+#[cfg(not(windows))]
+fn stdin_kind() -> &'static str {
+    "n/a"
 }
 
 fn main() {

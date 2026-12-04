@@ -12,7 +12,7 @@ use op_reason_core::args::{self, Invocation, Kind, Mode, Parsed, Plan, Refusal};
 use op_reason_core::contract::{self, Facts, FactsCaller, Place, Status};
 use op_reason_core::lang::{self, Lang};
 use op_reason_core::log::{self, Caller, Watch};
-use op_reason_core::{logview, messages, place, refs, result, settings, time};
+use op_reason_core::{logview, messages, place, refs, result, settings, stdin, time};
 use serde_json::Value;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::WaitForSingleObject;
@@ -338,13 +338,13 @@ pub(super) struct Outcome {
     pub stderr: Vec<u8>,
 }
 
-/// How op.exe is started: its environment, its stderr, and its stdin when it is fed from bytes (the `op inject`
-/// template the entry read from stdin).
+/// How op.exe is started: its environment, its stderr, and its stdin (fed from bytes: the template the entry read from
+/// stdin; `NUL`: no item template).
 #[derive(Clone)]
 pub(super) struct How {
     pub env: opexe::Env,
     pub stderr: opexe::Stderr,
-    pub input: Option<Vec<u8>>,
+    pub input: opexe::Input,
 }
 
 /// The fields an `end` line needs besides the outcome (cloned into the console-close hook).
@@ -404,15 +404,31 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
     // references; op.exe gets the same bytes (design 2026-11-17-refs-in-window-design.md §2)
     let op_text = parsed.op_args_text();
     let template_on_stdin = mode == Mode::Desktop && refs::plan(&op_text).stdin;
-    let input = (template_on_stdin && console::stdin_is_readable()).then(|| {
-        let mut bytes = Vec::new();
-        let _ = std::io::stdin().lock().read_to_end(&mut bytes);
-        bytes
-    });
+    // op item create and op item edit read an item template from a pipe or a file: an empty one gives op.exe NUL, so
+    // that op does not fail on it (design 2026-12-04-op-stdin-design.md)
+    let stdin_plan = stdin::plan(
+        stdin::reads_item_template(&op_text),
+        console::stdin_caller(),
+    );
+    let drained = ((template_on_stdin && console::stdin_is_readable())
+        || stdin_plan == stdin::Plan::Drain)
+        .then(|| {
+            let mut bytes = Vec::new();
+            let _ = std::io::stdin().lock().read_to_end(&mut bytes);
+            bytes
+        });
     let collected = (mode == Mode::Desktop).then(|| {
-        let text = input.as_deref().map(String::from_utf8_lossy);
+        let text = drained
+            .as_deref()
+            .filter(|_| template_on_stdin)
+            .map(String::from_utf8_lossy);
         refs::collect(&op_text, &refs::read_file, text.as_deref())
     });
+    let input = if stdin::null_after(stdin_plan, drained.as_deref()) {
+        opexe::Input::Null
+    } else {
+        drained.map_or(opexe::Input::Inherit, opexe::Input::Bytes)
+    };
     let log_refs = collected.as_ref().and_then(refs::Collected::log);
 
     let wait = env_nonempty("OPREASON_LOCK_WAIT")

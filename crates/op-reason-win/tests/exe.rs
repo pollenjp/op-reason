@@ -1436,6 +1436,109 @@ fn the_entry_face_reads_a_template_on_stdin_and_hands_op_the_same_bytes() {
     );
 }
 
+/// What the fake op.exe of call `n` had on stdin (`char`, `pipe`, `disk`, `none`).
+fn stdin_of(sb: &Sandbox, n: usize) -> String {
+    sb.env_of(n)
+        .lines()
+        .find_map(|l| l.strip_prefix("STDIN="))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn the_entry_face_gives_op_item_edit_nul_for_an_empty_pipe_and_the_template_otherwise() {
+    let _g = serial();
+    let sb = Sandbox::new("item-edit-empty");
+    let edit = [
+        s("--reason"),
+        s("add a note"),
+        s("item"),
+        s("edit"),
+        s("x"),
+        s("notesPlain=line 1\nline 2"),
+    ];
+    let out = sb.run(&edit, &[], b"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stdin_of(&sb, 1),
+        "char",
+        "an empty pipe: op.exe gets NUL, so that op reads no template: {}",
+        sb.env_of(1)
+    );
+
+    let sb = Sandbox::new("item-create-json");
+    let template = br#"{"title":"t","category":"SECURE_NOTE"}"#;
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("create an item"),
+            s("item"),
+            s("create"),
+            s("--vault"),
+            s("v"),
+            s("-"),
+        ],
+        &[],
+        template,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdin_of(&sb, 1), "pipe", "{}", sb.env_of(1));
+    assert_eq!(out.stdout, template, "op.exe got the template on its stdin");
+
+    // Other calls keep the caller's stdin as it is.
+    let sb = Sandbox::new("item-get-pipe");
+    let out = sb.run(
+        &[s("--reason"), s("read"), s("item"), s("get"), s("x")],
+        &[],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdin_of(&sb, 1), "pipe", "{}", sb.env_of(1));
+}
+
+#[test]
+fn run_gives_op_nul_when_the_payload_says_stdin_null() {
+    let _g = serial();
+    let sb = Sandbox::new("run-stdin-null");
+    let mut p = sb.payload("desktop", &["item", "edit", "x", "notesPlain=a"]);
+    p["stdin"] = serde_json::json!("null");
+    let out = sb.run_payload(&p.to_string(), &[], b"not for op");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdin_of(&sb, 1), "char", "{}", sb.env_of(1));
+    assert!(
+        out.stdout.is_empty(),
+        "op read nothing of the runner's stdin"
+    );
+
+    let sb = Sandbox::new("run-stdin-service");
+    let mut p = sb.payload("service", &["item", "edit", "x", "notesPlain=a"]);
+    p["stdin"] = serde_json::json!("null");
+    let out = sb.run_payload(&p.to_string(), &[("OP_SERVICE_ACCOUNT_TOKEN", "tok")], b"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stdin_of(&sb, 1),
+        "char",
+        "service mode too: {}",
+        sb.env_of(1)
+    );
+
+    let sb = Sandbox::new("run-stdin-inherit");
+    let p = sb.payload("help", &["--version"]);
+    let out = sb.run_payload(&p.to_string(), &[], b"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stdin_of(&sb, 1),
+        "pipe",
+        "no stdin field: op.exe gets the runner's stdin: {}",
+        sb.env_of(1)
+    );
+}
+
 #[test]
 fn the_entry_face_reads_template_and_env_files_relative_to_its_directory() {
     let _g = serial();

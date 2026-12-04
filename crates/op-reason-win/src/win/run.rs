@@ -15,7 +15,7 @@ use op_reason_core::args::Mode;
 use op_reason_core::contract::{self, Payload};
 use op_reason_core::lang::Lang;
 use op_reason_core::result::{self, StderrMatch};
-use op_reason_core::{messages, settings, time};
+use op_reason_core::{messages, settings, stdin, time};
 
 use super::app::{self, How, Outcome};
 use super::{console, holder, mutex, opexe, toast};
@@ -205,7 +205,11 @@ fn call(p: &Payload, lang: Lang, out: &Out) -> i32 {
             } else {
                 opexe::Stderr::Inherit
             },
-            input: None,
+            input: if p.stdin == stdin::NULL {
+                opexe::Input::Null
+            } else {
+                opexe::Input::Inherit
+            },
         };
         let mut o = Outcome::default();
         let code = match p.mode.as_str() {

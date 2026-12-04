@@ -1,7 +1,8 @@
 // A fake op.exe for the Windows tests, compiled with Add-Type -OutputType ConsoleApplication.
 //
 // Every call appends one JSON line to %FAKE_DIR%\calls.jsonl: the arguments as received, whether OPREASON_PAYLOAD was
-// inherited, OP_SERVICE_ACCOUNT_TOKEN and OP_BIOMETRIC_UNLOCK_ENABLED.
+// inherited, OP_SERVICE_ACCOUNT_TOKEN, OP_BIOMETRIC_UNLOCK_ENABLED and what its stdin is (GetFileType: char for a
+// console or NUL, pipe, disk, none).
 //   whoami   writes FAKE_WHOAMI_OUT (when set) and exits with FAKE_WHOAMI_RC (default 1)
 //   signout  writes SIGNOUT-OUT / SIGNOUT-ERR and exits 0
 //   other    sleeps FAKE_SLEEP_MS, writes FAKE_OUT, copies stdin to stdout byte for byte (unless FAKE_NO_STDIN is set),
@@ -10,11 +11,30 @@
 //            URL and a newline to the file, records no call and exits 0
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
 public static class FakeOp
 {
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll")]
+    static extern uint GetFileType(IntPtr handle);
+
+    static string StdinKind()
+    {
+        IntPtr h = GetStdHandle(-10);
+        if (h == IntPtr.Zero || h == new IntPtr(-1)) return "none";
+        switch (GetFileType(h))
+        {
+            case 1: return "disk";
+            case 2: return "char";
+            case 3: return "pipe";
+            default: return "none";
+        }
+    }
+
     static string Env(string name)
     {
         string v = Environment.GetEnvironmentVariable(name);
@@ -52,6 +72,7 @@ public static class FakeOp
         line.Append("],\"payload\":").Append(Environment.GetEnvironmentVariable("OPREASON_PAYLOAD") != null ? "true" : "false");
         line.Append(",\"sa\":").Append(Json(Environment.GetEnvironmentVariable("OP_SERVICE_ACCOUNT_TOKEN")));
         line.Append(",\"bio\":").Append(Json(Environment.GetEnvironmentVariable("OP_BIOMETRIC_UNLOCK_ENABLED")));
+        line.Append(",\"stdin\":").Append(Json(StdinKind()));
         line.Append("}\n");
         File.AppendAllText(Path.Combine(dir, "calls.jsonl"), line.ToString(), new UTF8Encoding(false));
 
