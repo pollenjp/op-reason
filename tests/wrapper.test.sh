@@ -76,6 +76,9 @@
 #   Closed stdin: nothing extra on stderr
 #   Log rotation at 1 MiB; nothing left under the state directory after a call (no run/ entries, no current.json, no
 #     temporary files); run/ entries older than an hour are removed, unless their call's process still runs
+#   stdin for op.exe (design 2026-12-04-op-stdin-design.md): op item create / edit with /dev/null, an empty stdin or a
+#     terminal → payload stdin "null"; with a template on stdin → "inherit" and op gets it; other calls: /dev/null →
+#     "null", a pipe, a file or a terminal → "inherit"
 #   Non-UTF-8 argument bytes reach op unchanged; a removed current directory still runs; a closed stdout does not panic
 #   The language (design 2026-11-15-language-toggle-design.md §2 and §5)
 #     - LANG / LC_ALL alone no longer choose Japanese
@@ -1225,6 +1228,59 @@ OP_SERVICE_ACCOUNT_TOKEN=tok stdin_file=${refs_dir}/tpl.in run_op refssa --reaso
 detail="facts=$(payload_field '.facts') $(last start)"
 check "a service call collects no references (no window)" \
   test "$(payload_field '.facts')" == null -a "$(last_field start 'has("refs")')" == false
+
+echo "== stdin for op.exe (design 2026-12-04-op-stdin-design.md)"
+# op item create / op item edit read an item template from a pipe; a Windows program started from WSL gets a pipe in
+# place of a terminal or /dev/null. The payload's stdin "null" makes the runner give op.exe NUL.
+# The payload's stdin, "missing" when it has none (jq -r prints null for a missing field)
+payload_stdin() {
+  payload_field '.stdin // "missing"' "${1:-1}"
+}
+printf '' >"${work}/empty.in"
+printf '{"title":"t","category":"SECURE_NOTE"}' >"${work}/item.json"
+printf 'line 1\nline 2\n' >"${work}/lines.in"
+reset
+run_op editnull --reason "メモを足す" item edit x --vault v $'notesPlain=1 行目\n2 行目'
+edit_null=$(payload_stdin)
+edit_null_out=$(cat "${work}/editnull.out")
+stdin_file=${work}/empty.in run_op editempty --reason "メモを足す" item edit x 'notesPlain=a'
+edit_empty=$(payload_stdin 2)
+stdin_file=${work}/item.json run_op createjson --reason "項目を作る" item create --vault v -
+create_json=$(payload_stdin 3)
+OP_SERVICE_ACCOUNT_TOKEN=tok run_op editsa --reason "service account" items edit x 'notesPlain=a'
+edit_sa=$(payload_stdin 4)
+detail="null=${edit_null} out=${edit_null_out} empty=${edit_empty} json=${create_json} sa=${edit_sa}"
+if [[ ${edit_null} == null && -z ${edit_null_out} && ${edit_empty} == null && ${create_json} == inherit &&
+  ${edit_sa} == null ]] && cmp -s "${work}/item.json" "${work}/createjson.out"; then
+  ok "op item edit / create: /dev/null and an empty stdin give op.exe NUL (service mode too); a template on stdin reaches op"
+else
+  ng "op item edit / create: /dev/null and an empty stdin give op.exe NUL (service mode too); a template on stdin reaches op" "${detail}"
+fi
+reset
+run_op getnull --reason "読む" item get x
+get_null=$(payload_stdin)
+stdin_file=${work}/lines.in run_op getlines --reason "読む" item get -
+get_lines=$(payload_stdin 2)
+stdin_file=${work}/empty.in run_op getempty --reason "読む" item get x
+get_empty=$(payload_stdin 3)
+detail="null=${get_null} lines=${get_lines} empty=${get_empty}"
+if [[ ${get_null} == null && ${get_lines} == inherit && ${get_empty} == inherit ]] \
+  && cmp -s "${work}/lines.in" "${work}/getlines.out"; then
+  ok "other calls: /dev/null gives op.exe NUL; a pipe or a file (also an empty one) stays the caller's stdin"
+else
+  ng "other calls: /dev/null gives op.exe NUL; a pipe or a file (also an empty one) stays the caller's stdin" "${detail}"
+fi
+if command -v script >/dev/null; then
+  reset
+  # The fake op.exe would read the terminal to the end
+  FAKE_NO_STDIN=1 script -qec "'${op}' --reason 'メモを足す' item edit x 'notesPlain=a'; '${op}' --reason '読む' item get x" \
+    /dev/null >"${work}/tty.out" 2>&1
+  detail="edit=$(payload_stdin) get=$(payload_stdin 2) out=$(cat "${work}/tty.out")"
+  check "a terminal: op item edit gives op.exe NUL; other calls keep the terminal" \
+    test "$(payload_stdin)" == null -a "$(payload_stdin 2)" == inherit
+else
+  ok "a terminal: skipped (no script)"
+fi
 
 echo "== Unusual inputs"
 reset
