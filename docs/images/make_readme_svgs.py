@@ -14,8 +14,9 @@
   of crates/op-reason-win/src/ui.rs, in the dark look of crates/op-reason-win/src/theme.rs (the windows follow Windows'
   app mode; the animations show the dark one). The refusal and the log table are op-reason's output
   (the texts of crates/op-reason-core/src/messages.rs and logview.rs), the saved choice of a language is the file of
-  crates/op-reason-core/src/settings/file.rs. The 1Password approval prompt is a plain box: it copies neither the look
-  nor the words of 1Password's screen.
+  crates/op-reason-core/src/settings/file.rs. The 1Password approval prompt is a reproduction after the screenshots
+  in 1Password's documentation, with its words in English and Japanese (PROMPT_TEXT), not the real screen; its
+  1Password icon is a blue ring with a keyhole, not 1Password's logo.
 - The SSH relay's scene: its window that asks with the texts of crates/op-reason-win/src/relay_ui.rs (the call's
   process tree, its countdown ticking), the toasts of signatures that passed without a window as
   crates/op-reason-win/src/win/pass_window.rs draws them in the same dark look, moving by the rules and
@@ -631,10 +632,35 @@ PROMPT_PATH = "~/src/infra"
 REPO, BRANCH = "example/infra", "main"  # the place of the calls: this repository and branch, in PROMPT_PATH
 DAY = "2026-11-15"
 
-PROMPT_BOX = {  # the 1Password approval prompt, as a plain box
-    "en": {"title": "1Password approval prompt", "deny": "Deny", "approve": "Approve"},
-    "ja": {"title": "1Password の承認の画面", "deny": "拒否", "approve": "許可"},
+# The 1Password approval prompt, reproduced after the screenshots that 1Password publishes in its documentation (the
+# SSH prompts of the WSL integration (English) and of Windows (Japanese), and the CLI prompts of the macOS app (English
+# and Japanese)): a light panel without a title bar, a bold heading, the icon of the app that asks joined to 1Password's
+# by a check, a line that names the app, the card of the account (CLI) or of the key (SSH), for SSH a box to approve
+# for all applications, and at the bottom right a gray button to turn it down and a blue Authorize with the face of
+# Windows Hello. Not the real screen: no screenshot of the CLI prompt on Windows could be found, so its line and its
+# Cancel come from the macOS app; the colors and the fonts are near, not measured. Its 1Password icon is a blue ring
+# with a keyhole, not 1Password's logo.
+PROMPT_APP = "WindowsTerminal"  # the app that asks: the terminal that Claude Code runs in, through WSL
+PROMPT_NAMES = {"cli": "Example", "ssh": "GitHub"}  # the card's name: an account's, or a key's (made up)
+PROMPT_TEXT = {  # per language: the heading, then per kind the lines (runs of (text, bold)) and the gray button
+    "en": {
+        "title": "1Password Access Requested",
+        "authorize": "Authorize",
+        "all": "Approve for all applications",
+        "cli": ([[("Allow ", False), (PROMPT_APP, True), (" to get CLI access", False)]], "Cancel"),
+        "ssh": ([[("Allow ", False), (PROMPT_APP, True), (" to use ", False), ("SSH key", True)]], "Deny"),
+    },
+    "ja": {
+        "title": "1Passwordアクセスリクエスト",
+        "authorize": "認証",
+        "all": "すべてのアプリで承認する",
+        "cli": ([[("許可 ", False), (PROMPT_APP, True)], [("CLIにアクセスするには", False)]], "キャンセル"),
+        "ssh": ([[("許可 ", False), (PROMPT_APP, True), (" 使用 ", False), ("SSHキー", True)]], "拒否"),
+    },
 }
+PROMPT_EM = 1 / 23  # the size of the prompt's text, per its width
+PROMPT_INK = "#262626"
+PROMPT_BLUE = "#0572ec"
 
 TEXTS = {
     "en": {
@@ -644,10 +670,12 @@ TEXTS = {
             'staging VM" read "op://Private/proxmox/token". op-reason\'s window opens at the top right of the screen, '
             "dark: the reason first, in large letters; the caller (Claude Code and its process id), the repository "
             "with its branch and the directory as chips; the command in a monospace box, the program and the reference "
-            "in color; a band that marks where 1Password's prompt usually opens. The 1Password approval prompt (drawn "
-            "as a plain box) opens in the middle of the screen. After a click on Approve, op prints the value (hidden "
-            "here), op-reason signs out and its window closes, and op-reason-log shows the call as one line: approved, "
-            "by Claude, with the reason and the command."
+            "in color; a band that marks where 1Password's prompt usually opens. The 1Password approval prompt (a "
+            "reproduction after 1Password's published screenshots, not the real screen) opens in front, left of "
+            "op-reason's window: 1Password Access Requested, the terminal's icon joined to 1Password's by a check, "
+            "Allow WindowsTerminal to get CLI access, the account Example, and Cancel and Authorize. After a click on "
+            "Authorize, op prints the value (hidden here), op-reason signs out and its window closes, and "
+            "op-reason-log shows the call as one line: approved, by Claude, with the reason and the command."
         ),
         "call.user": "Create the staging VM on Proxmox.",
         "call.assistant": "I need the Proxmox API token first.",
@@ -708,7 +736,8 @@ TEXTS = {
         "lang.desc": (
             "Animation: op-reason's window opens in English, its default, at the top right of the screen, with the "
             "language switch, a pill of English and 日本語, at the right of its last row, and the 1Password approval "
-            "prompt (drawn as a plain box) opens in the middle of the screen. A click on 日本語 turns the window "
+            "prompt (a reproduction after 1Password's published screenshots, not the real screen) opens left of the "
+            "window. A click on 日本語 turns the window "
             "Japanese at once: 日本語 is now bold on the lighter half of the pill, and English is the half to click. "
             "The prompt keeps the focus, and the choice is kept in "
             "%LOCALAPPDATA%\\op-reason\\settings.json. After the approval, the next call opens its window in Japanese."
@@ -756,8 +785,10 @@ TEXTS = {
             'op --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token" '
             "を打つ。画面の右上に op-reason のウィンドウが暗い色で開き、一番上に理由を大きな字で、呼び手 (Claude Code と "
             "process id)・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に色分けして出し、"
-            "1Password の画面がふつう出る所を帯で示す。画面の真ん中に 1Password の承認の画面 (素の箱で描いたもの) "
-            "が出る。許可を押すと "
+            "1Password の画面がふつう出る所を帯で示す。op-reason のウィンドウの左、手前に 1Password の承認の画面 "
+            "(公開されている画像に合わせて描いた再現。実機の画面そのものではない) が出る: 1Passwordアクセスリクエスト"
+            "の見出し、端末のアイコンと 1Password のアイコンをつなぐチェック、許可 WindowsTerminal CLIにアクセスするには、"
+            "アカウント Example、キャンセル と 認証。認証 を押すと "
             "op が値を出し (図では伏せた)、op-reason が sign out してウィンドウが消え、op-reason-log にその呼び出しが "
             "1 行で出る (許可・Claude・理由・コマンド)。"
         ),
@@ -815,7 +846,8 @@ TEXTS = {
         "lang.title": "op-reason: ウィンドウで表示の言語を選ぶ",
         "lang.desc": (
             "アニメーション: 画面の右上に op-reason のウィンドウが既定の英語で開き、最下行の右に言語の切り替え (English と "
-            "日本語 を並べた丸いスイッチ) が出る。画面の真ん中には 1Password の承認の画面 (素の箱で描いたもの) が出る。"
+            "日本語 を並べた丸いスイッチ) が出る。ウィンドウの左には 1Password の承認の画面 (公開されている画像に合わせて"
+            "描いた再現。実機の画面そのものではない) が出る。"
             "日本語 を押すと、ウィンドウはその場で日本語に変わる (日本語 が明るい側で太字になり、English が押せる側になる)。"
             "フォーカスは承認の画面のままで、"
             "選んだ言語は %LOCALAPPDATA%\\op-reason\\settings.json に残る。許可したあとの次の呼び出しは、ウィンドウが"
@@ -1885,56 +1917,144 @@ def mini_window(x: float, y: float, w: float, lang: str, caller: str, reason: st
     )
 
 
-def button(x: float, y: float, w: float, h: float, label: str, size: float, primary: bool) -> str:
-    fill, stroke, ink = (APPROVE, APPROVE, "#ffffff") if primary else ("#ffffff", "#b4b9c1", INK)
+# The prompt's icons, each in a box of 56 × 56 (scaled to its place): the app that asks (a terminal), 1Password (a blue
+# ring with a keyhole), the account (a person), the SSH key (a terminal with a key) and the face of Windows Hello (20 ×
+# 20)
+PROMPT_ICONS = {
+    "app": (
+        '<rect x="2" y="2" width="52" height="52" rx="12" fill="#1f1f1f"/>'
+        '<path d="M14,20L24,28L14,36" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" '
+        'stroke-linejoin="round"/><path d="M28,38H42" stroke="#fff" stroke-width="4" stroke-linecap="round"/>'
+    ),
+    "1p": (
+        f'<circle cx="28" cy="28" r="27" fill="{PROMPT_BLUE}"/><circle cx="28" cy="28" r="20.5" fill="#fff"/>'
+        '<circle cx="28" cy="24" r="5.6" fill="#1f2a44"/><path d="M25,27.5L23.4,37.5H32.6L31,27.5Z" fill="#1f2a44"/>'
+    ),
+    "cli": (
+        '<rect x="1.4" y="1.4" width="53.2" height="53.2" rx="11" fill="#5b6b7f"/><circle cx="28" cy="21" r="9.8" '
+        'fill="#fff"/><path d="M11.2,49Q28,29.4 44.8,49Z" fill="#fff"/>'
+    ),
+    "ssh": (
+        '<rect x="1.4" y="1.4" width="53.2" height="53.2" rx="11" fill="#4a5563"/>'
+        '<path d="M11.2,15.4L19.6,21L11.2,26.6" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" '
+        'stroke-linejoin="round"/><circle cx="37.8" cy="36.4" r="7.3" fill="none" stroke="#f6c26b" stroke-width="4.2"/>'
+        '<path d="M32.2,41.3L19.6,49M23.8,46.2L21.3,42.3" stroke="#f6c26b" stroke-width="4.2" stroke-linecap="round"/>'
+    ),
+    "hello": (
+        '<circle cx="6.5" cy="7.6" r="1.4" fill="#fff"/><circle cx="13.5" cy="7.6" r="1.4" fill="#fff"/>'
+        '<path d="M5.4,11.6Q10,16.4 14.6,11.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>'
+    ),
+}
+
+
+def icon(name: str, x: float, y: float, size: float) -> str:
+    """One of PROMPT_ICONS with its top left at (x, y), `size` wide."""
+    unit = 20 if name == "hello" else 56
+    return f'<g transform="translate({num(x)},{num(y)}) scale({size / unit:.5f})">{PROMPT_ICONS[name]}</g>'
+
+
+def rich(cx: float, y: float, parts: list, size: float, fill: str) -> str:
+    """A line of runs of (text, bold), centered at `cx` with its baseline at `y`, in the room est_width gives it."""
+    room = sum(est_width(t, size, bold) for t, bold in parts)
+    spans = "".join(f'<tspan class="b">{esc(t)}</tspan>' if bold else esc(t) for t, bold in parts)
     return (
-        f'<rect x="{num(x + 0.5)}" y="{num(y + 0.5)}" width="{num(w - 1)}" height="{num(h - 1)}" rx="5" '
-        f'fill="{fill}" stroke="{stroke}"/>'
-        + text(x + w / 2, y + h / 2 + size * 0.36, label, size, ink, True, "middle")
+        f'<text x="{num(cx)}" y="{num(y)}" font-size="{num(size)}" fill="{fill}" text-anchor="middle" '
+        f'textLength="{num(room)}" lengthAdjust="spacingAndGlyphs" xml:space="preserve">{spans}</text>'
     )
 
 
-def prompt_box(
-    m: Motion, x: float, y: float, w: float, h: float, lang: str, presses: tuple, small: bool = False, focus=False
-):
-    """The 1Password approval prompt, as a plain box (a padlock, a title and two buttons). `focus`: ringed as the
-    window that has the focus.
+def prompt_rows(lang: str, kind: str) -> list:
+    """The rows of the prompt from its top, in em: (name, height). Their sum is its height."""
+    lines = PROMPT_TEXT[lang][kind][0]
+    rows = [("pad", 1.05), ("title", 1.625), ("gap", 0.6), ("icons", 2.9), ("gap", 0.6)]
+    rows += [("line", 1.3)] * len(lines)
+    rows += [("gap", 0.7), ("card", 3.0)]
+    if kind == "ssh":
+        rows += [("gap", 0.55), ("all", 1.2)]
+    return rows + [("gap", 0.7), ("buttons", 1.75), ("pad", 1.0)]
 
-    Returns the parts and the center of the approve button.
+
+def prompt_h(w: float, lang: str, kind: str = "cli") -> float:
+    """The height of the prompt `w` wide."""
+    return sum(h for _, h in prompt_rows(lang, kind)) * w * PROMPT_EM
+
+
+def prompt_box(m: Motion, x: float, y: float, w: float, lang: str, presses: tuple, focus=False, kind: str = "cli"):
+    """The 1Password approval prompt (PROMPT_TEXT), `w` wide with its top left at (x, y): kind "cli" (op asks) or
+    "ssh" (a key is to sign). Its text scales with its width. `focus`: ringed as the window that has the focus.
+
+    Returns the parts, the center of the Authorize button and the height.
     """
-    p = PROMPT_BOX[lang]
-    size = 11.5 if small else 13.5
-    bw, bh = (64, 22) if small else (80, 27)
-    by = y + h - bh - (8 if small else 11)
-    ax = x + w - bw - (10 if small else 12)
-    dx = ax - bw - 8
-    lx, ly = x + (12 if small else 16), y + (8 if small else 16)
-    lock = (
-        f'<path d="M{num(lx + 3)},{num(ly + 6)}V{num(ly + 3.5)}a3.5,3.5 0 0 1 7,0V{num(ly + 6)}" fill="none" '
-        f'stroke="{MUTED}" stroke-width="1.7"/>'
-        f'<rect x="{num(lx)}" y="{num(ly + 6)}" width="13" height="10" rx="2" fill="{MUTED}"/>'
-    )
-    ring = (
-        f'<rect x="{num(x - 2.5)}" y="{num(y - 2.5)}" width="{num(w + 5)}" height="{num(h + 5)}" rx="10" fill="none" '
-        f'stroke="{APPROVE}" stroke-width="2"/>'
-    )
+    p = PROMPT_TEXT[lang]
+    lines, cancel = p[kind]
+    e = w * PROMPT_EM
+    h = prompt_h(w, lang, kind)
+    cx = x + w / 2
     out = [
-        f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="8" fill="#ffffff" stroke="{LINE}" '
-        'filter="url(#shadow)"/>',
-        ring if focus else "",
-        lock,
-        text(lx + 21, ly + 14, p["title"], size, INK, True),
-        f'<line x1="{num(x + 1)}" y1="{num(by - (4.5 if small else 9.5))}" x2="{num(x + w - 1)}" '
-        f'y2="{num(by - (4.5 if small else 9.5))}" stroke="#e5e7eb"/>',
-        button(dx, by, bw, bh, p["deny"], size - 1, False),
-        button(ax, by, bw, bh, p["approve"], size - 1, True),
+        box(x, y, w, h, 0.6 * e, "#f7f7f7", "#c6c6c6", more=' filter="url(#shadow)"'),
+        box(x - 2.5, y - 2.5, w + 5, h + 5, 0.6 * e + 2.5, "none", APPROVE, 2) if focus else "",
     ]
+    top, k = y, 0
+    for name, rh in prompt_rows(lang, kind):
+        rh *= e
+        mid = top + rh / 2
+        if name == "title":
+            out.append(rich(cx, mid + 0.45 * 1.25 * e, [(p["title"], True)], 1.25 * e, PROMPT_INK))
+        elif name == "icons":
+            s, ck, ln = rh, 1.0 * e, 1.4 * e
+            left = cx - s - ln - ck / 2
+            out += [
+                icon("app", left, top, s),
+                f'<line x1="{num(left + s)}" y1="{num(mid)}" x2="{num(cx + ck / 2 + ln)}" y2="{num(mid)}" '
+                f'stroke="#c9c9c9" stroke-width="{num(0.12 * e)}"/>',
+                dot(cx, mid, ck / 2, "#53b53d"),
+                f'<path d="M{num(cx - 0.29 * e)},{num(mid + 0.03 * e)}l{num(0.2 * e)},{num(0.19 * e)}'
+                f'l{num(0.38 * e)},{num(-0.41 * e)}" fill="none" stroke="#fff" stroke-width="{num(0.16 * e)}" '
+                'stroke-linecap="round" stroke-linejoin="round"/>',
+                icon("1p", cx + ck / 2 + ln, top, s),
+            ]
+        elif name == "line":
+            out.append(rich(cx, mid + 0.36 * e, lines[k], e, PROMPT_INK))
+            k += 1
+        elif name == "card":
+            cl, cw = x + e, w - 2 * e
+            out += [
+                box(cl, top, cw, rh, 0.5 * e, "#ffffff", "#e1e1e1"),
+                text(cl + 0.9 * e, mid + 0.38 * e, "›", 1.1 * e, "#808080"),
+                icon(kind, cl + 1.7 * e, mid - 0.95 * e, 1.9 * e),
+                text(cl + 4.0 * e, mid + 0.37 * e, PROMPT_NAMES[kind], 1.05 * e, PROMPT_INK, True),
+            ]
+        elif name == "all":
+            bx = x + 1.9 * e
+            out += [
+                box(bx, mid - 0.5 * e, e, e, 0.2 * e, "#ffffff", "#b0b0b0"),
+                text(bx + 1.6 * e, mid + 0.33 * e, p["all"], 0.92 * e, PROMPT_INK),
+            ]
+        elif name == "buttons":
+            size = 0.95 * e
+            aw = 1.1 * e + 0.35 * e + est_width(p["authorize"], size) + 1.6 * e
+            nw = est_width(cancel, size) + 1.6 * e
+            ax = x + w - e - aw
+            nx = ax - 0.5 * e - nw
+            ok = (ax, top, aw, rh)
+            out += [
+                box(nx, top, nw, rh, 0.4 * e, "#efefef", "#e1e1e1"),
+                rich(nx + nw / 2, mid + 0.34 * size, [(cancel, False)], size, PROMPT_INK),
+                box(ax, top, aw, rh, 0.4 * e, PROMPT_BLUE),
+                icon("hello", ax + 0.8 * e, mid - 0.55 * e, 1.1 * e),
+                rich(
+                    ax + aw - 0.8 * e - est_width(p["authorize"], size) / 2,
+                    mid + 0.34 * size,
+                    [(p["authorize"], False)],
+                    size,
+                    "#ffffff",
+                ),
+            ]
+        top += rh
+    ax, ay, aw, ah = ok
     for t in presses:
-        out.append(
-            f'<rect x="{num(ax)}" y="{num(by)}" width="{num(bw)}" height="{num(bh)}" rx="5" fill="#000"'
-            f"{m.pulse(t, 0.18, 'opacity:.22')}/>"
-        )
-    return "".join(out), (ax + bw / 2, by + bh / 2)
+        out.append(box(ax, ay, aw, ah, 0.4 * e, "#000", more=m.pulse(t, 0.18, "opacity:.22")))
+    return "".join(out), (ax + aw / 2, ay + ah / 2), h
 
 
 ARROW = (
@@ -2066,7 +2186,12 @@ def log_table(lang: str, calls: tuple) -> list:
 
 # ---- scenes ----
 
-PROMPT_W, PROMPT_H = 288, 96  # the approval prompt of the scenes of a call
+# The approval prompt of the scenes of a call (1 and 5): its width, and its left, so that its right edge stays this far
+# left of op-reason's window. On a real screen 1Password's prompt opens in the middle, clear of op-reason's window at
+# the top right; this desktop is too small for both at their real sizes, so the prompt is a little smaller and left of
+# the middle, and the window keeps its reason, chips, command, band and footer in sight.
+PROMPT_W = 260
+PROMPT_X = CALL_W - WIN_RIGHT - WIN_W - 12 - PROMPT_W
 
 
 def op_call(lang: str, key: str, clock: str) -> dict:
@@ -2094,7 +2219,7 @@ def scene_call(lang: str) -> str:
     t_click, t_value, t_close, t_log, t_table = 5.7, 6.1, 7.5, 8.9, 9.4
 
     # Claude Code in a WSL terminal at the top left, staying clear of op-reason's window (top right) and of the
-    # approval prompt (the middle of the 16:9 screen)
+    # approval prompt (below it)
     top = 16
     command = f'op --reason "{reason}" read "{PROXMOX}")'
     tool_lines = wrap(command, (48, 48))
@@ -2124,9 +2249,8 @@ def scene_call(lang: str) -> str:
         ),
     ]
 
-    # op-reason's window at the top right, then the 1Password approval prompt (drawn in front, in the middle of the
-    # screen, overlapping only the bottom-left corner of the window's guide band while keeping the reason, chips,
-    # command and language switch clear)
+    # op-reason's window at the top right, then the 1Password approval prompt (drawn in front, left of the window and
+    # below the terminal, clear of both)
     call = op_call(lang, "proxmox", "10:42:07")
     lights = (("caller", 2.3, 3.1), ("reason", 3.2, 4.5))
     win, win_h, _ = op_window(c, CALL_W - WIN_RIGHT - WIN_W, WIN_TOP, lang, call, lights)
@@ -2134,8 +2258,8 @@ def scene_call(lang: str) -> str:
     hidden, shown = "opacity:0;transform:translateY(-8px)", "opacity:1;transform:translateY(0)"
     parts.append(g(m.at(t_window, t_close, 0.3, hidden=hidden, shown=shown), win))
 
-    pw, ph = PROMPT_W, PROMPT_H
-    prompt, approve = prompt_box(m, (CALL_W - pw) / 2, (CALL_H - ph) / 2, pw, ph, lang, (t_click,))
+    prompt, approve, ph = prompt_box(m, PROMPT_X, 236, PROMPT_W, lang, (t_click,))
+    assert 236 + ph <= CALL_H - TASKBAR_H - 12, f"approval prompt ({ph:.1f}) reaches the taskbar"
     parts.append(g(m.at(t_prompt, t_click + 0.15, 0.2), prompt))
 
     # afterwards, op-reason-log shows the call
@@ -2234,10 +2358,13 @@ def scene_leak(lang: str) -> str:
                 moves.append((t_click + 0.4, t_click + 1.2, rest))
         # the prompt (each call that asks) and op-reason's window (each call)
         spans = [(a, v) for (_, a, _, v, _), asks in zip(calls, (True, reason), strict=True) if asks]
-        bw, bh = 228, 64
-        prompt, approve = prompt_box(
-            m, px + (pw - bw) / 2, sy + (sh - bh) / 2, bw, bh, lang, tuple(presses), small=True
-        )
+        # in the middle, between the first line of terminal 1 and terminal 2's: in front of terminal 1's lower lines
+        # as on a real desktop
+        bw = 180
+        bh = prompt_h(bw, lang)
+        top = sy + 145 + (133 - bh) / 2
+        assert bh <= 133, f"approval prompt ({bh:.1f}) hides a terminal's call"
+        prompt, approve, _ = prompt_box(m, px + (pw - bw) / 2, top, bw, lang, tuple(presses))
         c.add(g(m.shown(spans, 0.2), prompt))
         if reason:
             for k, (_, t_ask, _, _, t_close) in enumerate(calls):
@@ -2397,21 +2524,22 @@ def scene_lang(lang: str) -> str:
         g(m.at(t_window2, None, 0.3, **slide), win_next),
     ]
 
-    # the approval prompt in the middle of the screen (drawn in front of the window's bottom-left corner), ringed as
-    # the window with the focus; a glow and a note on it after the click on the switch
-    pw, ph = PROMPT_W, PROMPT_H
-    px, py = (CALL_W - pw) / 2, (CALL_H - ph) / 2
-    prompt, approve = prompt_box(m, px, py, pw, ph, lang, (t_click,), focus=True)
+    # the approval prompt left of the window (below the card of the saved choice, above the terminal), ringed as the
+    # window with the focus; a glow and a note under it after the click on the switch
+    pw, px, py = PROMPT_W, PROMPT_X, 146
+    prompt, approve, ph = prompt_box(m, px, py, pw, lang, (t_click,), focus=True)
     glow = (
         f'<rect x="{num(px - 4)}" y="{num(py - 4)}" width="{num(pw + 8)}" height="{num(ph + 8)}" rx="11" fill="none" '
         f'stroke="{APPROVE}" stroke-width="8" stroke-opacity=".35"{m.band(t_switch, 5.2)}/>'
     )
     badge_w = max(est_width(tx["lang.badge"], 13, True) + 38, 200)
-    bx, by = CALL_W / 2 - badge_w / 2, py + ph + 12
+    mid = px + pw / 2
+    bx, by = mid - badge_w / 2, py + ph + 12
+    assert by + 26 <= 384 - 6, "the note under the approval prompt reaches the terminal"
     badge = (
-        f'<path d="M{num(CALL_W / 2 - 6)},{num(by)}l6,-6l6,6Z" fill="{APPROVE}"/>'
+        f'<path d="M{num(mid - 6)},{num(by)}l6,-6l6,6Z" fill="{APPROVE}"/>'
         f'<rect x="{num(bx)}" y="{num(by)}" width="{num(badge_w)}" height="26" rx="13" fill="{APPROVE}"/>'
-        + text(CALL_W / 2, by + 17.5, tx["lang.badge"], 13, "#ffffff", True, "middle")
+        + text(mid, by + 17.5, tx["lang.badge"], 13, "#ffffff", True, "middle")
     )
     parts += [
         g(m.shown([(t_prompt, t_click + 0.15), (t_window2 + 0.15, None)], 0.2), prompt, glow),
@@ -2429,7 +2557,7 @@ def scene_lang(lang: str) -> str:
     )
     parts.append(g(m.at(t_switch + 0.6, None, 0.3), card))
 
-    rest = (280, py + ph / 2)  # the mouse before and after: on the desktop, left of the prompt
+    rest = (px - 70, py + ph / 2)  # the mouse before and after: on the desktop, left of the prompt
     parts += [
         mouse(
             m,

@@ -13,7 +13,7 @@ Every call
 3. shows a window with who calls, where, why and the command, next to 1Password's approval prompt, and
 4. is recorded in a log (`op-reason-log`).
 
-![Animation: in a WSL terminal, Claude Code runs op --reason "read the Proxmox API token to create the staging VM" read "op://Private/proxmox/token". op-reason's window opens at the top right of the screen, dark: the reason first, in large letters; the caller (Claude Code and its process id), the repository with its branch and the directory as chips; the command in a monospace box; a band that marks where 1Password's prompt usually opens; and the 1Password approval prompt (drawn as a plain box) opens in the middle of the screen. After a click on Approve, op prints the value (hidden here), op-reason signs out and its window closes, and op-reason-log shows the call as one line: approved, by Claude, with the reason and the command.](docs/images/readme-1-call.en.svg)
+![Animation: in a WSL terminal, Claude Code runs op --reason "read the Proxmox API token to create the staging VM" read "op://Private/proxmox/token". op-reason's window opens at the top right of the screen, dark: the reason first, in large letters; the caller (Claude Code and its process id), the repository with its branch and the directory as chips; the command in a monospace box; a band that marks where 1Password's prompt usually opens; and the 1Password approval prompt (a reproduction after 1Password's published screenshots, not the real screen) opens in front, left of op-reason's window: 1Password Access Requested, the terminal's icon joined to 1Password's by a check, Allow WindowsTerminal to get CLI access, the account Example, and Cancel and Authorize. After a click on Authorize, op prints the value (hidden here), op-reason signs out and its window closes, and op-reason-log shows the call as one line: approved, by Claude, with the reason and the command.](docs/images/readme-1-call.en.svg)
 
 It was written for AI coding agents (such as Claude Code) that run `op` on your behalf: you see what each request is
 for before you approve it, one approval never covers later requests, and you can review every call afterwards.
@@ -281,7 +281,7 @@ the notification, the messages and `op-reason-log`, on Windows and on WSL. The c
 to `OPREASON_LANG` (on WSL, `op-reason --settings` updates the copy `~/.local/state/op-reason/lang.json`; otherwise the
 next call does).
 
-![Animation: op-reason's window opens in English, its default, at the top right of the screen, with the language switch, a pill of English and 日本語, at the right of its last row, and the 1Password approval prompt (drawn as a plain box) opens in the middle of the screen. A click on 日本語 turns the window Japanese at once: 日本語 is now bold on the lighter half of the pill, and English is the half to click. The prompt keeps the focus, and the choice is kept in %LOCALAPPDATA%\op-reason\settings.json. After the approval, the next call opens its window in Japanese.](docs/images/readme-5-language.en.svg)
+![Animation: op-reason's window opens in English, its default, at the top right of the screen, with the language switch, a pill of English and 日本語, at the right of its last row, and the 1Password approval prompt (a reproduction after 1Password's published screenshots, not the real screen) opens left of the window. A click on 日本語 turns the window Japanese at once: 日本語 is now bold on the lighter half of the pill, and English is the half to click. The prompt keeps the focus, and the choice is kept in %LOCALAPPDATA%\op-reason\settings.json. After the approval, the next call opens its window in Japanese.](docs/images/readme-5-language.en.svg)
 
 ### Exit codes
 
@@ -647,7 +647,8 @@ python3 docs/images/make_readme_svgs.py      # the animations of the READMEs (do
   change a text or the layout, change the script, not the SVGs, and run it again in the development shell. Their
   texts are copies of op-reason's (the window, the refusal, the log table, the relay's window and toasts): `--check`,
   which CI runs, fails when the SVGs differ from the script's output, or when a copied text or time is no longer in the
-  Rust sources or in the HTML page of the relay's toasts (`docs/html/relay-screens.html`).
+  Rust sources or in the HTML page of the relay's toasts (`docs/html/relay-screens.html`). The 1Password approval
+  prompt in them is a reproduction drawn after the screenshots in 1Password's documentation, not the real screen.
 - The checks with the real 1Password app are listed in [docs/manual-verification.md](docs/manual-verification.md).
 - The design: [docs/superpowers/specs/2026-11-15-op-reason-design.md](docs/superpowers/specs/2026-11-15-op-reason-design.md);
   `op-reason.exe`: [docs/superpowers/specs/2026-11-15-windows-exe-design.md](docs/superpowers/specs/2026-11-15-windows-exe-design.md);
