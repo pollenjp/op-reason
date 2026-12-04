@@ -12,7 +12,7 @@ op-reason は、WSL と Windows で使う [1Password CLI](https://developer.1pas
 3. 1Password の承認の画面と一緒に、誰が・どこで・なぜ・何を打つかを出すウィンドウを出します
 4. 記録に残します (`op-reason-log`)
 
-![アニメーション: WSL の端末で Claude Code が op --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token" を打つ。画面の右上に op-reason のウィンドウが暗い色で開き、一番上に理由を大きな字で、呼び手 (Claude Code と process id)・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に出し、1Password の画面がふつう出る所を帯で示す。画面の真ん中に 1Password の承認の画面 (素の箱で描いたもの) が出る。許可を押すと op が値を出し (図では伏せた)、op-reason が sign out してウィンドウが消え、op-reason-log にその呼び出しが 1 行で出る (許可・Claude・理由・コマンド)。](docs/images/readme-1-call.ja.svg)
+![アニメーション: WSL の端末で Claude Code が op --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token" を打つ。画面の右上に op-reason のウィンドウが暗い色で開き、一番上に理由を大きな字で、呼び手 (Claude Code と process id)・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に出し、1Password の画面がふつう出る所を帯で示す。op-reason のウィンドウの左、手前に 1Password の承認の画面 (公開されている画像に合わせて描いた再現。実機の画面そのものではない) が出る: 1Passwordアクセスリクエストの見出し、端末のアイコンと 1Password のアイコンをつなぐチェック、許可 WindowsTerminal CLIにアクセスするには、アカウント Example、キャンセル と 認証。認証 を押すと op が値を出し (図では伏せた)、op-reason が sign out してウィンドウが消え、op-reason-log にその呼び出しが 1 行で出る (許可・Claude・理由・コマンド)。](docs/images/readme-1-call.ja.svg)
 
 AI のコーディングエージェント (Claude Code など) に `op` を打たせるために作りました。承認する前に何のための依頼かが分かり、
 1 回の承認が後の依頼に届かず、後からすべての呼び出しを見返せます。
@@ -274,7 +274,7 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 選べ、`set lang default` で `OPREASON_LANG` に戻ります (WSL の控え `~/.local/state/op-reason/lang.json` は
 `op-reason --settings` が直します。そうでなければ次の呼び出しが直します)。
 
-![アニメーション: 画面の右上に op-reason のウィンドウが既定の英語で開き、最下行の右に言語の切り替え (English と 日本語 を並べた丸いスイッチ) が出る。画面の真ん中には 1Password の承認の画面 (素の箱で描いたもの) が出る。日本語 を押すと、ウィンドウはその場で日本語に変わる (日本語 が明るい側で太字になり、English が押せる側になる)。フォーカスは承認の画面のままで、選んだ言語は %LOCALAPPDATA%\op-reason\settings.json に残る。許可したあとの次の呼び出しは、ウィンドウが日本語で開く。](docs/images/readme-5-language.ja.svg)
+![アニメーション: 画面の右上に op-reason のウィンドウが既定の英語で開き、最下行の右に言語の切り替え (English と 日本語 を並べた丸いスイッチ) が出る。ウィンドウの左には 1Password の承認の画面 (公開されている画像に合わせて描いた再現。実機の画面そのものではない) が出る。日本語 を押すと、ウィンドウはその場で日本語に変わる (日本語 が明るい側で太字になり、English が押せる側になる)。フォーカスは承認の画面のままで、選んだ言語は %LOCALAPPDATA%\op-reason\settings.json に残る。許可したあとの次の呼び出しは、ウィンドウが日本語で開く。](docs/images/readme-5-language.ja.svg)
 
 ### 終了コード
 
@@ -615,6 +615,7 @@ python3 docs/images/make_readme_svgs.py      # README の動く図 (docs/images/
   直すときは SVG ではなく script を直し、devShell の中で流して作り直してください。図の文は op-reason の文 (ウィンドウ・断り・
   記録の表・中継のウィンドウとトースト) の写しです。CI が流す `--check` は、SVG が script の出力と違うときと、写した文や時間が
   Rust のソースか中継のトーストの HTML 版 (`docs/html/relay-screens.html`) から消えたときに落ちます。
+  図の中の 1Password の承認の画面は、1Password の文書に載っている画像に合わせて描いた再現で、実機の画面そのものではありません。
 - 本物の 1Password で確かめる手順: [docs/manual-verification.ja.md](docs/manual-verification.ja.md)
 - 設計: [docs/superpowers/specs/2026-11-15-op-reason-design.md](docs/superpowers/specs/2026-11-15-op-reason-design.md) (英語)。
   `op-reason.exe` は [docs/superpowers/specs/2026-11-15-windows-exe-design.md](docs/superpowers/specs/2026-11-15-windows-exe-design.md) (英語)、
