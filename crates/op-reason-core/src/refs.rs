@@ -44,7 +44,8 @@ pub struct Plan {
 }
 
 /// op's global flags that take a value (`--account` is kept, the others are skipped).
-const GLOBAL_VALUE_FLAGS: [&str; 4] = ["--config", "--encoding", "--format", "--session"];
+pub(crate) const GLOBAL_VALUE_FLAGS: [&str; 4] =
+    ["--config", "--encoding", "--format", "--session"];
 
 /// Reads the arguments the way op does (pflag): the subcommand is the first argument that is not a flag, skipping the
 /// values of global flags; nothing after `--` is op's.

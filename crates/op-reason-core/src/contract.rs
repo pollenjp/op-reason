@@ -58,6 +58,11 @@ pub struct Payload {
     /// `inherit` or `scan`. Missing: `inherit`.
     #[serde(default = "default_stderr")]
     pub stderr: String,
+    /// `inherit` (`op.exe` gets the runner's stdin) or `null` (`op.exe` gets the `NUL` device: the caller's stdin is a
+    /// terminal or `/dev/null`, which a Windows program started from WSL would see as a pipe; design
+    /// `2026-12-04-op-stdin-design.md`). Missing: `inherit`.
+    #[serde(default = "default_stdin")]
+    pub stdin: String,
     /// What the window shows (desktop mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<Facts>,
@@ -77,6 +82,9 @@ fn default_lock_wait() -> u64 {
 }
 fn default_stderr() -> String {
     "inherit".to_string()
+}
+fn default_stdin() -> String {
+    crate::stdin::INHERIT.to_string()
 }
 
 /// Facts the launcher builds the window and toast texts from.
@@ -348,9 +356,10 @@ mod tests {
                 p.lang.as_str(),
                 p.lock.as_str(),
                 p.lock_wait,
-                p.stderr.as_str()
+                p.stderr.as_str(),
+                p.stdin.as_str()
             ),
-            ("en", "held", 90, "inherit")
+            ("en", "held", 90, "inherit", "inherit")
         );
         let st = Status::parse(
             r#"{"started":false,"error":"lock-timeout","holder":{"time":"12:00:00","caller":"Human","reason":"r","command":"op x"}}"#,
@@ -373,6 +382,7 @@ mod tests {
             lock: "held".into(),
             lock_wait: 90,
             stderr: "inherit".into(),
+            stdin: "null".into(),
             facts: Some(Facts {
                 time: "2026-11-15 12:00:00".into(),
                 caller: FactsCaller {
