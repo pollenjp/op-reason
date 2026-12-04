@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 — 2026-12-04
 
 - **`op item edit` from WSL no longer fails after the approval with `invalid JSON provided`.** op reads an item
   template (JSON) from stdin when stdin is a pipe or a file (`op item create` too, with or without `-`), and a Windows
@@ -10,6 +10,9 @@
   `op-reason.exe --run` and `launcher.ps1` follow; `op-reason.exe` called on Windows gives `NUL` for an empty pipe of
   these two calls. The guide for agents (`op-reason --skill`) shows how to add a note to an item, and what
   `invalid JSON provided` means.
+- The Japanese texts say ウィンドウ for a window, not 窓: the messages and the help, `op-reason --log`, the settings,
+  the windows of `op-reason.exe` and the PowerShell launcher, `README.ja.md` and the manual checks.
+- The READMEs' desktop animations and the HTML page of the relay's screens are laid out in 16:9.
 
 ## 0.9.0 — 2026-11-27
 
