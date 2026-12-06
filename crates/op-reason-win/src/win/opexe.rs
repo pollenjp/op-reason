@@ -9,7 +9,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -244,10 +244,86 @@ impl Running {
     }
 }
 
+/// op.exe started by the holder of a pre-approval: `NUL` as stdin, its stdout and stderr through pipes that the holder
+/// sends to the call over its pipe, in a kill-on-close Job Object (design `2026-12-06-batch-approval-design.md` §4.2).
+pub struct Captured {
+    pub child: Child,
+    pub stdout: Option<ChildStdout>,
+    pub stderr: Option<ChildStderr>,
+    job: Option<Job>,
+}
+
+impl Captured {
+    /// Stops op.exe and what it started (the whole job when there is one).
+    pub fn kill(&mut self) {
+        match &self.job {
+            Some(job) => job.terminate(),
+            None => {
+                let _ = self.child.kill();
+            }
+        }
+    }
+
+    /// op.exe ended by itself: what it left running is no longer ended with the holder.
+    pub fn release(&self) {
+        if let Some(job) = &self.job {
+            job.release();
+        }
+    }
+}
+
+/// Starts op.exe for the holder of a pre-approval ([`Captured`]). The holder has no console: op.exe gets one that is
+/// never shown (`CREATE_NO_WINDOW`).
+pub fn start_captured(op: &Path, args: &[OsString], env: Env) -> std::io::Result<Captured> {
+    let flags = if super::console::none() {
+        CREATE_SUSPENDED | CREATE_NO_WINDOW
+    } else {
+        CREATE_SUSPENDED
+    };
+    let mut cmd = Command::new(op);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(flags.0);
+    apply_env(&mut cmd, env);
+    cmd.env_remove(op_reason_core::hold::ENV_HOLD);
+    let mut child = cmd.spawn()?;
+    let job = Job::new().ok().filter(|j| j.assign(&child).is_ok());
+    if !job::resume(child.id()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(std::io::Error::other(
+            "op.exe was created but could not be resumed",
+        ));
+    }
+    Ok(Captured {
+        stdout: child.stdout.take(),
+        stderr: child.stderr.take(),
+        child,
+        job,
+    })
+}
+
+/// Whether this process has a CLI session (`whoami` succeeds; it does not prompt without one).
+pub fn signed_in(op: &Path) -> bool {
+    matches!(quiet(op, &["whoami"], false), Ok((0, _, _)))
+}
+
+/// `signout --all`, whatever `whoami` says: a holder of a pre-approval that died left a session no process of ours
+/// can see. Returns the `signout` field.
+pub fn signout_all(op: &Path) -> String {
+    match quiet(op, &["signout", "--all"], false) {
+        Ok((0, _, _)) => "ok".to_owned(),
+        Ok((code, _, err)) => format!("failed: exit {code}: {}", short(&err, 120)),
+        Err(e) => format!("failed: {}", short(&e.to_string(), 120)),
+    }
+}
+
 /// Writes `chunk` to our stderr. A console takes only valid UTF-8: its `write` writes the valid head and refuses
 /// the rest on the next call, so only the part not yet written is passed on lossily (`write_all` and a lossy retry
 /// of the whole chunk would print the head twice).
-fn relay(out: &mut impl Write, chunk: &[u8]) {
+pub(super) fn relay(out: &mut impl Write, chunk: &[u8]) {
     let mut rest = chunk;
     while !rest.is_empty() {
         match out.write(rest) {

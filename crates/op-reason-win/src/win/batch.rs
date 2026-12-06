@@ -296,12 +296,13 @@ impl Book {
             },
             runner: None,
             fallback: None,
+            hold: None,
         }));
     }
 }
 
 /// Reads the file of a batch: a regular file of at most [`batch::FILE_MAX`] bytes, as UTF-8.
-fn read_file(path: &Path) -> Result<String, Problem> {
+pub(super) fn read_file(path: &Path) -> Result<String, Problem> {
     let meta = std::fs::metadata(path).map_err(|e| Problem::Unreadable(e.to_string()))?;
     if !meta.is_file() {
         return Err(Problem::Unreadable("not a file".into()));
@@ -314,7 +315,7 @@ fn read_file(path: &Path) -> Result<String, Problem> {
 }
 
 /// Reads the batch from stdin (`--batch -`), at most [`batch::FILE_MAX`] bytes.
-fn read_stdin() -> Result<String, Problem> {
+pub(super) fn read_stdin() -> Result<String, Problem> {
     let mut bytes = Vec::new();
     std::io::stdin()
         .lock()
@@ -538,6 +539,9 @@ pub(super) fn entry(lang: Lang, file: Option<OsString>) -> i32 {
     let texts =
         |states: &[StepState]| ui::Both::build_batch(&facts, &steps, states, account.as_deref());
     let commands: Vec<String> = book.ones.iter().map(|o| o.display.clone()).collect();
+    if held.is_some() {
+        super::hold::end_living(&op);
+    }
     let done = run_steps(
         &op,
         &calls,

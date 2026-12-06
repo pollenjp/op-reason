@@ -13,13 +13,13 @@ use std::time::Duration;
 
 use op_reason_core::args::Mode;
 use op_reason_core::batch as core_batch;
-use op_reason_core::contract::{self, CallStatus, Payload};
+use op_reason_core::contract::{self, CallStatus, Payload, StatusHold};
 use op_reason_core::lang::Lang;
 use op_reason_core::result::{self, StderrMatch};
 use op_reason_core::{messages, settings, stdin, time};
 
 use super::app::{self, How, Outcome};
-use super::{batch, console, holder, mutex, opexe, toast};
+use super::{batch, console, hold, holder, mutex, opexe, toast};
 use crate::look::StepState;
 use crate::payload::{self, Status};
 use crate::ui::{self, BatchStep};
@@ -100,6 +100,9 @@ pub fn run() -> i32 {
     }
     if p.mode == "batch" {
         return run_batch(&p, lang, &out);
+    }
+    if p.mode == "pre-approve" {
+        return run_pre_approve(&p, lang, &out);
     }
     call(&p, lang, &out)
 }
@@ -217,6 +220,9 @@ fn run_batch(p: &Payload, lang: Lang, out: &Out) -> i32 {
         st.error = error;
         contract::EXIT_MISSING
     } else {
+        if close {
+            hold::end_living(&op);
+        }
         let commands: Vec<String> = p.calls.iter().map(|c| c.command.clone()).collect();
         let texts = |states: &[StepState]| {
             ui::Both::build_batch(&facts, &steps, states, account.as_deref())
@@ -252,6 +258,93 @@ fn run_batch(p: &Payload, lang: Lang, out: &Out) -> i32 {
         st.signout = done.signout;
         st.calls = Some(done.calls.into_iter().filter(|c| c.started).collect());
         done.code
+    };
+    if held.is_some()
+        && let Some(dir) = &app::state_dir()
+    {
+        holder::remove(dir);
+    }
+    drop(held);
+    out.write(&st);
+    code
+}
+
+/// `denied` or `timeout` as the status writes them.
+fn stderr_word(m: Option<&str>) -> Option<&'static str> {
+    match m {
+        Some("denied") => Some("denied"),
+        Some("timeout") => Some("timeout"),
+        _ => None,
+    }
+}
+
+/// `pre-approve`: starts the holder, which runs the first call with the window that lists them all and keeps the
+/// approval for the others (design `2026-12-06-batch-approval-design.md` §4). The WSL binary writes the records from the
+/// status's `hold`.
+fn run_pre_approve(p: &Payload, lang: Lang, out: &Out) -> i32 {
+    let mut st = Status::default();
+    let (Some(h), Some(who), Some(facts)) = (&p.hold, &p.who, &p.facts) else {
+        return out.fail(st, "a pre-approval without its end".to_owned(), 1);
+    };
+    if let Err(e) = payload::batch_args(p) {
+        return out.fail(st, e, 1);
+    }
+    let held = match lock(p, lang, out, &mut st) {
+        Ok(h) => h,
+        Err(code) => return code,
+    };
+    let op = PathBuf::from(p.op.clone().unwrap_or_default());
+    let code = if op.as_os_str().is_empty() || !op.is_file() {
+        let error = format!("op.exe not found: {}", op.display());
+        say(&error);
+        st.error = error;
+        contract::EXIT_MISSING
+    } else {
+        let id = op_reason_core::log::new_id(&time::now());
+        let plan = hold::plan_for(
+            &id,
+            who.clone(),
+            facts.place.cwd.clone(),
+            h.until,
+            lang,
+            &op,
+            p.calls.clone(),
+            facts.clone(),
+            h.log_dir.clone(),
+            Some(h.caller.clone()),
+            h.session.clone(),
+        );
+        hold::end_living(&op);
+        match hold::declare(&plan) {
+            Ok((ended, answer)) => {
+                st.started = true;
+                st.exit = Some(ended.exit);
+                st.window = ended.window.clone();
+                st.signout = if ended.held {
+                    "held".to_owned()
+                } else {
+                    ended.signout.clone()
+                };
+                st.stderr_match = Some(stderr_word(ended.stderr_match.as_deref()));
+                st.hold = Some(StatusHold {
+                    id: answer.id,
+                    n: 1,
+                    of: answer.of,
+                    reason: answer.reason,
+                    passed: false,
+                    held: ended.held,
+                    until: ended.until,
+                    left: ended.left,
+                    why: ended.why,
+                });
+                ended.exit
+            }
+            Err(e) => {
+                say(&messages::hold_cannot_start(lang, &e));
+                st.error = e;
+                1
+            }
+        }
     };
     if held.is_some()
         && let Some(dir) = &app::state_dir()
@@ -349,6 +442,50 @@ fn call(p: &Payload, lang: Lang, out: &Out) -> i32 {
                 opexe::Input::Inherit
             },
         };
+        // A call that a pre-approval allowed runs in its holder, without a window; any other desktop call ends the
+        // pre-approval before it runs (design 2026-12-06-batch-approval-design.md §4.2)
+        if p.mode == "desktop"
+            && held.is_some()
+            && let (Some(who), Some(f)) = (&p.who, &p.facts)
+        {
+            let text: Vec<String> = args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let stdin = hold::has_stdin(&text, p.stdin != stdin::NULL);
+            if let hold::Pass::Ran(ran) =
+                hold::try_pass(&op, &args, who, &f.place.cwd, &f.reason, &f.command, stdin)
+            {
+                let (ended, answer) = *ran;
+                st.started = true;
+                st.exit = Some(ended.exit);
+                st.signout = if ended.held {
+                    "held".to_owned()
+                } else {
+                    ended.signout.clone()
+                };
+                if scan {
+                    st.stderr_match = Some(stderr_word(ended.stderr_match.as_deref()));
+                }
+                st.hold = Some(StatusHold {
+                    id: answer.id,
+                    n: answer.n,
+                    of: answer.of,
+                    reason: answer.reason,
+                    passed: true,
+                    held: ended.held,
+                    until: ended.until,
+                    left: ended.left,
+                    why: ended.why,
+                });
+                if let Some(dir) = &state_dir {
+                    holder::remove(dir);
+                }
+                drop(held);
+                out.write(&st);
+                return ended.exit;
+            }
+        }
         let mut o = Outcome::default();
         let code = match p.mode.as_str() {
             "desktop" => app::run_desktop(&op, &args, how, lang, texts.as_ref(), close, &mut o),

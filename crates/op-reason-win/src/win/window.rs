@@ -1807,8 +1807,9 @@ fn build(
         y += (h + 5.0).max(PILL_H);
     }
 
-    // the band: where 1Password's prompt usually comes, and the tray (kept on a small screen while 1Password asks)
-    if !fit.no_band() || v.band.keep {
+    // the band: where 1Password's prompt usually comes, and the tray (kept on a small screen while 1Password asks); a
+    // window without a band (a pre-approval's that stays) leaves it out
+    if (!fit.no_band() || v.band.keep) && !v.band.title.is_empty() {
         y += SECTION_GAP;
         let bx = x0 + BAND_PAD_X + SKETCH.0 + 12.0;
         let bw = right - BAND_PAD_X - bx;
