@@ -747,7 +747,14 @@ fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
         tree,
         tree_short,
         facts,
-        wholes: wholes(t, f, powershell),
+        // the full text opens where the person decides: the window that asks, and show-only's (design
+        // `2026-12-06-relay-full-command-design.md` §5.3)
+        wholes: wholes(
+            t,
+            f,
+            powershell,
+            phase == Phase::Ask || f.mode == Mode::ShowOnly,
+        ),
         notes: Vec::new(),
         countdown,
         status,
@@ -757,9 +764,10 @@ fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
 }
 
 /// The rows of the command lines that the window shows in part, the root's first (design
-/// `2026-12-06-relay-full-command-design.md` §3): where each goes and whether the window cuts it. When the root is the
-/// client itself (`ssh` typed in a terminal) the two are one line, with one row under its small line.
-fn wholes(t: &Table, f: &Facts, powershell: bool) -> Vec<Whole> {
+/// `2026-12-06-relay-full-command-design.md` §3): where each goes and whether the window cuts it; `offer`: with the
+/// button. When the root is the client itself (`ssh` typed in a terminal) the two are one line, with one row under its
+/// small line.
+fn wholes(t: &Table, f: &Facts, powershell: bool, offer: bool) -> Vec<Whole> {
     let one = f.tree.as_ref().is_some_and(|tr| tr.client.is_none());
     let mut out = Vec::new();
     let mut root_shown = false;
@@ -774,7 +782,14 @@ fn wholes(t: &Table, f: &Facts, powershell: bool) -> Vec<Whole> {
         } else {
             (Under::Box, ROOT_SHOWN)
         };
-        out.push(whole(t, line, under, line.longer_than(shown), Some(root)));
+        out.push(whole(
+            t,
+            line,
+            under,
+            line.longer_than(shown),
+            offer,
+            Some(root),
+        ));
         root_shown = one;
     }
     if let Some(line) = f.command_line.as_ref().filter(|_| !root_shown) {
@@ -784,13 +799,28 @@ fn wholes(t: &Table, f: &Facts, powershell: bool) -> Vec<Whole> {
         } else {
             Under::Small
         };
-        out.push(whole(t, line, under, line.longer_than(COMMAND_SHOWN), None));
+        out.push(whole(
+            t,
+            line,
+            under,
+            line.longer_than(COMMAND_SHOWN),
+            offer,
+            None,
+        ));
     }
     out
 }
 
-/// One row and its full-text window's texts: the root's line with its process (`root`), or the client's.
-fn whole(t: &Table, line: &Line, under: Under, cut: bool, root: Option<&Root>) -> Whole {
+/// One row and its full-text window's texts: the root's line with its process (`root`), or the client's; `offer`: with
+/// the button.
+fn whole(
+    t: &Table,
+    line: &Line,
+    under: Under,
+    cut: bool,
+    offer: bool,
+    root: Option<&Root>,
+) -> Whole {
     let held = grouped(line.held);
     let count = match line.chars {
         Some(n) => fill(t.whole_count, &grouped(n)),
@@ -809,7 +839,7 @@ fn whole(t: &Table, line: &Line, under: Under, cut: bool, root: Option<&Root>) -
         under,
         cut,
         count,
-        button: t.whole_button.to_owned(),
+        button: offer.then(|| t.whole_button.to_owned()),
         title: match root {
             Some(r) => fill(t.whole_title_root, &r.process()),
             None => t.whole_title_command.to_owned(),
@@ -1913,8 +1943,8 @@ mod tests {
         assert_eq!(rows(&v), [(Under::Box, true), (Under::Small, true)]);
         let (r, c) = (&v.wholes[0], &v.wholes[1]);
         assert_eq!(
-            (r.count.as_str(), r.button.as_str()),
-            ("416 chars", "Show full text")
+            (r.count.as_str(), r.button.as_deref()),
+            ("416 chars", Some("Show full text"))
         );
         assert_eq!(r.title, "Root command in full · someprog.exe (pid 700)");
         assert_eq!(r.header, "416 chars");
@@ -1929,8 +1959,8 @@ mod tests {
         assert_eq!(c.text(), command);
         let ja = view(&f, Phase::Ask, Lang::Ja);
         assert_eq!(
-            (ja.wholes[0].count.as_str(), ja.wholes[0].button.as_str()),
-            ("全 416 字", "全文を表示")
+            (ja.wholes[0].count.as_str(), ja.wholes[0].button.as_deref()),
+            ("全 416 字", Some("全文を表示"))
         );
         assert_eq!(
             ja.wholes[0].title,
@@ -1938,11 +1968,18 @@ mod tests {
         );
         assert_eq!(ja.wholes[1].title, "ssh のコマンドの全文");
         assert_eq!(ja.wholes[1].header, "全 476 字");
-        assert_eq!(
-            view(&f, Phase::Asking, Lang::En).wholes,
-            v.wholes,
-            "the same rows while 1Password asks"
-        );
+        // after the answer, while 1Password asks: the count without the button; show-only keeps the button
+        for phase in [Phase::Asking, Phase::Seen, Phase::Hidden] {
+            let after = view(&f, phase, Lang::En).wholes;
+            assert_eq!(after.len(), 2);
+            assert!(after.iter().all(|w| w.button.is_none()), "{phase:?}");
+            assert_eq!(after[0].count, v.wholes[0].count);
+        }
+        let show = Facts {
+            mode: Mode::ShowOnly,
+            ..f.clone()
+        };
+        assert_eq!(view(&show, Phase::Asking, Lang::En).wholes, v.wholes);
         // the window shows only the cut parts: 200 characters of the root's line in its box, 300 of the ssh command
         assert_eq!(v.code.chars().count(), 201);
         assert_eq!(v.tree.unwrap().small.unwrap().1.chars().count(), 301);

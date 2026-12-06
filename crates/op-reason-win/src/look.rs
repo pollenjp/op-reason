@@ -170,9 +170,10 @@ pub struct Whole {
     /// The window shows less than the whole line: the row is drawn. Otherwise a row under the box is drawn only when the
     /// window cuts the box to fit its screen.
     pub cut: bool,
-    /// The count (`1,234 chars`), and the button's label.
+    /// The count (`1,234 chars`), and the button's label: `None` in a window that has its answer, where 1Password's
+    /// prompt comes next and nothing may open over it (the row gives the count alone).
     pub count: String,
-    pub button: String,
+    pub button: Option<String>,
     /// The full-text window's caption, and the line above its text.
     pub title: String,
     pub header: String,
@@ -1442,7 +1443,7 @@ mod tests {
             under: Under::Box,
             cut: true,
             count: String::new(),
-            button: String::new(),
+            button: Some(String::new()),
             title: String::new(),
             header: String::new(),
             line: line.to_owned(),

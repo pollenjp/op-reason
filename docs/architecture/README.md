@@ -238,7 +238,8 @@ no GPU, no swap chain, no wait for the display's refresh); the windows of `op` c
    cut to fit the screen) a row gives the line's length and a button that opens the line in the full-text window
    (`look::Whole` builds its text when the button is pressed; `win/whole.rs`: a read-only edit control in a window that
    the approval window owns, opened without activation at its left; an answer and the approval window's end close it,
-   and the approval window's buttons arm again for 400 ms after it closes;
+   and the approval window's buttons arm again for 400 ms after it closes; the windows after an answer give the length
+   without the button;
    [2026-12-06-relay-full-command-design.md](../superpowers/specs/2026-12-06-relay-full-command-design.md)). The toast (the Windows notification) is removed when the window closes, except after a time-out
    (`timeout`), which leaves it. A click (press and release on a button) is remembered for the call (Allow this
    terminal: also for the shell and the key; Allow this ssh: for the client process only); after Allow the window drops its buttons ("1Password is asking", with a

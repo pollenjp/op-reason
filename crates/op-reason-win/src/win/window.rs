@@ -755,36 +755,40 @@ impl Builder<'_> {
     }
 
     /// The row under a command line shown in part, from `y`, ending at `right`: the count, then the button that opens the
-    /// full text of the view's `wholes[index]` (design `2026-12-06-relay-full-command-design.md` §3.2). Returns its
-    /// height.
+    /// full text of the view's `wholes[index]` (design `2026-12-06-relay-full-command-design.md` §3.2); the count alone in
+    /// a window that has its answer. Returns its height.
     fn whole_row(&mut self, index: usize, w: &look::Whole, right: f32, y: f32) -> Result<f32> {
         let fonts = self.f;
-        let (layout, label_w, label_h) = fonts.text(&fonts.f10b, &w.button, NO_WRAP)?;
         let top = y + WHOLE_TOP;
-        let r = rect(
-            right - label_w - 2.0 * WHOLE_PAD_X,
-            top,
-            label_w + 2.0 * WHOLE_PAD_X,
-            WHOLE_H,
-        );
+        let mut end = right;
+        if let Some(button) = &w.button {
+            let (layout, label_w, label_h) = fonts.text(&fonts.f10b, button, NO_WRAP)?;
+            let r = rect(
+                right - label_w - 2.0 * WHOLE_PAD_X,
+                top,
+                label_w + 2.0 * WHOLE_PAD_X,
+                WHOLE_H,
+            );
+            end = r.left - WHOLE_GAP;
+            self.wholes.push(WholeAt {
+                index,
+                rect: r,
+                label: Label {
+                    layout,
+                    x: r.left + WHOLE_PAD_X,
+                    y: top + (WHOLE_H - label_h) / 2.0,
+                    h: label_h,
+                    ink: Ink::Accent,
+                    tints: Vec::new(),
+                    link: None,
+                    clip: None,
+                },
+            });
+        }
         let (i, count_w, count_h) =
             self.label(&fonts.f10, &w.count, (0.0, 0.0), NO_WRAP, Ink::Tertiary)?;
-        self.labels[i].x = r.left - WHOLE_GAP - count_w;
+        self.labels[i].x = end - count_w;
         self.labels[i].y = top + (WHOLE_H - count_h) / 2.0;
-        self.wholes.push(WholeAt {
-            index,
-            rect: r,
-            label: Label {
-                layout,
-                x: r.left + WHOLE_PAD_X,
-                y: top + (WHOLE_H - label_h) / 2.0,
-                h: label_h,
-                ink: Ink::Accent,
-                tints: Vec::new(),
-                link: None,
-                clip: None,
-            },
-        });
         Ok(WHOLE_TOP + WHOLE_H)
     }
 

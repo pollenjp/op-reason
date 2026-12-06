@@ -83,7 +83,11 @@ A row under the last part that shows the line (the box and its note, or the smal
   button: a pill 18 DIPs high on the surface color, its border and its label (10 DIPs, bold) in the accent color;
 - the button answers a press and a release on it, like the window's other controls, and takes no press for the first
   400 ms after the buttons appear or after the full-text window closes (§5.4);
-- the hand pointer over the button.
+- the hand pointer over the button;
+- the button is where the person decides: in the window that asks, and in show-only's window (1Password's prompt
+  decides, this window next to it). A window that has its answer (while 1Password asks after a click that allows, and
+  the window of a request that an earlier answer let through when 1Password is slow) gives the count alone: 1Password's
+  prompt comes there, and the full-text window, above the approval window, could cover it.
 
 The row is there when the window shows less than the whole line:
 
@@ -217,7 +221,7 @@ Within the chosen approach:
 | How long a line the relay holds | 32,000 characters | 1000: commands that write files through ssh run past it; no bound: one window could hold megabytes |
 | A WSL root's line | sent whole within 32,000 characters of `OPREASON_SSH_CALL` | Kept at 1000: the full text of a WSL call, the call that showed the problem, would still be cut |
 | The root's text | the command a wrapper holds, then the whole line | The whole line only: the command inside Claude Code's `eval '…'` reads with `'\''` for every quote |
-| After an answer | it closes | It stays: it could cover 1Password's prompt, which comes after a click that allows |
+| After an answer | it closes, and the window that has its answer gives the count without the button | It stays, or opens again: above the approval window, it could cover 1Password's prompt, which comes after a click that allows |
 
 ## 8. Code
 
@@ -270,6 +274,7 @@ Within the chosen approach:
 | Does the full-text window take the focus? | No; a click into it does | As the approval window: keys typed elsewhere stay there, and the relay does not come to the front uninvited |
 | Where does it open? | Left of the approval window; in the middle on a narrow screen | Never over the approval window's buttons where there is room; §5.4 when there is not |
 | What closes it? | Its close button, Esc, an answer, the approval window's end | §5.3 |
+| The button in the windows without buttons | Only in show-only's window; the windows after an answer give the count alone | show-only's window is where the person reads before deciding in 1Password's prompt; after an answer, the full text could only cover that prompt |
 | How is a double click on its close button kept from answering? | The approval window's buttons arm again for 400 ms | The rule of a window that just appeared |
 | Its font and colors? | The box's monospace font at 12 DIPs, the box's colors, the system's message font for the line above | It is the box's text, in full |
 | One or two windows for the two lines? | One, its text replaced | Two would cover each other and the screen |
