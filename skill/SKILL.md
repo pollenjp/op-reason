@@ -4,8 +4,9 @@ description: >-
   Use when running the 1Password CLI (`op`) on a machine where `op` is op-reason, a wrapper that requires a reason
   for every call (WSL or Windows), or when an `op` call was refused for a missing reason or ended with an op-reason
   exit code (2, 75, 127). Also when running ssh, git over ssh, scp or ansible where op-reason's SSH relay stands in
-  front of the 1Password SSH agent (OPREASON_SSH_REASON). Covers how to call op with --reason, how to give ssh a
-  reason, what to do when an approval is denied or times out, and how to keep secrets out of the conversation.
+  front of the 1Password SSH agent (OPREASON_SSH_REASON), or when op-reason's Claude Code hook refused a command that
+  runs ssh without a reason. Covers how to call op with --reason, how to give ssh a reason, what to do when an approval
+  is denied or times out, and how to keep secrets out of the conversation.
 ---
 
 # op-reason
@@ -103,9 +104,22 @@ Where op-reason's SSH relay runs (`op-reason.exe --ssh-agent`, in front of the 1
 signs with a key, such as `ssh`, `git push` or `git fetch` over ssh, `scp` or an ansible run, waits for the person to
 allow it in op-reason's window, which shows you as the caller, the command, the destination and the reason.
 
-- Give the reason in `OPREASON_SSH_REASON`, one sentence, for every such command:
-  - WSL or another POSIX shell: `OPREASON_SSH_REASON="push the login fix to the review branch" git push`
-  - PowerShell: `$env:OPREASON_SSH_REASON = "push the login fix to the review branch"; git push`
+- Give the reason in `OPREASON_SSH_REASON`, one sentence on what for and where to (the host or the repository), for
+  every such command:
+  - WSL or another POSIX shell: `export OPREASON_SSH_REASON='push the login fix to the review branch (github.com)'; git push`
+    (`OPREASON_SSH_REASON='…' git push` works too, for that one command)
+  - PowerShell: `$env:OPREASON_SSH_REASON = 'push the login fix to the review branch (github.com)'; git push`
+- Where op-reason's hook runs in Claude Code (`op-reason --hook claude`):
+  - A command that visibly signs (`ssh`, `scp`, `sftp`, `rsync` to a host, `git push`, `pull`, `fetch`, `clone`,
+    `ls-remote`, `ansible`, `ansible-playbook`, `op-reason-ssh`) without `OPREASON_SSH_REASON` is refused with a message
+    that names it. Run it again with the reason; that is not a denial by the person.
+  - Any other command gets the description of your Bash or PowerShell call as its reason, so that ssh run by a script
+    still says what it is for; the window labels it "from the Bash tool's description". Write descriptions that say
+    what a command is for, and give `OPREASON_SSH_REASON` yourself when you know that a command signs.
+  - A command for another machine (`hc exec … -- git push` and other tools the user configured) takes the reason the
+    same way, before the tool's command: the hook passes it on.
+  - A command that mentions `OPREASON_SSH_REASON` is left as you wrote it. Do not set `OPREASON_SSH_REASON_SOURCE`:
+    it tells the window that the reason came from a description.
 - One answer covers one call: everything one command does (all connections of one `git push`, all hosts of one
   `ansible-playbook` run). A later command asks again. Put the work into as few commands as possible.
 - Through Claude Code's PowerShell tool on Windows, the window cannot see the script, so it asks for each ssh process

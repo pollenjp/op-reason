@@ -176,7 +176,7 @@ pub fn usage(lang: Lang) -> String {
     match lang {
         Lang::En => "Usage: op-reason --hook claude\n  A PreToolUse hook for Claude Code's Bash and PowerShell tools: \
                      it reads the call on stdin and gives the reason of\n  SSH calls (OPREASON_SSH_REASON). See the \
-                     README (Claude Code: the reason of each SSH call).\n"
+                     README (Claude Code: a reason for each SSH call).\n"
             .to_owned(),
         Lang::Ja => "使い方: op-reason --hook claude\n  Claude Code の Bash と PowerShell の tool の PreToolUse の hook \
                      です。呼び出しを stdin から読み、SSH の呼び出しの\n  理由 (OPREASON_SSH_REASON) を渡します。README \

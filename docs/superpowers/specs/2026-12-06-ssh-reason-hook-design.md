@@ -1,0 +1,294 @@
+# op-reason: a reason for every SSH call from an agent (the Claude Code hook) — design
+
+- Date: 2026-12-06
+- Status: approved (the user asked for a way that AI agents report the reason of each SSH call, and chose three parts:
+  fill the reason from the description of Claude Code's tool call, ask for an explicit reason when a command visibly
+  runs ssh, and pass the reason through the tools that run a command on another machine. This document records the
+  design and the implementer's decisions)
+- Builds on: `2026-11-17-ssh-relay-design.md` §7 (`op-reason-ssh` and `OPREASON_SSH_CALL`) and §9 (the records),
+  `2026-11-27-relay-process-tree-design.md` (the relay's window)
+
+## 1. The problem
+
+The SSH relay shows the reason of a call, which it reads from `OPREASON_SSH_REASON`: on Windows from the environment
+of the client (`ssh.exe`), from WSL through `op-reason-ssh` (`OPREASON_SSH_CALL`). Without the variable the window says
+"no reason given".
+
+- Agents rarely set it. Most of their SSH calls reach the window without a reason.
+- A command that runs ssh further down (a script that wraps ssh, `make deploy`, ansible run by another tool) gives the
+  agent no cue that a reason is needed.
+- A command that an agent sends to another machine (`hc exec --on <machine> -- <command>`, and tools like it) starts
+  there as a child of that tool's service, not of the agent: the variable the agent set on its own machine does not
+  travel with it. The relay's records then show `caller: program` and no reason.
+
+## 2. What op-reason adds
+
+`op-reason --hook claude`: a `PreToolUse` hook for Claude Code, in the WSL executable (`op-reason`) and in
+`op-reason.exe`. Claude Code runs it before each call of its Bash and PowerShell tools, with the call on stdin
+(<https://code.claude.com/docs/en/hooks>). It does three things:
+
+1. **Fill the reason (part 1).** A command that does not mention `OPREASON_SSH_REASON` gets the tool call's
+   `description` as its reason: the hook puts `OPREASON_SSH_REASON` (the description) and `OPREASON_SSH_REASON_SOURCE`
+   (where it came from) in front of the command, as an `export` (Bash) or `$env:` assignments (PowerShell). Variables
+   are inherited, so the reason reaches the ssh under git, ansible, scripts and `op-reason-ssh` alike.
+2. **Ask for a reason (part 2).** A command that visibly runs ssh (§5) without mentioning `OPREASON_SSH_REASON` is
+   denied, with a message that says how to write the reason and points to `op-reason --skill`. The agent runs it again
+   with the reason. What the hook cannot see (ssh inside a script) is left to part 1.
+3. **Pass the reason on (the tools that run a command elsewhere).** The hook reads a list of such tools from its
+   configuration (§6, empty by default) and adds the reason to their command line in the form each takes
+   (`hc exec --env K=V …`).
+
+The hook only reads the call and prints an answer. It never approves a call: a rewritten command goes through Claude
+Code's permission rules and modes as Claude wrote it would have.
+
+## 3. The answer to Claude Code
+
+| The call | stdout | exit |
+| --- | --- | --- |
+| left as it is (§4.1) | nothing | 0 |
+| rewritten (part 1, part 3) | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{…}}}` | 0 |
+| denied (part 2) | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"…"}}` | 0 |
+
+- `updatedInput` replaces the whole input, so it carries every field of the call's `tool_input` as Claude sent it
+  (`description`, `timeout`, `run_in_background`, fields added later), with only `command` changed.
+- No `permissionDecision` with `updatedInput`: Claude Code evaluates its permission rules against the input the hook
+  returns, and the call goes through the normal permission flow. `"allow"` would skip the permission prompt, which a
+  hook that only adds a reason must not do.
+- The hook never exits 2 (which blocks a call). It refuses through JSON only, and on any trouble (input that is not a
+  call, no `command`, input over 4 MiB, a wrong option) it prints nothing and exits 0 (a wrong option: exit 1 with the
+  usage on stderr, which Claude Code reports as a failed hook and lets the call go on). The release build aborts on a
+  panic, so nothing in the hook may panic.
+- **The `plan` and `dontAsk` permission modes**: the hook prints nothing. The rewritten command (and, after a denial,
+  the command with a reason) is what Claude Code's permission rules see, the words in front included; in these two
+  modes nobody could approve a command that those words would make ask (`plan` runs read-only commands, `dontAsk`
+  denies what the rules do not allow), so a call that would have run could fail. Whether `export NAME=…;` in front
+  changes how Claude Code reads a command could not be checked against Claude Code itself while this was written (a
+  manual check, S52, asks it); in the other modes the worst it can do is ask, and `describe` turns part 1 off.
+
+## 4. Part 1: the reason from the description
+
+### 4.1 When
+
+The hook rewrites the command when all of these hold:
+
+- the event is `PreToolUse` and the tool is `Bash` or `PowerShell` (other tools: nothing), and the permission mode is not
+  `plan` or `dontAsk` (§3);
+- the command does not mention `OPREASON_SSH_REASON` as a word (not followed by a letter, digit or `_`; any case in
+  PowerShell): the agent gave a reason, or does something with the variable, and the hook leaves it to the agent;
+- the description is not empty after the reason's normalization (control characters to spaces, runs of spaces folded,
+  trimmed), cut to 500 characters as the relay keeps reasons;
+- the command is not denied by part 2;
+- `describe` is not turned off in the configuration (§6);
+- for PowerShell, the script does not start with `using` or `param` (they must be its first statements).
+
+### 4.2 The words put in front
+
+Bash (also Git Bash's Bash tool on Windows, and zsh, which Claude Code may use for the tool):
+
+```sh
+export OPREASON_SSH_REASON='<description>' OPREASON_SSH_REASON_SOURCE=bash-description; <command>
+```
+
+PowerShell:
+
+```powershell
+$env:OPREASON_SSH_REASON = '<description>'; $env:OPREASON_SSH_REASON_SOURCE = 'powershell-description'; <command>
+```
+
+- `export` sets the variables for every simple command of the call (`cd x && git push`, loops, pipelines). A prefix
+  assignment (`VAR=… cmd`) would reach the first simple command only.
+- Each tool call runs in a fresh shell, so the variables never outlive the call.
+- **Quoting.** The description goes into one single-quoted word. Bash: every `'` becomes `'\''`; nothing else is special
+  between single quotes. PowerShell: every single-quote character becomes two of itself, and PowerShell counts four of
+  them as quotes: `'` and the typographic `‘` `’` `‚` `‛` (U+2018–U+201B), so `Claude’s` must not end the string. The
+  normalization has already turned newlines, NUL and other control characters into spaces. Tests run the rewritten
+  command in bash and pwsh with descriptions full of quotes, `$`, backquotes, `\`, `;` and newlines, and compare the
+  variable with the normalized description.
+- PowerShell reads the typographic quotes as quotes only when they reach it as characters. Claude Code's PowerShell tool
+  hands the script to PowerShell through an environment variable (UTF-16), so no code page stands between: the
+  characters are those of the call. (Windows PowerShell 5.1 reading a BOM-less file in the ANSI code page would turn
+  the bytes of some UTF-8 characters into `‘`; the hook never writes a file.)
+- For PowerShell the hook also turns `"` into `'` and drops trailing backslashes: Windows PowerShell 5.1 hands an
+  argument that holds them (`hc exec --env "OPREASON_SSH_REASON=$env:…"`, §6.1) to a program without escaping them, and
+  the argument would split.
+
+### 4.3 `OPREASON_SSH_REASON_SOURCE`
+
+| Value | Meaning |
+| --- | --- |
+| unset or empty | the reason was given as such (by the agent, a person, or a program) |
+| `bash-description` | the description of a call of Claude Code's Bash tool, put there by the hook |
+| `powershell-description` | the same for Claude Code's PowerShell tool |
+
+- `op-reason-ssh` reads it next to the reason and puts it into `OPREASON_SSH_CALL` as `reason_source` (only with a
+  reason; normalized, at most 50 characters). The call stays version 1: older relays ignore the field, and a newer relay
+  reads a call without it as a reason given as such.
+- The relay reads it from the client's environment (Windows) or from `OPREASON_SSH_CALL` (WSL), records it in the
+  `ssh-sign` record as `reason_source` (omitted when unset), and shows it above the reason (§7).
+- A program under the call that sets its own `OPREASON_SSH_REASON` should also set (or clear)
+  `OPREASON_SSH_REASON_SOURCE`; otherwise its reason is shown as the description.
+
+## 5. Part 2: commands that visibly run ssh
+
+### 5.1 What counts
+
+The hook parses the command (§5.3) into simple commands, and looks at the program each runs (its file name, without a
+directory, `.exe` and case):
+
+| Program | Counts when |
+| --- | --- |
+| `ssh`, `scp`, `sftp`, `ssh-copy-id`, `sshfs`, `autossh`, `mosh`, `op-reason-ssh` | always, except `-V`, `-G`, `-Q` (`ssh`), `-h`, `--help`, `--version` |
+| `rsync` | an argument names a remote path (`host:path`, `user@host:path`; not `rsync://`), or `-e`/`--rsh` is given |
+| `git` | after its global options (`-C <dir>`, `-c <name=value>`, `--git-dir`, …) comes `push`, `pull`, `fetch`, `clone`, `ls-remote`, `remote update` or `submodule update`, without `-h`/`--help` |
+| `ansible`, `ansible-playbook`, `ansible-console`, `ansible-pull` | without `--syntax-check`, `--list-hosts`, `--list-tasks`, `--list-tags`, `--version`, `-h`/`--help`, and without a local connection (`-c local`, `--connection local`, `--connection=local`) |
+| names in `ssh-commands` of the configuration (§6) | always |
+
+- A git remote over HTTPS uses no SSH key, but the hook cannot tell the remote from the command line: a reason costs
+  one more run, and is shown nowhere else.
+- The words that run a command look past wrappers and environment runners: leading assignments (`GIT_SSH_COMMAND=… git
+  push`), `env`, `sudo`, `doas`, `nohup`, `time`, `command`, `builtin`, `exec`, `nice`, `ionice`, `stdbuf`, `timeout`,
+  `setsid`, `xargs`, `watch`, `flock`, `unbuffer`, `chronic`, `nix develop|shell … --command|-c`, `uv|poetry|pipenv run`,
+  `bundle exec`, `mise exec|x … --`, `direnv exec <dir>`, and the command of a shell's `-c` or of `eval` when it is a
+  literal string (`bash -c 'git push'`), and the command after `--` of a tool of `forward` (§6).
+- Commands inside `$( … )`, backquotes, `<( … )` and `>( … )` count; so do those in unquoted here-documents' `$( … )`.
+
+### 5.2 What does not count
+
+Words that are not run: quoted strings (`echo "ssh host"`, `git commit -m 'fix ssh'`), comments (`# then ssh`),
+here-document bodies (`cat <<'EOF' … ssh … EOF`), arguments (`grep ssh ~/.ssh/config`, `which ssh`, `man ssh`), a
+program name made of expansions (`$SSH host`), case patterns, function names, `[[ … ]]` operands, redirection targets,
+arithmetic, array assignments and extended globs. PowerShell: strings (`'…'`, `"…"`, here-strings, also with the
+typographic quotes), comments (`#`, `<# … #>`), variables and expressions at the start of a statement, keywords
+(`if`, `foreach`, `function`, …) and hash literals.
+
+### 5.3 The parsers
+
+Two small lexers in the core, written for this purpose, not full shells:
+
+- **Bash** (`hook/sh.rs`): words with their byte spans and whether they are literal (no expansion), operators (`;`,
+  `&`, `&&`, `|`, `||`, `|&`, `;;`, `;&`, `;;&`, `(`, `)`, newline), redirections with their targets, comments,
+  single, double and `$'…'` quotes, backslashes and line continuations, `$( … )` and process substitutions parsed in
+  place (their words keep spans in the command), backquotes and literal `-c` strings parsed as text of their own,
+  here-documents (several on one line, `<<-`, quoted delimiters) and here-strings, `${ … }`, `$(( … ))` and `(( … ))`,
+  reserved words, `for`/`select` lists, `case` patterns, function definitions, array assignments and extended globs.
+- **PowerShell** (`hook/ps.rs`): statements split at `;`, `|`, `&&`, `||`, newlines, braces and parentheses; the call
+  operator `&` and dot-sourcing; strings and here-strings with their escapes (backquote, doubled quotes, the typographic
+  quotes), `$( … )` and `@( … )` parsed in place, comments, line continuations, `@{ … }` skipped, assignments
+  (`$out = git push` runs `git push`), keywords, redirections.
+- Anything they cannot follow (an unterminated quote, more nesting than 64) makes the hook skip parts 2 and 3: the
+  call is not denied and no `forward` argument is added. Part 1 needs no parsing (the words go in front), so it still
+  applies. Each run is linear in the command's length; a test feeds random text to both and expects no panic.
+
+### 5.4 The message
+
+`permissionDecisionReason`, in op-reason's language (as its other messages): what was seen (`git push`), how to give a
+reason in that shell (`export OPREASON_SSH_REASON='…'; git push …`, or `$env:OPREASON_SSH_REASON = '…'; git push …`: the
+form that part 1 uses, so that the reason reaches every command of the call and the references of §6.1), what a good
+reason says (what for, and where to: the host or the repository), that the reason is shown in the window where the
+user approves the SSH key, and `op-reason --skill`. With tools in `forward`, it adds that a command for another
+machine takes the reason the same way.
+
+## 6. The configuration
+
+`hook.json`, read on each call (a missing file means the defaults; a file that cannot be read or parsed means the
+defaults too, with a line on stderr, which Claude Code shows only in its debug log):
+
+| Where | Path |
+| --- | --- |
+| any | `OPREASON_HOOK_CONFIG` (a path), when set |
+| WSL, Linux | `${XDG_CONFIG_HOME:-~/.config}/op-reason/hook.json` |
+| Windows | `%LOCALAPPDATA%\op-reason\hook.json` (next to `settings.json`) |
+
+```json
+{
+  "describe": true,
+  "require": true,
+  "ssh-commands": [],
+  "forward": [
+    { "command": ["hc", "exec"], "env": ["--env", "{name}={value}"] },
+    { "command": ["hc", "run"], "env": ["--env", "{name}={value}"] }
+  ]
+}
+```
+
+- `describe` (default `true`): part 1. `require` (default `true`): part 2. `ssh-commands` (default empty): more program
+  names that part 2 counts (wrappers of ssh of your own). `forward` (default empty): part 3.
+- A `forward` entry: `command`, the words a command starts with (the program by its file name without `.exe`, then the
+  words that must follow it exactly); `env`, the arguments to add for each variable, where `{name}` and `{value}` are
+  replaced. The hook adds them right after the `command` words, so before `--` and before the tool's own arguments.
+  The words after the first `--` are the command run elsewhere (part 2 looks at them). Entries that are not of this
+  shape are skipped.
+- `hook.json` is not a setting of `op-reason --settings`: it is written by hand or by a configuration manager, and
+  `op-reason.exe` never writes it.
+
+### 6.1 Part 3: what is added
+
+For each command of a `forward` tool that does not already mention `OPREASON_SSH_REASON`:
+
+| The reason | Added (Bash) | Added (PowerShell) |
+| --- | --- | --- |
+| filled by part 1 | `--env OPREASON_SSH_REASON="$OPREASON_SSH_REASON" --env OPREASON_SSH_REASON_SOURCE="$OPREASON_SSH_REASON_SOURCE"` | `--env "OPREASON_SSH_REASON=$env:OPREASON_SSH_REASON" --env "OPREASON_SSH_REASON_SOURCE=$env:OPREASON_SSH_REASON_SOURCE"` |
+| given in a prefix assignment of that command (`OPREASON_SSH_REASON='…' hc exec …`) | the assignment's value as written: `--env OPREASON_SSH_REASON='…'` | — |
+| given otherwise (an `export` or `$env:` earlier in the command) | `--env OPREASON_SSH_REASON="$OPREASON_SSH_REASON"` | `--env "OPREASON_SSH_REASON=$env:OPREASON_SSH_REASON"` |
+| none | nothing | nothing |
+
+- The values are references, expanded by the shell when the command runs: the description is written once.
+- A prefix assignment applies to the command's environment, not to the expansion of its own arguments, so its value is
+  copied as written (quotes and expansions included) instead of referred to.
+- Only words that the shell parses as words of the command get arguments: not words inside a `-c` string, `eval` or
+  backquotes.
+
+## 7. The window, the records, `op-reason-log`
+
+- **The window** (relay): the label above the reason says where a description came from: "Reason (from the Bash tool's
+  description)" / 「理由 (Bash の説明から)」, and the same with PowerShell. A reason given as such keeps the label
+  "Reason" / 「理由」. The toast keeps its text.
+- **`ssh-sign`**: `reason_source` next to `reason`, when the call carried one.
+- **`op-reason-log`**: a reason from a description starts with "(description)" / 「(説明から)」; `--json` prints the
+  record with `reason_source`.
+
+## 8. What it does not do
+
+- It does not make the reason true. The description is what the agent wrote about the command, and the agent can write
+  any reason. As elsewhere in op-reason, the window shows facts and claims, not proofs.
+- It does not see ssh hidden in a script, an alias or a function (part 1 fills those), nor a command built at run time.
+- A Windows command that runs Linux commands through `wsl.exe` does not pass the variables into WSL (that takes
+  `WSLENV`); `hc exec` and tools like it are the way part 3 covers.
+- Another hook that also returns `updatedInput` for the same call: Claude Code does not say which one wins. Use one hook
+  that rewrites a call.
+- In auto mode, Claude Code documents that a command hook in settings may change Bash and PowerShell calls without a
+  denial; where a denial "a hook changed this call's input after auto mode reviewed it" comes, Claude repeats the
+  changed command, which already mentions `OPREASON_SSH_REASON`, and the hook leaves it as it is.
+- Codex, Gemini CLI and other agents: not covered (their hooks take other input). The variables are the same for them.
+
+## 9. Registering it (outside this repository)
+
+The hook is registered in Claude Code's settings (`~/.claude/settings.json`), in exec form so that no shell parses the
+command:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [{ "type": "command", "command": "op-reason", "args": ["--hook", "claude"], "timeout": 10 }]
+      }
+    ]
+  }
+}
+```
+
+On Windows the command is `op-reason.exe` (with its path when it is not in `PATH`), and `"onFailure": "continue"` keeps
+a failed hook from blocking the call on a Windows without Git Bash.
+
+## 10. Tests
+
+- Core unit tests: the Bash and PowerShell lexers (spans, literals, nesting, here-documents, every false positive of
+  §5.2), the detection of §5.1, quoting, the rewrite, `forward`, the configuration, the JSON in and out, random input.
+- Black-box tests (`tests/hook.test.sh`): the WSL executable on JSON calls; the rewritten commands run in bash and in
+  pwsh, and the variables they see compared with the descriptions; `op-reason-ssh` carries `reason_source`.
+- The relay (Windows CI): a WSL call with `reason_source` and a Windows client with `OPREASON_SSH_REASON_SOURCE` are
+  recorded with it; the window's label in both languages (portable test).
+- By hand: [manual-verification.md](../../manual-verification.md), S47–S52 (the labels, a denial and the second run,
+  PowerShell, `hc exec`, Manual mode with an allow rule).

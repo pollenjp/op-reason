@@ -3,8 +3,9 @@
 This page describes op-reason as it is now. Why it is built this way is in the design documents
 ([docs/superpowers/specs/2026-11-15-op-reason-design.md](../superpowers/specs/2026-11-15-op-reason-design.md),
 [2026-11-15-windows-exe-design.md](../superpowers/specs/2026-11-15-windows-exe-design.md),
-[2026-11-15-wsl-through-exe-design.md](../superpowers/specs/2026-11-15-wsl-through-exe-design.md) and, for the SSH relay,
-[2026-11-17-ssh-relay-design.md](../superpowers/specs/2026-11-17-ssh-relay-design.md)).
+[2026-11-15-wsl-through-exe-design.md](../superpowers/specs/2026-11-15-wsl-through-exe-design.md), for the SSH relay,
+[2026-11-17-ssh-relay-design.md](../superpowers/specs/2026-11-17-ssh-relay-design.md) and, for the Claude Code hook,
+[2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md)).
 
 ![op-reason components](plantuml/out/01_overview.svg)
 
@@ -13,7 +14,7 @@ This page describes op-reason as it is now. Why it is built this way is in the d
 | Part | Where | Role |
 | --- | --- | --- |
 | WSL executable | `crates/op-reason/` | `op` / `op-reason`: the wrapper; `op-reason-log`: the log viewer; `op-reason-ssh`: runs `ssh.exe` with the facts of the call for the SSH relay. Linux only (`/proc`, flock, signals, `WSLENV`). Starts a runner for every call |
-| Core library | `crates/op-reason-core/` | argument planning, the runner contract, log records and the log viewer, place detection, messages, and the SSH relay's portable parts (`ssh`: the agent protocol, Windows command lines, the roots of calls, `OPREASON_SSH_CALL`, the decision book and the queue, the SSH records); builds for Windows too |
+| Core library | `crates/op-reason-core/` | argument planning, the runner contract, log records and the log viewer, place detection, messages, the SSH relay's portable parts (`ssh`: the agent protocol, Windows command lines, the roots of calls, `OPREASON_SSH_CALL`, the decision book and the queue, the SSH records), and the Claude Code hook (`hook`: the Bash and PowerShell lexers, the commands that run ssh, the rewrite, `hook.json`); builds for Windows too |
 | Windows executable | `crates/op-reason-win/` | `op-reason.exe`, three faces: the Windows entry (the whole call in one process: Direct2D window, WinRT toast, `op.exe`, sign-out, log, `--log`), the runner of calls from WSL (`--run`) and the SSH relay (`--ssh-agent`). A Cargo workspace of its own, on the core |
 | Launcher | `launcher/launcher.ps1` | Windows PowerShell 5.1 script, the fallback runner: started fresh for a call from WSL when `op-reason.exe` cannot run, and for every call through the PowerShell entry: window, toast, `op.exe`, sign-out, status |
 | PowerShell entry | `windows/` | `op-reason.ps1` and `op-reason.cmd` (a shim for cmd.exe and other programs): the fallback where Smart App Control blocks `op-reason.exe` |
@@ -287,7 +288,7 @@ the record with that answer.
 
 | `event` | Fields |
 | --- | --- |
-| `ssh-sign` | `v`, `id`, `time`, `epoch`, `mode` (`per-call`, `show-only`), `result` (`allowed`, `passed`, `denied`, `timeout`, `dismissed`, `gone`, `signed`, `failed` (1Password refused), `no-answer`, `no-upstream`, `lock-timeout`, `no-window`, `malformed`), `seconds` (to a tenth), `answer` (`allow`, `allow-ssh`, `allow-terminal`, `deny`), `decision` (the `id` of the record whose answer covered it; then the call's facts are there), `by` (with `decision`: that record's answer), `call` (`rule`: `claude`, `shell`, `parent`, `alone`, `unbound`; `root` and `shell`: `pid`, `start`, `name`, `cmd`; `distro`), `caller` (as in `start`; `type` also `program`), `session`, `reason` (≤ 500), `client` (`pid`, `exe`, `cmd` masked, ≤ 1000), `key` (`fp`, `comment`, `type`), `purpose` (`kind`: `userauth` with `user`, `sshsig` with `namespace`, `other`), `host` (`name` from the command line, `fp`, and `onward` for a forwarded connection), `forwarded`, `prompt` (after a click that allows: `front`, whether the window came to the front; `seen`, the seconds to 1Password's prompt or null; `hint`, the seconds to the guide (the window lit up, and the pointer at the tray) or null) |
+| `ssh-sign` | `v`, `id`, `time`, `epoch`, `mode` (`per-call`, `show-only`), `result` (`allowed`, `passed`, `denied`, `timeout`, `dismissed`, `gone`, `signed`, `failed` (1Password refused), `no-answer`, `no-upstream`, `lock-timeout`, `no-window`, `malformed`), `seconds` (to a tenth), `answer` (`allow`, `allow-ssh`, `allow-terminal`, `deny`), `decision` (the `id` of the record whose answer covered it; then the call's facts are there), `by` (with `decision`: that record's answer), `call` (`rule`: `claude`, `shell`, `parent`, `alone`, `unbound`; `root` and `shell`: `pid`, `start`, `name`, `cmd`; `distro`), `caller` (as in `start`; `type` also `program`), `session`, `reason` (≤ 500), `reason_source` (where the reason came from, `OPREASON_SSH_REASON_SOURCE`: `bash-description`, `powershell-description`; only with a reason that carried one), `client` (`pid`, `exe`, `cmd` masked, ≤ 1000), `key` (`fp`, `comment`, `type`), `purpose` (`kind`: `userauth` with `user`, `sshsig` with `namespace`, `other`), `host` (`name` from the command line, `fp`, and `onward` for a forwarded connection), `forwarded`, `prompt` (after a click that allows: `front`, whether the window came to the front; `seen`, the seconds to 1Password's prompt or null; `hint`, the seconds to the guide (the window lit up, and the pointer at the tray) or null) |
 | `ssh-relay` | `v`, `id`, `time`, `epoch`, `what` (`start`, `exit`, `no-prompt`, `no-parent`, `parent-ended`, `window-stuck`, `window-unstuck`), `mode`, `pipe`, `upstream`, `limit` (seconds), `pid`, `parent`, `detail` (`start`: the console it had, `console: none`, `console: own` or `console: shared`; `window-stuck`: the step its thread waits in, one of `factories`, `layout`, `create`, `show`, `target`, `draw`, `holder`, `toast`; `window-unstuck`: `after <seconds> s`) |
 
 Command lines are masked with the rules of `op` calls, without the rule for what follows `--`, and inside every argument
@@ -310,16 +311,42 @@ built that way (§2 of the same design).
 The WSL executable under the name `op-reason-ssh` walks `/proc` from itself (stat and cmdline; a parent that started
 after its child ends the chain), applies the same rules to find the root (`claude`, an interactive shell, the parent),
 collects the caller as the wrapper does (Claude Code, `CLAUDE_CODE_SESSION_ID`, herdr's workspace with its label within
-a second, the place), `WSL_DISTRO_NAME` and `OPREASON_SSH_REASON` (normalized), and puts them first on `ssh.exe`'s
-command line as `-o#OPREASON_SSH_CALL=<base64 of the ASCII JSON>`, an option that every OpenSSH skips as a comment
+a second, the place), `WSL_DISTRO_NAME`, `OPREASON_SSH_REASON` (normalized) and, with a reason,
+`OPREASON_SSH_REASON_SOURCE` (as `reason_source`, at most 50 characters), and puts them first on `ssh.exe`'s command
+line as `-o#OPREASON_SSH_CALL=<base64 of the ASCII JSON>`, an option that every OpenSSH skips as a comment
 (the JSON is at most 24,000 characters, and short enough that the command line stays within 32,000: the root's masked
 command line whole as far as it fits, with its length `cmd_chars`; then the command lines, the reason and the directory
 are cut shorter until it fits; with no room at all it is left out; version 1). Then it `exec`s `ssh.exe`
 (`OPREASON_SSH_EXE`, else `ssh.exe` in `PATH`) with the arguments after it and the streams unchanged, without
-`OPREASON_SSH_CALL` and `OPREASON_SSH_REASON` in its environment and with `WSLENV` without its `OPREASON_…` items: an
-ssh configuration's `SendEnv` sends the environment's variables that it names to the server, and nothing on the command
-line can take a name out of a pattern such as `*` ([design](../superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) §4). When `/proc` cannot be read it runs
+`OPREASON_SSH_CALL`, `OPREASON_SSH_REASON` and `OPREASON_SSH_REASON_SOURCE` in its environment and with `WSLENV`
+without its `OPREASON_…` items: an ssh configuration's `SendEnv` sends the environment's variables that it names to the
+server, and nothing on the command line can take a name out of a pattern such as `*`
+([design](../superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) §4). When `/proc` cannot be read it runs
 `ssh.exe` without the facts; no `ssh.exe`: 127.
+
+### The Claude Code hook (op-reason --hook claude)
+
+A `PreToolUse` hook of Claude Code's Bash and PowerShell tools, in the WSL executable and in `op-reason.exe` (the same
+core function, `hook::run`; [2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md)).
+It reads the call (JSON, at most 4 MiB) on stdin and `hook.json` (`OPREASON_HOOK_CONFIG`, else
+`${XDG_CONFIG_HOME:-~/.config}/op-reason/hook.json` or `%LOCALAPPDATA%\op-reason\hook.json`; missing: the defaults), and:
+
+1. leaves the call as it is (prints nothing) for another event or tool, the `plan` and `dontAsk` permission modes, and
+   input it cannot read;
+2. parses the command with its dialect's lexer (`hook/sh.rs`, `hook/ps.rs`: simple commands, each word with its value,
+   whether it is literal and its byte span) and looks through leading assignments, wrappers, environment runners,
+   literal `-c` strings and the command after `--` of a `forward` tool for a program that visibly signs
+   (`hook/detect.rs`); without `OPREASON_SSH_REASON` in the command, that denies the call (`permissionDecision: deny`,
+   with how to give a reason in that shell);
+3. otherwise writes `updatedInput` (every field of the call, the command changed), without a permission decision, when
+   it fills the reason from the description (`export OPREASON_SSH_REASON='…' OPREASON_SSH_REASON_SOURCE=bash-description;`
+   or `$env:` assignments in front; quoted for that shell) or adds the reason to the command of a `forward` tool (its
+   `env` arguments right after its `command` words: references to the variables, or the literal value of a prefix
+   assignment of that command).
+
+A command that the lexer cannot follow is not denied and gets no `forward` arguments; the reason in front still
+applies. The hook exits 0, or 1 for a wrong option (never 2). The relay shows `reason_source` in the label above the
+reason (`relay_ui.rs`) and records it; `op-reason-log` starts such a reason with "(description)".
 
 ## Language
 

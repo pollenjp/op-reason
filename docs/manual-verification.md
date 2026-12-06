@@ -312,6 +312,24 @@ op-reason-ssh -T -o SendEnv=OPREASON_CHECK_1 … -o SendEnv=OPREASON_CHECK_12 gi
 | S45 | Open the full text again, click into its text (it has the focus now), then click **Allow this call**; do it with the relay of op-reason's scheduled task too | The full-text window closes at once; the approval window comes to the front and 1Password's prompt comes, not covered; approve it: `Hi <user>!`. The window "1Password is asking" shows the rows' counts without the button. When the request is through, the window that had the front before the click (the editor) gets it back. The record's `call.root.cmd` and `client.cmd` hold 1000 characters and `…`, as before |
 | S46 | Run the long command again, open the full text and answer nothing for 60 seconds; then run it with a show-only relay (`op-reason.exe --ssh-agent --mode show-only` in a terminal) | Both windows close with the time-out; the record says `timeout`. In show-only the window shows the rows' counts without the button (1Password's prompt decides, and nothing opens over it) |
 
+### The reason from Claude Code's hook (S47–S52)
+
+`op-reason --hook claude` fills `OPREASON_SSH_REASON` from the description of Claude Code's Bash and PowerShell calls,
+denies a command that visibly runs ssh without a reason, and passes the reason through the tools of `hook.json`
+([2026-12-06-ssh-reason-hook-design.md](superpowers/specs/2026-12-06-ssh-reason-hook-design.md); README, "Claude Code: a
+reason for each SSH call"). It needs the per-call relay of S37, the hook registered in Claude Code's settings as the
+README says (`op-reason.exe --hook claude` on Windows, `op-reason --hook claude` in WSL), and in WSL a script
+`check-s47.sh` that holds the one line `op-reason-ssh -T git@github.com`. S50 and S51 need a tool that runs a command on
+another machine (hc's `hc exec`) and `hook.json` with the README's `forward` example on Windows.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| S47 | In WSL, ask Claude Code to run `bash check-s47.sh` with the description "check S47: a script that runs ssh"; look at the window, then **Deny** | The reason is the description, under the label "Reason (from the Bash tool's description)". The record: `"reason":"check S47: a script that runs ssh"`, `"reason_source":"bash-description"`. `op-reason.exe --log` shows "(description) check S47: …" |
+| S48 | In WSL, ask Claude Code to run `git ls-remote origin` in a repository with an SSH remote, without saying anything about a reason; **Deny** the window that comes | The hook refuses the first run ("this command uses an SSH key (git ls-remote) but gives no reason …", in Claude Code's transcript); Claude runs it again with `export OPREASON_SSH_REASON='…'; git ls-remote origin`, and the window shows that reason under the plain label "Reason"; the record has no `reason_source` |
+| S49 | On Windows, write `check-s49.ps1` holding `$env:SSH_AUTH_SOCK = '\\.\pipe\op-reason-ssh-agent'; ssh -T git@github.com`, and ask Claude Code to run `.\check-s49.ps1` through its PowerShell tool with the description "check S49: a PowerShell script"; switch the window to 日本語, then **Deny** | English first: "Reason (from the PowerShell tool's description)"; after the switch: 「理由 (PowerShell の説明から)」. The record: `"reason_source":"powershell-description"` |
+| S50 | On Windows, ask Claude Code to run `hc exec --on <the WSL machine> -- bash check-s47.sh` with the description "check S50: through hc exec"; **Deny** | The window shows "check S50: through hc exec" under "Reason (from the PowerShell tool's description)" (the source traveled with the reason), although the caller is a program (hc's service); before this change such a call showed "no reason given" |
+| S51 | As S50, with `hc exec --on <the WSL machine> -- git ls-remote origin` and no reason | The hook refuses the first run; Claude runs it again as `$env:OPREASON_SSH_REASON = '…'; hc exec …`, and the window shows that reason under the plain label |
+| S52 | In a Claude Code session in Manual mode with an allow rule `Bash(ls *)`, ask it to run `ls -la` | It runs without a permission prompt. If it asks (the `export` in front made it ask), note the version of Claude Code: the README tells such users to set `"describe": false` |
 
 ### Results of 2026-11-18
 
