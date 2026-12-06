@@ -2501,17 +2501,46 @@ fn may_open(pid: u32, rights: u32) -> bool {
     }
 }
 
-/// Whether this process has SeDebugPrivilege enabled: it may then open any process, whatever its rights say.
-fn debug_privilege_enabled() -> bool {
-    Command::new("whoami")
-        .arg("/priv")
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .any(|l| l.starts_with("SeDebugPrivilege") && l.trim_end().ends_with("Enabled"))
-        })
-        .unwrap_or(false)
+/// Runs `f` on this thread as an ordinary program of the user would: through an impersonation token of this process
+/// without SeDebugPrivilege, which opens any process whatever its rights say (CI's runners have it enabled).
+fn without_debug_privilege<T>(f: impl FnOnce() -> T) -> T {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, ImpersonateSelf, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+        RevertToSelf, SE_PRIVILEGE_REMOVED, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES,
+        TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+    use windows::core::{PCWSTR, w};
+    // SAFETY: this thread impersonates a copy of its process's token, removes the privilege from that copy, and stops
+    // impersonating before it returns; the token handle is closed.
+    unsafe {
+        ImpersonateSelf(SecurityImpersonation).expect("ImpersonateSelf");
+        let mut token = HANDLE::default();
+        OpenThreadToken(
+            GetCurrentThread(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            true,
+            &mut token,
+        )
+        .expect("OpenThreadToken");
+        let mut luid = LUID::default();
+        LookupPrivilegeValueW(PCWSTR::null(), w!("SeDebugPrivilege"), &mut luid)
+            .expect("LookupPrivilegeValueW");
+        let removed = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_REMOVED,
+            }],
+        };
+        let adjusted = AdjustTokenPrivileges(token, false, Some(&removed), 0, None, None);
+        let _ = CloseHandle(token);
+        adjusted.expect("AdjustTokenPrivileges");
+        let r = f();
+        RevertToSelf().expect("RevertToSelf");
+        r
+    }
 }
 
 #[test]
@@ -2544,32 +2573,26 @@ fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
         process_alive(holder),
         "the holder outlives the call that declared it"
     );
-    // The holder's process (design §4.6): anyone may look at it, wait for it or end it; nobody may start a process as
-    // its child (that op.exe would use the approval), create a thread in it, write its memory, duplicate its handles
-    // or change its rights
-    const QUERY_LIMITED: u32 = 0x1000;
-    const TERMINATE_SYNCHRONIZE: u32 = 0x0010_0001;
-    assert!(may_open(holder, QUERY_LIMITED));
-    assert!(may_open(holder, TERMINATE_SYNCHRONIZE));
-    // which of the two ran shows in CI's log: libtest captures eprintln!, not a write to the handle
-    let note = |line: &str| {
-        let _ = writeln!(std::io::stderr().lock(), "pre-approval test: {line}");
-    };
-    if debug_privilege_enabled() {
-        note("SeDebugPrivilege is enabled, so the holder's rights were not checked");
-    } else {
-        for (what, rights) in [
-            ("start a process as its child", 0x0080),
-            ("create a thread in it", 0x0002),
-            ("write its memory", 0x0020 | 0x0008),
-            ("duplicate its handles", 0x0040),
-            ("change its rights (WRITE_DAC)", 0x0004_0000),
-        ] {
-            assert!(!may_open(holder, rights), "{what}");
-        }
-        note(
-            "another process could not open the holder to start a child, create a thread, write, duplicate or change its rights",
-        );
+    // The holder's process (design §4.6): another program of the user may look at it, wait for it or end it, but not
+    // start a process as its child (that op.exe would use the approval), create a thread in it, write its memory,
+    // duplicate its handles or change its rights. Opened as such a program would: without SeDebugPrivilege.
+    let rights = [
+        ("query it", 0x1000, true),
+        ("end it and wait for it", 0x0010_0001, true),
+        ("start a process as its child", 0x0080, false),
+        ("create a thread in it", 0x0002, false),
+        ("write its memory", 0x0020 | 0x0008, false),
+        ("duplicate its handles", 0x0040, false),
+        ("change its rights (WRITE_DAC)", 0x0004_0000, false),
+    ];
+    let opened: Vec<bool> = without_debug_privilege(|| {
+        rights
+            .iter()
+            .map(|(_, r, _)| may_open(holder, *r))
+            .collect()
+    });
+    for ((what, _, want), got) in rights.iter().zip(&opened) {
+        assert_eq!(got, want, "may another program open the holder to {what}?");
     }
     assert_ne!(sb.op_pid(1), None);
     let log = sb.log();
