@@ -14,13 +14,16 @@
 #     permissionDecision; run by bash, the command sees OPREASON_SSH_REASON as the normalized description (quotes, $,
 #     backquotes, backslashes, newlines, the typographic quotes, non-ASCII) and OPREASON_SSH_REASON_SOURCE as
 #     bash-description, also after `cd … &&`
-#   - A PowerShell call: the same in pwsh, with powershell-description (and " turned into ')
+#   - A PowerShell call: the same in pwsh, with powershell-description
 #   - Nothing printed, exit 0: a command that mentions OPREASON_SSH_REASON, no description, another tool, another event,
 #     input that is not JSON, input over 4 MiB
 #   - A command that visibly runs ssh without a reason is denied, naming what it saw and op-reason --skill; the false
 #     positives of the design (quotes, a here-document, a comment, grep) get the reason instead
-#   - hook.json (OPREASON_HOOK_CONFIG): hc exec gets --env with the reason and its source, which a fake hc receives as
-#     one argument each (from bash and from pwsh); a reason given in front of hc is passed as written
+#   - hook.json (OPREASON_HOOK_CONFIG): hc exec gets --env with the reason (percent-encoded, pct:…) and its source,
+#     which a fake hc receives as one argument each (from bash and from pwsh); a literal reason given in front of hc is
+#     passed on too
+#   - Commands whose shape the lexer once misjudged (a subshell inside $( … ), a here-document ended by `$EOF`): run by
+#     bash, a description that holds command substitutions runs nothing
 #   - A wrong option: exit 1 with the usage on stderr (never 2, which would block the call); no answer ever allows
 
 # No -e: a failed check must not stop the checks after it.
@@ -117,7 +120,6 @@ hc_args() {
 
 nasty=$'it\'s "$HOME" `id` $(id) \\ ; & | > \u2018quoted\u2019 \u65e5\u672c\n  next\tline  '
 nasty_sh=$'it\'s "$HOME" `id` $(id) \\ ; & | > \u2018quoted\u2019 \u65e5\u672c next line'
-nasty_ps=$'it\'s \'$HOME\' `id` $(id) \\ ; & | > \u2018quoted\u2019 \u65e5\u672c next line'
 
 echo "== a Bash call gets the description as its reason"
 answer Bash 'show-reason' "${nasty}"
@@ -144,8 +146,8 @@ echo "== a PowerShell call"
 answer PowerShell 'show-reason' "${nasty}"
 run_pwsh
 detail="$(new_command) → $(seen)"
-check "pwsh sees the description (\" as ') and its source" \
-  test "$(seen)" = "${nasty_ps}|powershell-description"
+check "pwsh sees the description and its source" \
+  test "$(seen)" = "${nasty_sh}|powershell-description"
 answer PowerShell 'show-reason' $'Claude\u2019s \u2018check\u2019; Remove-Item nothing'
 run_pwsh
 detail="$(new_command) → $(seen)"
@@ -201,13 +203,13 @@ answer Bash "hc exec --on m -- make deploy" "Deploy the site" "${work}/hook.json
 run_bash
 detail="$(new_command) → $(hc_args)"
 check "the fake hc gets one --env argument per variable" \
-  hc_got exec --env "OPREASON_SSH_REASON=Deploy the site" --env OPREASON_SSH_REASON_SOURCE=bash-description \
+  hc_got exec --env OPREASON_SSH_REASON=pct:Deploy%20the%20site --env OPREASON_SSH_REASON_SOURCE=bash-description \
   --on m -- make deploy
 answer Bash "OPREASON_SSH_REASON='push it'\\''s fix' hc exec --on m -- git push" "Push" "${work}/hook.json"
 run_bash
 detail="$(new_command) → $(hc_args)"
-check "a reason given in front of hc goes as written" \
-  hc_got exec --env "OPREASON_SSH_REASON=push it's fix" --on m -- git push
+check "a literal reason given in front of hc is passed on" \
+  hc_got exec --env OPREASON_SSH_REASON=pct:push%20it%27s%20fix --on m -- git push
 answer Bash "hc exec --on m -- git push" "Push" "${work}/hook.json"
 check "visible ssh through hc without a reason: denied" \
   jqe '.hookSpecificOutput.permissionDecision == "deny"' "${work}/out"
@@ -215,8 +217,25 @@ answer PowerShell "hc exec --on m -- make deploy" 'Deploy "it" now' "${work}/hoo
 run_pwsh
 detail="$(new_command) → $(hc_args)"
 check "from pwsh too" \
-  hc_got exec --env "OPREASON_SSH_REASON=Deploy 'it' now" --env OPREASON_SSH_REASON_SOURCE=powershell-description \
-  --on m -- make deploy
+  hc_got exec --env OPREASON_SSH_REASON=pct:Deploy%20%22it%22%20now \
+  --env OPREASON_SSH_REASON_SOURCE=powershell-description --on m -- make deploy
+unset detail
+
+echo "== a description never runs"
+evil=$'Deploy;echo${IFS}RAN>ran-1 "$(echo RAN >ran-2)" `echo RAN >ran-3` $(echo RAN >ran-4)'
+no_ran() {
+  ! ls "${work}/run"/ran-* >/dev/null 2>&1
+}
+# shellcheck disable=SC2016 # commands for the hook, not for this shell
+for cmd in 'out="$( (cd .); bash -c "true; hc exec --on m -- ls" )"' \
+  $'bash <<$EOF\necho start\n\nhc exec --on m -- ls\n$EOF' \
+  'hc exec --on m -- ls; x=$(hc exec --on n -- ls)'; do
+  rm -f "${work}/run"/ran-*
+  answer Bash "${cmd}" "${evil}" "${work}/hook.json"
+  run_bash >/dev/null 2>&1
+  detail="$(new_command)"
+  check "nothing of the description runs: ${cmd%%$'\n'*}" no_ran
+done
 unset detail
 
 echo "== options"

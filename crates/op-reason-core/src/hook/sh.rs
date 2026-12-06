@@ -23,6 +23,7 @@ pub(super) fn parse_at(src: &str, spans: bool, depth: usize) -> Option<Vec<Simpl
         depth,
         out: Vec::new(),
         pending: Vec::new(),
+        cond: false,
     };
     lx.list(false)?;
     Some(lx.out)
@@ -67,6 +68,8 @@ struct Ctx {
     skip: bool,
     /// The next word is a function's name (after `function`).
     name_next: bool,
+    /// Subshells open in this list: their `)` does not close it.
+    parens: usize,
 }
 
 struct Lexer<'a> {
@@ -77,6 +80,8 @@ struct Lexer<'a> {
     depth: usize,
     out: Vec<Simple>,
     pending: Vec<Heredoc>,
+    /// Inside `[[ … ]]`: `(`, `)`, `|`, `&`, `<` and `>` belong to the words of the expression.
+    cond: bool,
 }
 
 /// Words that start a command without being one (the word after them is in command position), and the words that
@@ -107,6 +112,56 @@ pub(super) fn assignment(raw: &str) -> Option<usize> {
     }
 }
 
+/// A here-document's delimiter as bash takes it: the word as written with its quotes taken off and nothing expanded,
+/// and whether any part of it was quoted (then the body is not expanded either).
+fn delimiter(raw: &str) -> (String, bool) {
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                quoted = true;
+                for d in chars.by_ref() {
+                    if d == '\'' {
+                        break;
+                    }
+                    out.push(d);
+                }
+            }
+            '"' => {
+                quoted = true;
+                while let Some(d) = chars.next() {
+                    match d {
+                        '"' => break,
+                        '\\' => match chars.peek().copied() {
+                            Some(e @ ('$' | '`' | '"' | '\\')) => {
+                                out.push(e);
+                                chars.next();
+                            }
+                            Some('\n') => {
+                                chars.next();
+                            }
+                            _ => out.push('\\'),
+                        },
+                        _ => out.push(d),
+                    }
+                }
+            }
+            '\\' => {
+                quoted = true;
+                if let Some(d) = chars.next()
+                    && d != '\n'
+                {
+                    out.push(d);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    (out, quoted)
+}
+
 impl Lexer<'_> {
     fn at(&self, k: usize) -> u8 {
         self.b.get(self.i + k).copied().unwrap_or(0)
@@ -132,6 +187,11 @@ impl Lexer<'_> {
             }
             match self.at(0) {
                 b' ' | b'\t' | b'\r' => self.i += 1,
+                b'&' | b'|' | b'(' | b')' | b'<' | b'>' if self.cond => {
+                    let start = self.i;
+                    let w = self.word()?;
+                    self.take(&mut c, w, start)?;
+                }
                 b'\n' => {
                     self.i += 1;
                     if c.case.last() != Some(&Case::Pattern) {
@@ -193,6 +253,11 @@ impl Lexer<'_> {
                     }
                     self.flush(&mut c);
                     self.i += 1;
+                    if c.parens > 0 {
+                        // a subshell's end, not the end of this list
+                        c.parens -= 1;
+                        continue;
+                    }
                     if close {
                         return Some(());
                     }
@@ -272,6 +337,7 @@ impl Lexer<'_> {
         }
         self.flush(c);
         self.i += 1;
+        c.parens += 1;
         Some(())
     }
 
@@ -279,16 +345,24 @@ impl Lexer<'_> {
     fn take(&mut self, c: &mut Ctx, w: Word, start: usize) -> Option<()> {
         if let Some(t) = c.target.take() {
             if let Target::Heredoc { strip } = t {
-                let raw = self.s.get(start..self.i).unwrap_or("");
+                // bash takes the delimiter as written, with only its quotes taken off (`<<$EOF` ends at `$EOF`)
+                let (delimiter, quoted) = delimiter(self.s.get(start..self.i).unwrap_or(""));
                 self.pending.push(Heredoc {
-                    delimiter: w.value,
+                    delimiter,
                     strip,
-                    quoted: raw.contains(['\'', '"', '\\']),
+                    quoted,
                 });
             }
             return Some(());
         }
         let bare = |word: &str| w.literal && w.raw == word;
+        if self.cond {
+            if bare("]]") {
+                self.cond = false;
+            }
+            c.words.push(w);
+            return Some(());
+        }
         match c.case.last().copied() {
             Some(Case::Head) => {
                 if bare("in")
@@ -350,6 +424,9 @@ impl Lexer<'_> {
             if bare("((") {
                 return Some(());
             }
+            if bare("[[") {
+                self.cond = true;
+            }
         }
         c.words.push(w);
         Some(())
@@ -360,6 +437,7 @@ impl Lexer<'_> {
         c.target = None;
         c.skip = false;
         c.name_next = false;
+        self.cond = false;
         if !c.words.is_empty() {
             self.out.push(Simple {
                 words: std::mem::take(&mut c.words),
@@ -374,7 +452,13 @@ impl Lexer<'_> {
         let mut literal = true;
         while !self.eof() {
             match self.at(0) {
-                b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b')' => break,
+                b' ' | b'\t' | b'\r' | b'\n' | b';' => break,
+                // inside `[[ … ]]`, part of the expression (`=~ ^(ssh|scp)$`)
+                b'&' | b'|' | b')' | b'(' | b'<' | b'>' if self.cond => {
+                    value.push(self.at(0) as char);
+                    self.i += 1;
+                }
+                b'&' | b'|' | b')' => break,
                 b'<' | b'>' => {
                     if self.at(1) != b'(' {
                         break;
@@ -561,7 +645,9 @@ impl Lexer<'_> {
             return None;
         }
         self.depth += 1;
+        let cond = std::mem::replace(&mut self.cond, false);
         let r = self.list(true);
+        self.cond = cond;
         self.depth -= 1;
         r
     }
@@ -668,6 +754,7 @@ impl Lexer<'_> {
             depth: self.depth + 1,
             out: Vec::new(),
             pending: Vec::new(),
+            cond: false,
         };
         if lx.depth > DEPTH_MAX {
             return None;
@@ -795,6 +882,52 @@ mod tests {
         assert_eq!(programs("{ ssh h; } 2>&1"), vec!["ssh"]);
         assert_eq!(programs("(cd x && git push)"), vec!["cd", "git"]);
         assert_eq!(programs("(( n > 1 )) && ssh h"), vec!["ssh"]);
+    }
+
+    #[test]
+    fn subshells_inside_substitutions_keep_the_quotes_in_step() {
+        // the subshell's `)` does not end the substitution: the -c string stays a string
+        let src = "out=\"$( (cd /repo); bash -c \"true; hc exec --on m -- ls\" )\"; pwd";
+        let simples = parse(src).unwrap();
+        let progs: Vec<_> = simples
+            .iter()
+            .filter_map(|s| s.words.iter().find(|w| w.assign.is_none()))
+            .map(|w| w.value.clone())
+            .collect();
+        assert_eq!(progs, vec!["cd", "bash", "pwd"]);
+        let bash = simples.iter().find(|s| s.words[0].value == "bash").unwrap();
+        assert_eq!(bash.words[2].value, "true; hc exec --on m -- ls");
+        assert_eq!(
+            programs("echo $( ( (ls) ) | wc -l ) done"),
+            vec!["ls", "wc", "echo"]
+        );
+    }
+
+    #[test]
+    fn here_document_delimiters_are_taken_as_written() {
+        let src = "bash <<$EOF\necho start\n\nssh host\n$EOF\npwd";
+        assert_eq!(programs(src), vec!["bash", "pwd"]);
+        assert_eq!(delimiter("'E O'"), ("E O".to_owned(), true));
+        assert_eq!(delimiter("\"E\\$\"F"), ("E$F".to_owned(), true));
+        assert_eq!(delimiter("\\EOF"), ("EOF".to_owned(), true));
+        assert_eq!(delimiter("$EOF"), ("$EOF".to_owned(), false));
+        assert_eq!(programs("cat <<\"END\"\nssh h\nEND\nls"), vec!["cat", "ls"]);
+    }
+
+    #[test]
+    fn conditional_expressions_are_one_command() {
+        assert_eq!(
+            programs("[[ $cmd =~ ^(ssh|scp)$ ]] && echo remote"),
+            vec!["[[", "echo"]
+        );
+        assert_eq!(
+            programs("if [[ -n $a && ( $b == x || $c < y ) ]]; then ssh h; fi"),
+            vec!["[[", "ssh"]
+        );
+        assert_eq!(
+            programs("[[ -f $(which ssh) ]] && ls"),
+            vec!["which", "[[", "ls"]
+        );
     }
 
     #[test]

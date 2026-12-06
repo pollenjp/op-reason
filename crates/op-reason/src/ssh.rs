@@ -92,11 +92,12 @@ fn collect() -> Option<WslCall> {
     };
     let cwd = wrapper::current_dir_text();
     let info = place::detect(Path::new(&cwd));
-    let reason = args::normalize(
+    // a reason that op-reason's hook passed on through a tool of `forward` comes percent-encoded (`pct:…`)
+    let reason = args::normalize(&call::decode_reason(
         &std::env::var_os(call::ENV_REASON)
             .map(|r| r.to_string_lossy().into_owned())
             .unwrap_or_default(),
-    );
+    ));
     let call = WslCall {
         v: 1,
         distro: env_nonempty("WSL_DISTRO_NAME").unwrap_or_default(),

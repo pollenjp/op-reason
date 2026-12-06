@@ -19,7 +19,8 @@
 #   - the facts from a fake /proc (OPREASON_PROC_ROOT, OPREASON_PROC_START): the rule, the root and the shell with their
 #     PIDs and start times, the caller (a person, or Claude Code with its PID and session), herdr's workspace label and
 #     pane, the repository and branch, the distribution and the normalized reason, and where the reason came from
-#     (OPREASON_SSH_REASON_SOURCE, kept with a reason only); ASCII JSON
+#     (OPREASON_SSH_REASON_SOURCE, kept with a reason only); a reason that the hook passed on (pct:…) decoded; ASCII
+#     JSON
 #   - the root's line whole, masked, with its length (cmd_chars), for the relay's full text; a line too long for the
 #     command line (the facts at most 24000 characters, some 23,900 here) cut to fit, longer than the records' 1000
 #     characters
@@ -219,6 +220,10 @@ check "in the facts on the command line, not in ssh.exe's environment" \
 run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 OPREASON_SSH_REASON_SOURCE=bash-description -- host
 detail=$(cat "${work}/rec/call")
 check "no reason: no source either" test "$(call_field .reason_source)" = null
+run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 \
+  OPREASON_SSH_REASON='pct:Deploy%20the%20site%20%E3%81%A0' OPREASON_SSH_REASON_SOURCE=bash-description -- host
+detail=$(cat "${work}/rec/call")
+check "a reason passed on by the hook (pct:) is decoded" test "$(call_field .reason)" = 'Deploy the site だ'
 unset detail
 
 echo "== The facts of Claude Code's command"

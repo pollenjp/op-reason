@@ -1,11 +1,11 @@
 //! What the hook does to one command (design `2026-12-06-ssh-reason-hook-design.md` §4 to §6): deny it, rewrite it,
 //! or leave it as it is.
 
-use super::config::Config;
+use super::config::{self, Config};
 use super::ps::SINGLE_QUOTES;
-use super::{Dialect, ENV_REASON, ENV_SOURCE, Simple, detect, ps};
+use super::{Dialect, ENV_REASON, ENV_SOURCE, Simple, Word, detect};
 use crate::args;
-use crate::ssh::call::REASON_MAX;
+use crate::ssh::call::{self, REASON_MAX};
 
 /// The hook's answer for a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,9 @@ pub enum Outcome {
 
 /// The outcome for `command` of a tool of `dialect`, whose call says `description`.
 pub fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config) -> Outcome {
+    if command.trim().is_empty() {
+        return Outcome::Pass;
+    }
     let given = mentions_reason(command, dialect);
     let simples = dialect.parse(command);
     if cfg.require
@@ -29,19 +32,27 @@ pub fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config)
     {
         return Outcome::Deny { seen };
     }
-    let reason = reason_of(description, dialect);
+    let reason = reason_of(description);
     let fill = cfg.describe
         && !given
         && !reason.is_empty()
         && !(dialect == Dialect::Ps && must_lead(command));
     let mut inserts: Vec<(usize, String)> = Vec::new();
     if (fill || given)
+        && !cfg.forward.is_empty()
         && let Some(simples) = &simples
     {
-        inserts = simples
-            .iter()
-            .filter_map(|s| forward_insert(dialect, s, cfg, fill))
-            .collect();
+        // what the command has set the reason to so far, in the order the lexer ended its commands
+        let mut known = Known::Unset;
+        for s in simples {
+            if let Some(k) = sets_reason(dialect, s) {
+                known = k;
+            }
+            let filled = fill.then_some(reason.as_str());
+            if let Some(insert) = forward_insert(dialect, s, cfg, filled, &known) {
+                inserts.push(insert);
+            }
+        }
     }
     if !fill && inserts.is_empty() {
         return Outcome::Pass;
@@ -60,19 +71,10 @@ pub fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config)
     Outcome::Rewrite(out)
 }
 
-/// The description as a reason: normalized as reasons are (control characters to spaces, runs of spaces folded,
-/// trimmed) and cut to 500 characters. For PowerShell, `"` becomes `'` and trailing backslashes go: Windows PowerShell
-/// 5.1 passes such values to programs without escaping them (`hc exec --env …`).
-pub fn reason_of(description: &str, dialect: Dialect) -> String {
-    let mut r = args::clip(&args::normalize(description), REASON_MAX, "…");
-    if dialect == Dialect::Ps {
-        r = r.replace('"', "'");
-        while r.ends_with('\\') {
-            r.pop();
-        }
-        r = r.trim_end().to_owned();
-    }
-    r
+/// A text as a reason: normalized as reasons are (control characters to spaces, runs of spaces folded, trimmed) and cut
+/// to 500 characters.
+pub fn reason_of(text: &str) -> String {
+    args::clip(&args::normalize(text), REASON_MAX, "…")
 }
 
 /// The command mentions `OPREASON_SSH_REASON` as a whole word (any case in PowerShell): the agent gave a reason, or
@@ -123,7 +125,8 @@ fn must_lead(command: &str) -> bool {
     word_then("using") || word_then("param")
 }
 
-/// The words put in front of the command.
+/// The words put in front of the command: at its very start, outside anything, so that the quoting is the only thing
+/// that keeps the description a string.
 fn prefix(dialect: Dialect, reason: &str) -> String {
     match dialect {
         Dialect::Sh => format!(
@@ -144,16 +147,6 @@ pub fn sh_single(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// `s` as one word for a POSIX shell: as it is when it is made only of `[A-Za-z0-9_./:=@%+,-]` (and does not start
-/// with `=`, which zsh expands), otherwise in single quotes.
-pub fn sh_word(s: &str) -> String {
-    let plain = !s.is_empty()
-        && !s.starts_with('=')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_./:=@%+,-".contains(&b));
-    if plain { s.to_owned() } else { sh_single(s) }
-}
-
 /// `s` in single quotes for PowerShell: every single-quote character (`'` and the typographic `‘ ’ ‚ ‛`, which
 /// PowerShell reads as quotes too) is doubled.
 pub fn ps_single(s: &str) -> String {
@@ -169,35 +162,81 @@ pub fn ps_single(s: &str) -> String {
     out
 }
 
-/// Text inside PowerShell's double quotes: the backquote, `$` and the double-quote characters are escaped.
-fn ps_double_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c == '`' || c == '$' || ps::DOUBLE_QUOTES.contains(&c) {
-            out.push('`');
-        }
-        out.push(c);
+/// What the command has set the reason to, as far as the hook can read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Known {
+    /// Nothing set it (or it was unset).
+    Unset,
+    /// A literal string.
+    Literal(String),
+    /// Something the hook cannot read: an expansion, an append.
+    Unknown,
+}
+
+/// A Bash word that assigns the reason (`OPREASON_SSH_REASON=…`): its value when it is literal.
+fn assigns_reason(w: &Word) -> Option<Known> {
+    let n = w.assign?;
+    let head = w.raw.get(..n)?;
+    let (name, append) = match head.strip_suffix("+=") {
+        Some(name) => (name, true),
+        None => (head.strip_suffix('=')?, false),
+    };
+    if name != ENV_REASON {
+        return None;
     }
-    out
+    if append || !w.literal {
+        return Some(Known::Unknown);
+    }
+    Some(Known::Literal(
+        w.value.get(name.len() + 1..).unwrap_or("").to_owned(),
+    ))
 }
 
-/// `s` as one PowerShell word: bare when it is made only of `[A-Za-z0-9_./:=-]` (and is not `--%`), otherwise in
-/// single quotes.
-fn ps_word(s: &str) -> String {
-    let plain = !s.is_empty()
-        && s != "--%"
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_./:=-".contains(&b));
-    if plain { s.to_owned() } else { ps_single(s) }
+/// What a simple command leaves the reason at for the commands after it: an assignment without a command, `export`
+/// and its kin, `unset` (Bash); `$env:OPREASON_SSH_REASON = '…'` (PowerShell). `None`: it does not touch it (a prefix
+/// assignment applies to its own command only).
+fn sets_reason(dialect: Dialect, s: &Simple) -> Option<Known> {
+    let words = &s.words;
+    match dialect {
+        Dialect::Sh => {
+            let program = words.iter().position(|w| w.assign.is_none());
+            match program.map(|p| (p, words[p].value.as_str())) {
+                None => words.iter().rev().find_map(assigns_reason),
+                Some((p, "export" | "declare" | "typeset" | "readonly" | "local")) => {
+                    words[p + 1..].iter().rev().find_map(assigns_reason)
+                }
+                Some((p, "unset")) => words[p + 1..]
+                    .iter()
+                    .any(|w| w.value == ENV_REASON)
+                    .then_some(Known::Unset),
+                Some(_) => None,
+            }
+        }
+        Dialect::Ps => {
+            let name = words.first()?.raw.get(5..)?;
+            let marker = words.first()?.raw.to_ascii_lowercase().starts_with("$env:")
+                && words.get(1).is_some_and(|w| w.raw == "=");
+            if !marker || !name.eq_ignore_ascii_case(ENV_REASON) {
+                return None;
+            }
+            Some(match words.get(2) {
+                Some(v) if words.len() == 3 && v.literal => Known::Literal(v.value.clone()),
+                _ => Known::Unknown,
+            })
+        }
+    }
 }
 
-/// For a command of a tool of `forward`: where to write and what, so that the reason (and, filled by part 1, its
-/// source) goes with it (§6.1).
+/// For a command of a tool of `forward`: where to write and what (§6.1). The reason goes as a literal, encoded so that
+/// every character of what is written means nothing to a shell: `--env OPREASON_SSH_REASON=pct:Deploy%20it`; the
+/// source, filled by part 1, as its plain value. Nothing when the hook cannot read the reason as a literal, or when
+/// the tool's own words already pass it.
 fn forward_insert(
     dialect: Dialect,
     s: &Simple,
     cfg: &Config,
-    fill: bool,
+    filled: Option<&str>,
+    known: &Known,
 ) -> Option<(usize, String)> {
     let words = &s.words;
     let detect::Resolved::At(i) = detect::resolve(words, 0, cfg) else {
@@ -213,75 +252,40 @@ fn forward_insert(
     if own {
         return None;
     }
-    let mut vars = vec![ENV_REASON];
-    if fill {
-        vars.push(ENV_SOURCE);
+    let (reason, source) = match filled {
+        Some(description) => (description.to_owned(), Some(dialect.source())),
+        None => {
+            // a prefix assignment of this very command (`OPREASON_SSH_REASON='…' hc exec …`) comes first
+            let prefixed = match dialect {
+                Dialect::Sh => words[..i].iter().rev().find_map(assigns_reason),
+                Dialect::Ps => None,
+            };
+            match prefixed.unwrap_or_else(|| known.clone()) {
+                Known::Literal(v) => (reason_of(&v), None),
+                Known::Unset | Known::Unknown => return None,
+            }
+        }
+    };
+    if reason.is_empty() {
+        return None;
+    }
+    let mut vars = vec![(ENV_REASON, call::encode_reason(&reason))];
+    if let Some(source) = source {
+        vars.push((ENV_SOURCE, source.to_owned()));
     }
     let mut out = String::new();
-    for name in vars {
-        let value = value_text(dialect, name, &words[..i], fill);
+    for (name, value) in vars {
         for template in &f.env {
+            let arg = template.replace("{name}", name).replace("{value}", &value);
+            // never anything a shell would read as more than text
+            if !config::inert_word(&arg) {
+                return None;
+            }
             out.push(' ');
-            out.push_str(&argument(dialect, template, name, &value));
+            out.push_str(&arg);
         }
     }
     Some((at, out))
-}
-
-/// How the value of `name` is written into an argument: a reference to the variable, or (Bash) the literal value of
-/// a prefix assignment of the command itself, which applies to the command's environment, not to its arguments.
-fn value_text(dialect: Dialect, name: &str, before: &[super::Word], fill: bool) -> String {
-    match dialect {
-        Dialect::Ps => format!("${{env:{name}}}"),
-        Dialect::Sh => {
-            let prefix = format!("{name}=");
-            let assigned = before
-                .iter()
-                .rev()
-                .find(|w| w.assign.is_some() && w.raw.starts_with(&prefix));
-            match assigned {
-                Some(w) if !fill && w.literal => {
-                    sh_single(w.value.get(prefix.len()..).unwrap_or(""))
-                }
-                _ => format!("\"${{{name}}}\""),
-            }
-        }
-    }
-}
-
-/// One argument of a `forward` template for `name`, with `{value}` written as `value` (shell text).
-fn argument(dialect: Dialect, template: &str, name: &str, value: &str) -> String {
-    let parts: Vec<String> = template
-        .split("{value}")
-        .map(|p| p.replace("{name}", name))
-        .collect();
-    if parts.len() == 1 {
-        return match dialect {
-            Dialect::Sh => sh_word(&parts[0]),
-            Dialect::Ps => ps_word(&parts[0]),
-        };
-    }
-    match dialect {
-        Dialect::Sh => parts
-            .iter()
-            .map(|p| {
-                if p.is_empty() {
-                    String::new()
-                } else {
-                    sh_word(p)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(value),
-        Dialect::Ps => {
-            let inner = parts
-                .iter()
-                .map(|p| ps_double_text(p))
-                .collect::<Vec<_>>()
-                .join(value);
-            format!("\"{inner}\"")
-        }
-    }
 }
 
 #[cfg(test)]
@@ -411,19 +415,23 @@ mod tests {
         let Outcome::Rewrite(sh) = rw("true", nasty) else {
             panic!()
         };
-        assert!(sh.starts_with(
-            "export OPREASON_SSH_REASON='it'\\''s \"$HOME\" `id` $(id) \\ ; & | > ‘’ 日本 next' "
-        ), "{sh}");
+        assert!(
+            sh.starts_with(
+                "export OPREASON_SSH_REASON='it'\\''s \"$HOME\" `id` $(id) \\ ; & | > ‘’ 日本 next' "
+            ),
+            "{sh}"
+        );
         let Outcome::Rewrite(ps) = rewrite(Dialect::Ps, "true", nasty, &Config::default()) else {
             panic!()
         };
-        assert!(ps.starts_with(
-            "$env:OPREASON_SSH_REASON = 'it''s ''$HOME'' `id` $(id) \\ ; & | > ‘‘’’ 日本 next'; "
-        ), "{ps}");
+        assert!(
+            ps.starts_with(
+                "$env:OPREASON_SSH_REASON = 'it''s \"$HOME\" `id` $(id) \\ ; & | > ‘‘’’ 日本 next'; "
+            ),
+            "{ps}"
+        );
         assert_eq!(ps_single("a’b"), "'a’’b'");
-        assert_eq!(sh_word("--env"), "--env");
-        assert_eq!(sh_word("=x"), "'=x'");
-        assert_eq!(sh_word("a b"), "'a b'");
+        assert_eq!(sh_single("a'b"), r"'a'\''b'");
     }
 
     #[test]
@@ -435,34 +443,50 @@ mod tests {
     }
 
     #[test]
-    fn forward_tools_get_the_reason() {
+    fn forward_tools_get_the_reason_as_inert_text() {
         let cfg = hc();
         let run = |c: &str, d: &str| rewrite(Dialect::Sh, c, d, &cfg);
         assert_eq!(
-            run("hc exec --on m -- make deploy", "Deploy"),
+            run("hc exec --on m -- make deploy", "Deploy it"),
             Outcome::Rewrite(
-                "export OPREASON_SSH_REASON='Deploy' OPREASON_SSH_REASON_SOURCE=bash-description; hc exec --env \
-                 OPREASON_SSH_REASON=\"${OPREASON_SSH_REASON}\" --env \
-                 OPREASON_SSH_REASON_SOURCE=\"${OPREASON_SSH_REASON_SOURCE}\" --on m -- make deploy"
+                "export OPREASON_SSH_REASON='Deploy it' OPREASON_SSH_REASON_SOURCE=bash-description; hc exec --env \
+                 OPREASON_SSH_REASON=pct:Deploy%20it --env OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make \
+                 deploy"
                     .into()
             )
         );
-        // a reason given in front of the tool is copied as written
+        // a literal reason given in front of the tool, or earlier in the command
         assert_eq!(
             run("OPREASON_SSH_REASON='push the fix' hc exec --on m -- git push", "Push"),
             Outcome::Rewrite(
-                "OPREASON_SSH_REASON='push the fix' hc exec --env OPREASON_SSH_REASON='push the fix' --on m -- git push"
+                "OPREASON_SSH_REASON='push the fix' hc exec --env OPREASON_SSH_REASON=pct:push%20the%20fix --on m -- \
+                 git push"
                     .into()
             )
         );
-        // a reason given earlier is referred to
         assert_eq!(
             run("export OPREASON_SSH_REASON=x; hc run --on m -- ls", "List"),
             Outcome::Rewrite(
-                "export OPREASON_SSH_REASON=x; hc run --env OPREASON_SSH_REASON=\"${OPREASON_SSH_REASON}\" --on m -- ls"
+                "export OPREASON_SSH_REASON=x; hc run --env OPREASON_SSH_REASON=pct:x --on m -- ls"
                     .into()
             )
         );
+        assert_eq!(
+            run("OPREASON_SSH_REASON=a; env OPREASON_SSH_REASON=b hc exec -- ls", "x"),
+            Outcome::Rewrite(
+                "OPREASON_SSH_REASON=a; env OPREASON_SSH_REASON=b hc exec --env OPREASON_SSH_REASON=pct:b -- ls"
+                    .into()
+            )
+        );
+        // a reason the hook cannot read as a literal is not passed on (rather than an empty one)
+        for c in [
+            "OPREASON_SSH_REASON=\"deploy to $HOST\" hc exec --on m -- git push",
+            "hc exec --on m -- ls; echo $OPREASON_SSH_REASON",
+            "export OPREASON_SSH_REASON=x; unset OPREASON_SSH_REASON; hc exec -- ls",
+            "OPREASON_SSH_REASON+=x hc exec -- ls",
+        ] {
+            assert_eq!(run(c, "Deploy"), Outcome::Pass, "{c}");
+        }
         // the tool already passes it
         assert_eq!(
             run(
@@ -484,7 +508,7 @@ mod tests {
             panic!()
         };
         assert_eq!(
-            two.matches("--env OPREASON_SSH_REASON=").count(),
+            two.matches("--env OPREASON_SSH_REASON=pct:List").count(),
             2,
             "{two}"
         );
@@ -495,24 +519,84 @@ mod tests {
         assert!(!inner.contains("--env"), "{inner}");
     }
 
+    /// Whatever the description, what the hook adds after the words in front is made only of characters that no
+    /// shell reads as more than text, so that a place the lexer misjudged can only get text.
+    #[test]
+    fn what_is_added_to_a_forward_tool_is_inert() {
+        let cfg = hc();
+        let nasty = "Deploy;echo${IFS}INJECTED \"$(touch MARK)\" `id` 'q' ‘q’ \\ 日本";
+        for (dialect, command) in [
+            (
+                Dialect::Sh,
+                "out=\"$( (cd /repo); bash -c \"true; hc exec --on m -- ls\" )\"; hc exec -- ls",
+            ),
+            (
+                Dialect::Sh,
+                "bash <<$EOF\necho start\n\nhc exec --on m -- ls\n$EOF\nhc run -- ls",
+            ),
+            (Dialect::Sh, "[[ $x =~ ^(a|b)$ ]] && hc exec -- ls"),
+            (
+                Dialect::Ps,
+                "switch ($x) { a { hc exec -- ls } }; hc exec -- ls",
+            ),
+        ] {
+            let Outcome::Rewrite(new) = rewrite(dialect, command, nasty, &cfg) else {
+                panic!("{command}")
+            };
+            let after_prefix = &new[prefix(dialect, &reason_of(nasty)).len()..];
+            // the original with only whole inert words added
+            let mut rest = after_prefix;
+            let mut original = command;
+            while let Some(c) = original.chars().next() {
+                if rest.starts_with(c) {
+                    rest = &rest[c.len_utf8()..];
+                    original = &original[c.len_utf8()..];
+                } else {
+                    let added = rest.find(c).map_or(rest, |k| &rest[..k]);
+                    assert!(
+                        added
+                            .split(' ')
+                            .all(|w| w.is_empty() || config::inert_word(w)),
+                        "{command}: {added}"
+                    );
+                    rest = &rest[added.len()..];
+                }
+            }
+            assert!(
+                rest.split(' ')
+                    .all(|w| w.is_empty() || config::inert_word(w)),
+                "{new}"
+            );
+        }
+    }
+
     #[test]
     fn forward_tools_in_powershell() {
         let cfg = hc();
         assert_eq!(
             rewrite(Dialect::Ps, "hc exec --on wsl -- make deploy", "Deploy \"it\"", &cfg),
             Outcome::Rewrite(
-                "$env:OPREASON_SSH_REASON = 'Deploy ''it'''; $env:OPREASON_SSH_REASON_SOURCE = 'powershell-description'; \
-                 hc exec --env \"OPREASON_SSH_REASON=${env:OPREASON_SSH_REASON}\" --env \
-                 \"OPREASON_SSH_REASON_SOURCE=${env:OPREASON_SSH_REASON_SOURCE}\" --on wsl -- make deploy"
+                "$env:OPREASON_SSH_REASON = 'Deploy \"it\"'; $env:OPREASON_SSH_REASON_SOURCE = \
+                 'powershell-description'; hc exec --env OPREASON_SSH_REASON=pct:Deploy%20%22it%22 --env \
+                 OPREASON_SSH_REASON_SOURCE=powershell-description --on wsl -- make deploy"
                     .into()
             )
         );
         assert_eq!(
-            rewrite(Dialect::Ps, "$env:OPREASON_SSH_REASON = 'x'; hc exec --on wsl -- ls", "List", &cfg),
+            rewrite(Dialect::Ps, "$env:OPREASON_SSH_REASON = 'x y'; hc exec --on wsl -- ls", "List", &cfg),
             Outcome::Rewrite(
-                "$env:OPREASON_SSH_REASON = 'x'; hc exec --env \"OPREASON_SSH_REASON=${env:OPREASON_SSH_REASON}\" --on wsl -- ls"
-                    .into()
+                "$env:OPREASON_SSH_REASON = 'x y'; hc exec --env OPREASON_SSH_REASON=pct:x%20y --on wsl -- ls".into()
             )
+        );
+        assert_eq!(
+            rewrite(
+                Dialect::Ps,
+                "$env:OPREASON_SSH_REASON = $r; hc exec --on wsl -- ls",
+                "List",
+                &cfg
+            ),
+            Outcome::Pass,
+            "not a literal: not passed on"
         );
     }
 

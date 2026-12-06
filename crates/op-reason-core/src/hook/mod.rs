@@ -212,7 +212,8 @@ pub fn deny_message(lang: Lang, dialect: Dialect, seen: &str, forward: bool) -> 
             );
             if forward {
                 m.push_str(
-                    "A command for another machine (such as hc exec) takes it the same way: op-reason passes it on.\n",
+                    "A command for another machine (such as hc exec) takes it the same way, as a quoted string: op-reason \
+                     passes it on.\n",
                 );
             }
             m.push_str("More: op-reason --skill");
@@ -226,7 +227,7 @@ pub fn deny_message(lang: Lang, dialect: Dialect, seen: &str, forward: bool) -> 
             );
             if forward {
                 m.push_str(
-                    "別のマシンへ送るコマンド (hc exec など) も同じ書き方で、op-reason が先へ渡します。\n",
+                    "別のマシンへ送るコマンド (hc exec など) も同じ書き方 (引用符で囲んだ文字列) で、op-reason が先へ渡します。\n",
                 );
             }
             m.push_str("詳しくは op-reason --skill");

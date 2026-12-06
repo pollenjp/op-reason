@@ -23,7 +23,7 @@ pub(super) fn parse_at(src: &str, spans: bool, depth: usize) -> Option<Vec<Simpl
         depth,
         out: Vec::new(),
     };
-    lx.list(None)?;
+    lx.list(None, false)?;
     Some(lx.out)
 }
 
@@ -96,6 +96,8 @@ struct Stmt {
     words: Vec<Word>,
     /// The next word is a redirection's target.
     target: bool,
+    /// The statements of a `switch` body: the first word is a label.
+    labels: bool,
 }
 
 impl Lexer<'_> {
@@ -109,9 +111,13 @@ impl Lexer<'_> {
         Some(c)
     }
 
-    /// Statements up to the end (`close` `None`) or up to and past `close` (`)` or `}`).
-    fn list(&mut self, close: Option<char>) -> Option<()> {
-        let mut st = Stmt::default();
+    /// Statements up to the end (`close` `None`) or up to and past `close` (`)` or `}`). `labels`: the body of a
+    /// `switch`, whose statements start with a label (`ssh { … }`), not a command.
+    fn list(&mut self, close: Option<char>, labels: bool) -> Option<()> {
+        let mut st = Stmt {
+            labels,
+            ..Stmt::default()
+        };
         loop {
             let Some(c) = self.peek(0) else {
                 self.flush(&mut st);
@@ -154,7 +160,12 @@ impl Lexer<'_> {
                 '(' | '{' => {
                     let start = self.i;
                     self.i += 1;
-                    self.nested(if c == '(' { ')' } else { '}' })?;
+                    let switch = c == '{'
+                        && st
+                            .words
+                            .first()
+                            .is_some_and(|w| w.literal && w.value.eq_ignore_ascii_case("switch"));
+                    self.nested_list(if c == '(' { ')' } else { '}' }, switch)?;
                     self.push(&mut st, self.group(start));
                 }
                 '>' | '<' => self.redirection(&mut st),
@@ -222,24 +233,38 @@ impl Lexer<'_> {
         st.target = true;
     }
 
-    /// Ends a statement: keeps it when it runs a command, from the command's name on.
+    /// Ends a statement: keeps it when it runs a command, from the command's name on. A statement that sets an
+    /// environment variable (`$env:NAME = …`) is kept whole, for what the hook passes on; its first word is not
+    /// literal, so it runs no program.
     fn flush(&mut self, st: &mut Stmt) {
         st.target = false;
-        let words = std::mem::take(&mut st.words);
+        let mut words = std::mem::take(&mut st.words);
+        if st.labels && !words.is_empty() {
+            words.remove(0);
+        }
         if let Some(from) = command_start(&words, 0) {
             self.out.push(Simple {
                 words: words.into_iter().skip(from).collect(),
             });
+        } else if words.len() >= 2
+            && words[0].raw.to_ascii_lowercase().starts_with("$env:")
+            && words[1].raw == "="
+        {
+            self.out.push(Simple { words });
         }
     }
 
     /// A list inside `(`, `$(`, `@(` or `{`, in place (after the opening character).
     fn nested(&mut self, close: char) -> Option<()> {
+        self.nested_list(close, false)
+    }
+
+    fn nested_list(&mut self, close: char, labels: bool) -> Option<()> {
         if self.depth >= DEPTH_MAX {
             return None;
         }
         self.depth += 1;
-        let r = self.list(Some(close));
+        let r = self.list(Some(close), labels);
         self.depth -= 1;
         r
     }
@@ -320,6 +345,15 @@ impl Lexer<'_> {
                 }
             } else if c == '[' {
                 self.skip_brackets()?;
+                literal = false;
+            } else if c == '@' && self.peek(1) == Some('{') {
+                // `[ordered]@{ … }`, `[pscustomobject]@{ … }`
+                self.i += 1;
+                self.skip_hash()?;
+                literal = false;
+            } else if c == '@' && self.peek(1) == Some('(') {
+                self.i += 2;
+                self.nested(')')?;
                 literal = false;
             } else {
                 value.push(c);
@@ -642,6 +676,37 @@ mod tests {
             programs("echo x > ssh; type ssh 2> err"),
             vec!["echo", "type"]
         );
+    }
+
+    #[test]
+    fn typed_hash_literals_and_switch_labels_are_not_commands() {
+        assert_eq!(
+            programs("$o = [pscustomobject]@{ Name='a'; ssh=$true }; $o"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            programs("[ordered]@{\n  ssh = 1\n  git = 2\n} | Out-Host"),
+            vec!["Out-Host"]
+        );
+        assert_eq!(
+            programs("switch ($p) { ssh { 'remote' } 'git' { git fetch } default { ls } }"),
+            vec!["git", "ls"]
+        );
+        assert_eq!(
+            programs("switch -Regex ($x) {\n  '^ssh' { scp a b:c }\n}"),
+            vec!["scp"]
+        );
+    }
+
+    #[test]
+    fn environment_assignments_are_kept_whole() {
+        let s = &parse("$env:OPREASON_SSH_REASON = 'push it'; git push").unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].words[0].raw, "$env:OPREASON_SSH_REASON");
+        assert!(!s[0].words[0].literal, "it runs no program");
+        assert_eq!(s[0].words[2].value, "push it");
+        assert_eq!(s[1].words[0].value, "git");
+        assert_eq!(programs("$x = 'y'; $Env:A = 1"), vec![""]);
     }
 
     #[test]

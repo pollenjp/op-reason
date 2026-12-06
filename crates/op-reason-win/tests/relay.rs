@@ -554,7 +554,8 @@ fn a_signature_waits_for_the_window_and_an_unanswered_one_is_not_remembered() {
     for round in 0..2 {
         let t0 = Instant::now();
         let child = sb
-            .client(Some("check the time-out"), &["list", "sign"])
+            // percent-encoded, as op-reason's hook passes a reason on through hc exec and the like: decoded
+            .client(Some("pct:check%20the%20time-out"), &["list", "sign"])
             // where the reason came from: op-reason's hook, from a PowerShell tool call's description
             .env("OPREASON_SSH_REASON_SOURCE", "powershell-description")
             .spawn()

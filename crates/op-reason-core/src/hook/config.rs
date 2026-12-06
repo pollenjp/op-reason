@@ -118,7 +118,8 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                         match forward(entry) {
                             Some(f) => cfg.forward.push(f),
                             None => problems.push(format!(
-                                "forward[{n}] is not {{\"command\": [words], \"env\": [arguments with {{name}} and {{value}}]}}"
+                                "forward[{n}] is not {{\"command\": [words], \"env\": [arguments with {{name}} and {{value}}]}} \
+                                 (arguments of letters, digits and _ = : . / + - only)"
                             )),
                         }
                     }
@@ -151,7 +152,23 @@ fn forward(v: &Value) -> Option<Forward> {
     *first = program_name(first);
     let placeholders =
         env.iter().any(|a| a.contains("{value}")) && env.iter().any(|a| a.contains("{name}"));
-    placeholders.then_some(Forward { command, env })
+    let inert = env
+        .iter()
+        .all(|a| inert_word(&a.replace("{name}", "N").replace("{value}", "v")));
+    (placeholders && inert).then_some(Forward { command, env })
+}
+
+/// A word that means nothing but itself to bash, zsh and PowerShell, inside quotes or out: letters, digits and
+/// `_ = : . / + - %`, not starting with `=` (zsh's `=command`), and not `--%` (PowerShell's stop-parsing token). The
+/// hook writes only such words into a command (design `2026-12-06-ssh-reason-hook-design.md` §6.1), so that a word put
+/// in a place the lexer misjudged (inside a string, say) stays text there.
+pub fn inert_word(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('=')
+        && word != "--%"
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_=:./+-%".contains(&b))
 }
 
 #[cfg(test)]
@@ -199,6 +216,27 @@ mod tests {
         let (cfg, problems) = parse("not json");
         assert_eq!(cfg, Config::default());
         assert_eq!(problems.len(), 1);
+    }
+
+    #[test]
+    fn forward_arguments_must_be_inert() {
+        for env in [
+            r#"["--env", "'{name}={value}'"]"#,
+            r#"["--env", "{name}=\"{value}\""]"#,
+            r#"["--env {name}={value}"]"#,
+            r#"["--env", "{name}=$({value})"]"#,
+            r#"["={name}={value}"]"#,
+        ] {
+            let (cfg, problems) = parse(&format!(
+                r#"{{"forward": [{{"command": ["hc", "exec"], "env": {env}}}]}}"#
+            ));
+            assert!(cfg.forward.is_empty(), "{env}");
+            assert_eq!(problems.len(), 1, "{env}: {problems:?}");
+        }
+        assert!(inert_word("OPREASON_SSH_REASON=pct:a%20b"));
+        assert!(inert_word("--setenv=N=v"));
+        assert!(!inert_word("--%"));
+        assert!(!inert_word("a b"));
     }
 
     #[test]

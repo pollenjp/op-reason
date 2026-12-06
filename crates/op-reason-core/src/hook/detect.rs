@@ -168,7 +168,12 @@ pub fn resolve(words: &[Word], from: usize, cfg: &Config) -> Resolved {
                 skip_options(words, i + 1, &[])
             }
             "command" => {
-                if matches!(next(1), Some("-v" | "-V")) {
+                // `-v` and `-V` (also among other letters: `-pv`) look a command up
+                let lookup = words[i + 1..]
+                    .iter()
+                    .take_while(|w| w.value.starts_with('-') && w.value != "--")
+                    .any(|w| w.value.contains(['v', 'V']));
+                if lookup {
                     return Resolved::Nothing;
                 }
                 skip_options(words, i + 1, &[])
@@ -345,12 +350,15 @@ fn ssh_label(words: &[Word], cfg: &Config) -> Option<String> {
 }
 
 /// ssh's options up to its destination: `-V`, `-G` (print the version, the configuration), `-Q` (a query) and `-O`
-/// (a control command) sign nothing.
+/// (a control command) sign nothing, nor do `-h`, `--help` and `--version` (ssh prints its usage).
 fn ssh_connects(args: &[Word]) -> bool {
     const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
     let mut k = 0;
     while let Some(w) = args.get(k) {
         let v = w.value.as_str();
+        if matches!(v, "-h" | "--help" | "--version") {
+            return false;
+        }
         if v == "--" || !v.starts_with('-') || v == "-" {
             return true;
         }
@@ -511,6 +519,10 @@ mod tests {
             "ansible all --connection=local -m ping",
             "scp --help",
             "command -v ssh",
+            "command -pv ssh",
+            "ssh -h",
+            "ssh --help",
+            "ssh --version",
             "which ssh",
             "man ssh",
             "grep ssh ~/.ssh/config",

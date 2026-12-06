@@ -993,7 +993,10 @@ fn identify(pid: Option<u32>) -> Who {
         place::detect(Path::new(&cwd))
     };
     let shown_cwd = place::tilde(&cwd, env_nonempty("USERPROFILE").as_deref());
-    let reason = reason_of(inside.var(call::ENV_REASON).unwrap_or(""));
+    // a reason that op-reason's hook passed on through a tool of `forward` comes percent-encoded (`pct:…`)
+    let reason = reason_of(&call::decode_reason(
+        inside.var(call::ENV_REASON).unwrap_or(""),
+    ));
     Who {
         root: id_of(found.root),
         shell: terminal.and_then(id_of),
@@ -1106,7 +1109,7 @@ fn from_wsl(base: Who, c: call::WslCall, client: TreeProc) -> Who {
             branch: c.caller.branch.clone(),
             cwd: c.caller.cwd.clone(),
         }),
-        reason_source: call::source_of(&c.reason, c.reason_source.as_deref()),
+        reason_source: call::source_of(&reason_of(&c.reason), c.reason_source.as_deref()),
         reason: reason_of(&c.reason),
         tree: Some(Tree {
             head,
