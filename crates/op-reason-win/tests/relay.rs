@@ -983,7 +983,8 @@ fn a_wsl_call_brings_its_facts_on_ssh_exe_s_command_line() {
         .arg(&arg)
         .args(["-T", "git@github.com"])
         .env("FAKE_SSH_PIPE", sb.pipe())
-        .env("FAKE_SSH_STEPS", "sign")
+        // session-bind first, as an OpenSSH of 8.9 or later sends it (an ssh.exe that signs before it is `unbound`)
+        .env("FAKE_SSH_STEPS", "bind sign")
         .env_remove("OPREASON_SSH_REASON")
         .env_remove("OPREASON_SSH_CALL")
         .stdin(Stdio::null())
@@ -991,7 +992,7 @@ fn a_wsl_call_brings_its_facts_on_ssh_exe_s_command_line() {
         .stderr(Stdio::piped())
         .output()
         .unwrap();
-    assert_eq!(text(&out), "sign 5\n", "{out:?}");
+    assert_eq!(text(&out), "bind 5\nsign 5\n", "{out:?}");
     let signs = sb.signs();
     let s = signs
         .first()
