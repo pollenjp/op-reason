@@ -231,8 +231,8 @@ rec "{v: 1, id: \"hidden-1\", event: \"start\", epoch: (\$now - 20), kind: \"des
 run hidden
 run hidden-json --json
 detail="$(cat "${work}/hidden.out")"
-if [[ $(row hidden 古い版の) == *'古い版の<U+202E>理由'*'op read op://v/i/<U+200B>f'* ]] && ! grep -q "${rlo}" "${work}/hidden.out" &&
-  ! grep -q "${rlo}" "${work}/hidden-json.out" && [[ $(jq -r 'select(.id == "hidden-1") | .reason' "${work}/hidden-json.out") == "古い版の${rlo}理由" ]]; then
+if [[ $(row hidden 古い版の) == *'古い版の<U+202E>理由'*'op read op://v/i/<U+200B>f'* ]] && ! grep -q "${rlo}" "${work}/hidden.out" \
+  && ! grep -q "${rlo}" "${work}/hidden-json.out" && [[ $(jq -r 'select(.id == "hidden-1") | .reason' "${work}/hidden-json.out") == "古い版の${rlo}理由" ]]; then
   ok "invisible characters in a logged value show their code points; --json escapes them (the same value)"
 else
   ng "invisible characters in a logged value show their code points; --json escapes them (the same value)" "${detail}"
