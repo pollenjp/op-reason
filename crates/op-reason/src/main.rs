@@ -7,6 +7,8 @@
 //! relay of `op-reason.exe`.
 
 #[cfg(unix)]
+mod batch;
+#[cfg(unix)]
 mod launch;
 #[cfg(unix)]
 mod lock;
