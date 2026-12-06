@@ -14,12 +14,17 @@ pub const ENV_CALL: &str = "OPREASON_SSH_CALL";
 pub const ENV_REASON: &str = "OPREASON_SSH_REASON";
 /// The `ssh.exe` that `op-reason-ssh` runs (else `ssh.exe` in `PATH`).
 pub const ENV_SSH_EXE: &str = "OPREASON_SSH_EXE";
-/// The longest `OPREASON_SSH_CALL`, in characters (the JSON is ASCII).
-pub const CALL_MAX: usize = 8_000;
+/// The longest `OPREASON_SSH_CALL`, in characters (the JSON is ASCII): `OPREASON_PAYLOAD` of `op` calls passes as much
+/// through `WSLENV`, and a Windows environment variable holds 32,767 (design `2026-12-06-relay-full-command-design.md`
+/// §4.2).
+pub const CALL_MAX: usize = 32_000;
 /// The longest reason kept.
 pub const REASON_MAX: usize = 500;
-/// The longest command line kept.
+/// The longest command line the records keep (and the root's line the window reads a wrapper from).
 pub const CMD_MAX: usize = 1_000;
+/// The longest command line the relay holds for the full text of its window (design
+/// `2026-12-06-relay-full-command-design.md` §3.3).
+pub const FULL_MAX: usize = 32_000;
 
 /// A process on Linux: its PID, its start time (clock ticks since boot, `/proc/<pid>/stat` field 22), its `comm` and
 /// its masked command line.
@@ -30,6 +35,10 @@ pub struct Proc {
     pub name: String,
     #[serde(default)]
     pub cmd: String,
+    /// The masked command line's length in characters before it was cut ([`encode`] sends it for the root). An older
+    /// `op-reason-ssh` sends none, and cuts the root's line at [`CMD_MAX`] characters; an older relay reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd_chars: Option<usize>,
 }
 
 /// What `op-reason-ssh` found.
@@ -56,29 +65,52 @@ pub struct WslCall {
     pub reason: String,
 }
 
-/// The ASCII JSON of `call`, within [`CALL_MAX`]: the command lines, the reason and the directory are cut shorter
-/// until it fits.
+/// The ASCII JSON of `call`, within [`CALL_MAX`]: the root's command line whole when it fits (the full text of the
+/// relay's window), else the longest that fits, not shorter than [`CMD_MAX`]; then the command lines, the reason and the
+/// directory cut shorter until it fits. The root's `cmd_chars` is its line's whole length, sent with every call (design
+/// `2026-12-06-relay-full-command-design.md` §4.2).
 pub fn encode(call: &WslCall) -> String {
-    // The longest command lines, reason, directory and herdr label, tried in turn until the JSON fits
-    const STEPS: [(usize, usize, usize, usize); 4] = [
-        (CMD_MAX, REASON_MAX, 1_000, 200),
+    let mut call = call.clone();
+    call.root.cmd_chars = Some(
+        call.root
+            .cmd_chars
+            .unwrap_or_else(|| call.root.cmd.chars().count()),
+    );
+    let fits = |root: usize, step: Step| {
+        let text = to_json(&shortened(&call, root, step));
+        (text.len() <= CALL_MAX).then_some(text)
+    };
+    // The root's line whole, then the longest that fits, with the other values at their first step
+    let first = (CMD_MAX, REASON_MAX, 1_000, 200);
+    if let Some(text) = fits(usize::MAX, first) {
+        return text;
+    }
+    let given = call.root.cmd.chars().count();
+    if given > CMD_MAX
+        && let Some(mut best) = fits(CMD_MAX, first)
+    {
+        // the JSON grows with every character kept: the longest that fits lies in [lo, hi)
+        let (mut lo, mut hi) = (CMD_MAX, given);
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            match fits(mid, first) {
+                Some(text) => {
+                    best = text;
+                    lo = mid;
+                }
+                None => hi = mid,
+            }
+        }
+        return best;
+    }
+    // Shorter command lines, reason, directory and herdr label, tried in turn until the JSON fits
+    const STEPS: [Step; 3] = [
         (300, REASON_MAX, 300, 100),
         (100, 200, 100, 50),
         (0, 100, 0, 0),
     ];
-    for (cmd, reason, cwd, label) in STEPS {
-        let mut c = call.clone();
-        c.root.cmd = cut(&c.root.cmd, cmd);
-        if let Some(shell) = &mut c.shell {
-            shell.cmd = cut(&shell.cmd, cmd);
-        }
-        c.reason = cut(&c.reason, reason);
-        c.caller.cwd = cut(&c.caller.cwd, cwd);
-        if let Some(h) = &mut c.caller.herdr {
-            h.label = cut(&h.label, label);
-        }
-        let text = to_json(&c);
-        if text.len() <= CALL_MAX {
+    for step in STEPS {
+        if let Some(text) = fits(step.0, step) {
             return text;
         }
     }
@@ -106,6 +138,26 @@ pub fn encode(call: &WslCall) -> String {
         reason: cut(&call.reason, 50),
     };
     to_json(&c)
+}
+
+/// The longest command line of the shell (and of the root, in the steps after its line whole), reason, directory and
+/// herdr label.
+type Step = (usize, usize, usize, usize);
+
+/// `call` with the root's line cut after `root` characters ([`usize::MAX`]: whole) and the other values after those of
+/// `step`.
+fn shortened(call: &WslCall, root: usize, (cmd, reason, cwd, label): Step) -> WslCall {
+    let mut c = call.clone();
+    c.root.cmd = cut(&c.root.cmd, root);
+    if let Some(shell) = &mut c.shell {
+        shell.cmd = cut(&shell.cmd, cmd);
+    }
+    c.reason = cut(&c.reason, reason);
+    c.caller.cwd = cut(&c.caller.cwd, cwd);
+    if let Some(h) = &mut c.caller.herdr {
+        h.label = cut(&h.label, label);
+    }
+    c
 }
 
 fn to_json(call: &WslCall) -> String {
@@ -143,12 +195,14 @@ mod tests {
                 start: 123_456,
                 name: "ansible-playboo".into(),
                 cmd: "ansible-playbook site.yml".into(),
+                cmd_chars: None,
             },
             shell: Some(Proc {
                 pid: 4000,
                 start: 100_000,
                 name: "fish".into(),
                 cmd: String::new(),
+                cmd_chars: None,
             }),
             caller: Caller {
                 kind: "human".into(),
@@ -172,7 +226,73 @@ mod tests {
         let text = encode(&call());
         assert!(text.is_ascii(), "{text}");
         assert!(text.len() <= CALL_MAX);
-        assert_eq!(decode(&text), Some(call()));
+        let mut want = call();
+        want.root.cmd_chars = Some("ansible-playbook site.yml".len());
+        assert_eq!(
+            decode(&text),
+            Some(want),
+            "with the root line's length, none for the shell"
+        );
+    }
+
+    #[test]
+    fn the_roots_line_goes_whole_with_its_length() {
+        let mut c = call();
+        c.root.name = "bash".into();
+        c.root.cmd = format!(
+            r#"bash -c "eval 'ssh host sudo tee /etc/app.env <<EOF {} EOF'""#,
+            "KEY=*** ".repeat(1_000)
+        );
+        let total = c.root.cmd.chars().count();
+        assert!(
+            total > 8_000,
+            "longer than the call of an older op-reason-ssh"
+        );
+        let text = encode(&c);
+        assert!(text.is_ascii() && text.len() <= CALL_MAX, "{}", text.len());
+        let back = decode(&text).unwrap();
+        assert_eq!(back.root.cmd, c.root.cmd, "whole: the window's full text");
+        assert_eq!(back.root.cmd_chars, Some(total));
+        assert_eq!(back.reason, c.reason);
+        // a length given with the line (op-reason-ssh cut it at FULL_MAX) is kept
+        c.root.cmd_chars = Some(50_000);
+        assert_eq!(decode(&encode(&c)).unwrap().root.cmd_chars, Some(50_000));
+    }
+
+    #[test]
+    fn a_root_line_too_long_for_the_call_is_cut_to_fit() {
+        let mut c = call();
+        // every character but the spaces takes six of the JSON (\uXXXX)
+        c.root.cmd = "ルート ".repeat(8_000);
+        let total = c.root.cmd.chars().count();
+        let text = encode(&c);
+        assert!(text.is_ascii());
+        assert!(text.len() <= CALL_MAX, "{}", text.len());
+        let back = decode(&text).unwrap();
+        assert!(back.root.cmd.ends_with('…'), "cut: {}", back.root.cmd);
+        let kept = back.root.cmd.chars().count() - 1;
+        assert!(
+            kept > CMD_MAX,
+            "longer than the records' line: {kept} characters"
+        );
+        assert!(c.root.cmd.starts_with(back.root.cmd.trim_end_matches('…')));
+        assert_eq!(back.root.cmd_chars, Some(total), "the whole length");
+        assert_eq!(
+            (back.reason.as_str(), back.caller.cwd.as_str()),
+            (c.reason.as_str(), c.caller.cwd.as_str()),
+            "the other values stay at their first step"
+        );
+        let one_more = WslCall {
+            root: Proc {
+                cmd: cut(&c.root.cmd, kept + 1),
+                ..back.root.clone()
+            },
+            ..back.clone()
+        };
+        assert!(
+            to_json(&one_more).len() > CALL_MAX,
+            "the longest line that fits"
+        );
     }
 
     #[test]
@@ -189,6 +309,13 @@ mod tests {
         assert!(back.reason.chars().count() <= REASON_MAX + 1);
         assert_eq!(back.root.pid, 4242, "the root survives");
         assert_eq!(back.shell.map(|s| s.pid), Some(4000));
+    }
+
+    #[test]
+    fn a_call_of_an_older_op_reason_ssh_reads_without_the_length() {
+        let older = r#"{"v":1,"distro":"Ubuntu","rule":"claude","root":{"pid":7,"start":8,"name":"bash","cmd":"bash -c x"},"caller":{"type":"claude","claude_pid":6,"herdr":null,"cwd":"~","repo":null,"branch":null},"session":null,"reason":""}"#;
+        let c = decode(older).expect("a call of version 1");
+        assert_eq!((c.root.cmd.as_str(), c.root.cmd_chars), ("bash -c x", None));
     }
 
     #[test]

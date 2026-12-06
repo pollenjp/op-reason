@@ -138,14 +138,20 @@ fn word(arg: &str) -> String {
     }
 }
 
-/// [`display`] of the program and the masked arguments, cut after `max` characters.
-pub fn shown(args: &[String], max: usize) -> String {
+/// [`display`] of the program and the masked arguments, whole: the line that the window, its full text and the records
+/// show (design `2026-12-06-relay-full-command-design.md` §4.1).
+pub fn masked(args: &[String]) -> String {
     let Some((program, rest)) = args.split_first() else {
         return String::new();
     };
     let mut all = vec![program.clone()];
     all.extend(mask(rest));
-    args::clip(&display(&all), max, "…")
+    display(&all)
+}
+
+/// [`masked`], cut after `max` characters.
+pub fn shown(args: &[String], max: usize) -> String {
+    args::clip(&masked(args), max, "…")
 }
 
 /// Where an ssh command line connects: the destination as given, and the values of `-l` and `-p`.
@@ -305,6 +311,37 @@ mod tests {
         let s = shown(&long, 300);
         assert!(s.starts_with("ssh.exe -o SetEnv=*** hhh"), "{s}");
         assert_eq!(s.chars().count(), 301, "300 and …");
+    }
+
+    #[test]
+    fn the_masked_line_whole_and_cut() {
+        let line = v(&[
+            r"C:\Windows\System32\OpenSSH\ssh.exe",
+            "-o",
+            "SetEnv=TOKEN=abc",
+            "--session",
+            "s3cret",
+            "host",
+            &format!("env API_KEY=k3y {}", "h".repeat(400)),
+        ]);
+        let whole = masked(&line);
+        let head = r#"ssh.exe -o SetEnv=*** --session *** host "env API_KEY=*** "#;
+        assert!(whole.starts_with(head), "{whole}");
+        assert_eq!(
+            whole.chars().count(),
+            head.chars().count() + 400 + 1,
+            "whole: the 400 characters and the closing quote"
+        );
+        for secret in ["abc", "s3cret", "k3y"] {
+            assert!(!whole.contains(secret), "{secret} is masked: {whole}");
+        }
+        assert_eq!(
+            shown(&line, 300),
+            args::clip(&whole, 300, "…"),
+            "the line shown is the masked line, cut"
+        );
+        assert_eq!(shown(&line, usize::MAX), whole);
+        assert_eq!(masked(&[]), "");
     }
 
     #[test]

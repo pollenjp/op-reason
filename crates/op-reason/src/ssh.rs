@@ -86,6 +86,7 @@ fn collect() -> Option<String> {
         root: proc_of(root),
         shell: found.shell.and_then(|i| links.get(i)).map(|s| Proc {
             cmd: String::new(),
+            cmd_chars: None,
             ..proc_of(s)
         }),
         caller: Caller {
@@ -106,13 +107,16 @@ fn collect() -> Option<String> {
     Some(call::encode(&call))
 }
 
-/// A process of the chain as the call names it (its command line masked).
+/// A process of the chain as the call names it: its command line masked, whole up to [`call::FULL_MAX`] characters (the
+/// full text of the relay's window; `call::encode` cuts it to fit), and the masked line's length.
 fn proc_of(l: &Link) -> Proc {
+    let line = cmdline::masked(&l.node.args);
     Proc {
         pid: l.pid,
         start: l.start,
         name: l.node.name.clone(),
-        cmd: cmdline::shown(&l.node.args, call::CMD_MAX),
+        cmd_chars: Some(line.chars().count()),
+        cmd: args::clip(&line, call::FULL_MAX, "…"),
     }
 }
 
