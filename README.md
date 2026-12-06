@@ -209,6 +209,11 @@ in the tray at the bottom right, under ^ when hidden); and the red line that tel
 the window. It follows Windows' app mode (Settings → Personalization → Colors), dark or light, also when the mode changes
 while the window is open. The PowerShell launcher's window (the fallback) keeps its plain look.
 
+Every window, toast and notification of op-reason (and `op-reason --log`) shows the characters that change the
+direction of text or are not drawn as their code points, such as `<U+202E>` for the right-to-left override or `<U+200B>`
+for a zero-width space, and line breaks as spaces: a command, a reason or a path cannot read as something else than it
+is (`txt.exe` drawn as `exe.txt`) or hide words ([design](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md)).
+
 ### Wrapper options (first argument only)
 
 | Command | What it does |
@@ -233,8 +238,10 @@ op-reason-log --json       # one JSON object per call, reason and command not cu
 
 The log is `${XDG_STATE_HOME:-~/.local/state}/op-reason/log.jsonl` on WSL and `%LOCALAPPDATA%\op-reason\log.jsonl` on
 Windows, where `op-reason --log` takes the same options (renamed to `log.1.jsonl` at 1 MiB). It never holds
-`op`'s output or tokens; values of `--session`, `--secret-key` and `name=value` arguments are masked. The record format
-is described in [docs/architecture/README.md](docs/architecture/README.md).
+`op`'s output or tokens; values of `--session`, `--secret-key` and `name=value` arguments are masked. The characters
+that change the direction of text or are not drawn are written as JSON escapes (`\u202e`): a JSON reader gets the
+value as it was, and the file never shows them; the table shows `<U+202E>`. The record format is described in
+[docs/architecture/README.md](docs/architecture/README.md).
 
 ### The references a call reads
 
@@ -309,7 +316,7 @@ next call does).
 | `HERDR_ENV`, `HERDR_WORKSPACE_ID`, `HERDR_PANE_ID` | inside [herdr](https://herdr.dev/), the window shows the workspace and pane (optional) |
 | `OPREASON_SSH_REASON` | the reason of an ssh call through the [SSH relay](#ssh-keys-the-relay) (Windows clients, and `op-reason-ssh` on WSL) |
 | `OPREASON_SSH_EXE` | WSL: the `ssh.exe` that `op-reason-ssh` runs (default: `ssh.exe` in `PATH`) |
-| `OPREASON_SSH_CALL` | set by `op-reason-ssh` for the relay (the facts of a call from WSL); not for you to set |
+| `OPREASON_SSH_CALL` | the facts of a call from WSL, which `op-reason-ssh` hands to the relay first on `ssh.exe`'s command line (`-o#OPREASON_SSH_CALL=…`); the relay still reads the variable from an older `op-reason-ssh`. Not for you to set |
 
 The prefix is `OPREASON_`, not `OP_`: the 1Password CLI reads many `OP_…` variables of its own.
 
@@ -485,10 +492,14 @@ op-reason.exe --ssh-agent --status             # exit 0 (and its process id) whe
 - **WSL**: run `op-reason-ssh` (the WSL executable under that name) instead of `ssh.exe`, for example
   `GIT_SSH_COMMAND=op-reason-ssh` or ansible's `ansible_ssh_executable=op-reason-ssh`, with the reason in
   `OPREASON_SSH_REASON`. It finds the root of the call on Linux, collects the caller as `op` does (Claude Code, herdr,
-  the repository), the distribution and the reason, hands them to the relay in `OPREASON_SSH_CALL` (through `WSLENV`),
-  and runs `ssh.exe` with your arguments, stdin, stdout and stderr unchanged (`ssh.exe` reads the Windows
-  `~/.ssh/config`, so the `IdentityAgent` line above serves WSL too). When it cannot collect, it still runs `ssh.exe`
-  (the relay then asks for each signature).
+  the repository), the distribution and the reason, and hands them to the relay as the first argument of `ssh.exe`,
+  `-o#OPREASON_SSH_CALL=<base64>`: OpenSSH reads it as a comment, and the relay takes it off before it shows or records
+  the command. Your arguments follow it, and stdin, stdout and stderr stay as they are (`ssh.exe` reads the Windows
+  `~/.ssh/config`, so the `IdentityAgent` line above serves WSL too). Nothing of op-reason's goes into `ssh.exe`'s
+  environment, where `SendEnv` with a pattern such as `*` would send it to the server (`WSLENV` loses its `OPREASON_…`
+  items). When it cannot collect the facts, or they do not fit in the command line, it still runs `ssh.exe` (the relay
+  then asks for each signature). Keep `op-reason-ssh` and `op-reason.exe` at the same release: an older relay reads the
+  facts from the environment only, and shows the argument in the ssh command.
 
 ### The records
 
@@ -505,10 +516,20 @@ A signature that an earlier answer let through or refused refers to that answer'
 (`by`: `allow`, `allow-ssh`, `allow-terminal`, `deny`); the line says "(this ssh)" or "(terminal)" after the result
 when that answer, or the click, covered one ssh or the terminal.
 
+The window and the records mask command lines with the rules of `op` calls (the values of `--session` and
+`--secret-key`, and of `name=value`), also inside the command lines that an argument holds (`bash -c "…"`, `eval '…'`, a
+remote command), word by word as a shell splits them; a line whose quote does not close is masked from the first word
+that could hold a value to its end. Other values (`--password abc`, a token as a plain argument) are shown: keep secrets
+off command lines.
+
 ### What it does not stop
 
-- A program of your own account that wants to get around it: it can fake `OPREASON_SSH_CALL`, run under an allowed
-  root, or send clicks. As for `op`, op-reason shows facts, not proofs.
+- A program of your own account that wants to get around it: it can fake the facts that `op-reason-ssh` hands over,
+  run under an allowed root, or send clicks. As for `op`, op-reason shows facts, not proofs.
+- **`SendEnv` on Windows.** A Windows `ssh.exe` that you start sends the variables that your ssh configuration's
+  `SendEnv` names, `OPREASON_SSH_REASON` too when a pattern such as `*` matches it. op-reason does not start that
+  `ssh.exe`: name the variables one by one in `SendEnv` (from WSL, `op-reason-ssh` keeps op-reason's variables out of
+  `ssh.exe`).
 - A client that talks to 1Password's pipe directly. 1Password asks only when it has not approved the request's
   application since it locked (at "application and terminal session", the request's pair of application and terminal
   session), and the application it sees is not the client but the terminal program the client runs in. So at
@@ -674,7 +695,9 @@ python3 docs/images/make_readme_svgs.py      # the animations of the READMEs (do
   [docs/superpowers/specs/2026-11-18-pass-toasts-design.md](docs/superpowers/specs/2026-11-18-pass-toasts-design.md);
   its window in front after Allow, and where a hidden prompt waits:
   [docs/superpowers/specs/2026-11-22-front-after-allow-design.md](docs/superpowers/specs/2026-11-22-front-after-allow-design.md);
-  the settings: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md).
+  the settings: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md);
+  the characters that hide text, the values inside command lines and how the facts of an ssh call reach the relay:
+  [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md).
 - What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 - Where to read what: [docs/README.md](docs/README.md).
 
