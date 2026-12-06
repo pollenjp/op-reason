@@ -2551,8 +2551,12 @@ fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
     const TERMINATE_SYNCHRONIZE: u32 = 0x0010_0001;
     assert!(may_open(holder, QUERY_LIMITED));
     assert!(may_open(holder, TERMINATE_SYNCHRONIZE));
+    // which of the two ran shows in CI's log: libtest captures eprintln!, not a write to the handle
+    let note = |line: &str| {
+        let _ = writeln!(std::io::stderr().lock(), "pre-approval test: {line}");
+    };
     if debug_privilege_enabled() {
-        eprintln!("SeDebugPrivilege is enabled: the holder's rights are not checked");
+        note("SeDebugPrivilege is enabled, so the holder's rights were not checked");
     } else {
         for (what, rights) in [
             ("start a process as its child", 0x0080),
@@ -2563,6 +2567,9 @@ fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
         ] {
             assert!(!may_open(holder, rights), "{what}");
         }
+        note(
+            "another process could not open the holder to start a child, create a thread, write, duplicate or change its rights",
+        );
     }
     assert_ne!(sb.op_pid(1), None);
     let log = sb.log();
