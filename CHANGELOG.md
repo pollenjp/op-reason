@@ -40,10 +40,12 @@
   loses its `OPREASON_…` items. Update `op-reason.exe` with it: an older relay finds no facts (the call is asked as a WSL
   ssh without `op-reason-ssh`) and shows the argument in the ssh command; the relay still reads `OPREASON_SSH_CALL`
   from an older `op-reason-ssh`.
-- **`op-reason --hook claude`: a reason for each SSH call from Claude Code.** A `PreToolUse` hook for Claude Code's
-  Bash and PowerShell tools, in the WSL executable and in `op-reason.exe`. A command that does not mention
-  `OPREASON_SSH_REASON` gets the tool call's description as its reason, put in front of it with
-  `OPREASON_SSH_REASON_SOURCE` (`bash-description`, `powershell-description`), so that ssh run by scripts, git and
+- **`op-reason --hook claude|codex|agy`: a reason for each SSH call from Claude Code, Codex CLI and Antigravity CLI.**
+  A hook that the agent runs before each shell command (Claude Code's Bash and PowerShell tools, Codex's shell tool,
+  agy's `run_command`), in the WSL executable and in `op-reason.exe`. A command that does not mention
+  `OPREASON_SSH_REASON` gets the tool call's description (agy: its summary of the command; Codex's calls carry none) as
+  its reason, put in front of it with `OPREASON_SSH_REASON_SOURCE` (`bash-description`, `powershell-description`,
+  `agy-summary`), so that ssh run by scripts, git and
   ansible says what it is for. A command that visibly runs ssh (`ssh`, `scp`, `sftp`, `rsync` to a host, git `push`,
   `pull`, `fetch`, `clone`, `ls-remote`, ansible, `op-reason-ssh`, also behind wrappers and `bash -c`) without a reason
   is denied, with a message that tells the agent how to give one; quoted text, here-documents, comments and arguments

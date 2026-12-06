@@ -324,21 +324,27 @@ server, and nothing on the command line can take a name out of a pattern such as
 ([design](../superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) §4). When `/proc` cannot be read it runs
 `ssh.exe` without the facts; no `ssh.exe`: 127.
 
-### The Claude Code hook (op-reason --hook claude)
+### The coding agents' hook (op-reason --hook claude|codex|agy)
 
-A `PreToolUse` hook of Claude Code's Bash and PowerShell tools, in the WSL executable and in `op-reason.exe` (the same
-core function, `hook::run`; [2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md)).
+A hook that a coding agent runs before each shell command, in the WSL executable and in `op-reason.exe` (the same core
+function, `hook::run`; [2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md)):
+`PreToolUse` of Claude Code's Bash and PowerShell tools (`claude`), of Codex CLI's shell tool (`codex`, `tool_name`
+`Bash`) and of Antigravity CLI's `run_command` (`agy`). `hook::answer` reads each agent's JSON and writes its answer in
+that agent's form; the rules are the same for all (`hook::rewrite`). Codex's calls have no description, so step 3 only
+passes a reason on there; for Codex and agy the dialect follows the platform (PowerShell on Windows).
 It reads the call (JSON, at most 4 MiB) on stdin and `hook.json` (`OPREASON_HOOK_CONFIG`, else
 `${XDG_CONFIG_HOME:-~/.config}/op-reason/hook.json` or `%LOCALAPPDATA%\op-reason\hook.json`; missing: the defaults), and:
 
-1. leaves the call as it is (prints nothing) for another event or tool, the `plan` and `dontAsk` permission modes, and
-   input it cannot read;
+1. leaves the call as it is (prints nothing; agy: `{"decision":"allow"}`, which approves nothing there) for another
+   event or tool, Claude Code's `plan` and `dontAsk` permission modes, and input it cannot read;
 2. parses the command with its dialect's lexer (`hook/sh.rs`, `hook/ps.rs`: simple commands, each word with its value,
    whether it is literal and its byte span) and looks through leading assignments, wrappers, environment runners,
    literal `-c` strings and the command after `--` of a `forward` tool for a program that visibly signs
    (`hook/detect.rs`); without `OPREASON_SSH_REASON` in the command, that denies the call (`permissionDecision: deny`,
    with how to give a reason in that shell);
-3. otherwise writes `updatedInput` (every field of the call, the command changed), without a permission decision, when
+3. otherwise writes the changed command (Claude Code: `updatedInput` with every field of the call, without a permission
+   decision; Codex: `permissionDecision: allow` with `updatedInput.command` alone; agy: `overwrite.CommandLine` with
+   `decision: allow`; in Codex and agy that `allow` approves nothing) when
    it fills the reason from the description (`export OPREASON_SSH_REASON='…' OPREASON_SSH_REASON_SOURCE=bash-description;`
    or `$env:` assignments in front; quoted for that shell) or adds the reason to the command of a `forward` tool (its
    `env` arguments right after its `command` words). That reason is the description, or a literal string the command

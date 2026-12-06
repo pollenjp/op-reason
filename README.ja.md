@@ -221,7 +221,7 @@ op-reason のウィンドウ・トースト・通知 (と `op-reason --log`) は
 | `op-reason --completion fish [<コマンド>]` | `op` (か `<コマンド>`) の fish の補完 |
 | `op-reason-log`・`op-reason --log` | 記録を見る (下) |
 | `op-reason --settings …` | op-reason の設定: `list`・`get`・`set`・`check`・SSH の中継。後ろに何も無ければ設定ウィンドウ ([設定](#設定)) |
-| `op-reason --hook claude` | SSH の呼び出しごとに理由を渡す、Claude Code の hook ([Claude Code: SSH の呼び出しごとの理由](#claude-code-ssh-の呼び出しごとの理由)) |
+| `op-reason --hook claude\|codex\|agy` | SSH の呼び出しごとに理由を渡す、Claude Code・Codex CLI・Antigravity CLI の hook ([コーディングエージェント: SSH の呼び出しごとの理由](#コーディングエージェント-ssh-の呼び出しごとの理由)) |
 
 ### 記録
 
@@ -272,8 +272,8 @@ JSON の escape (`\u202e`) で書きます。JSON として読めば値は元の
 op-reason を初めて使うエージェントは、最初に `op-reason --skill` を打ってください。理由をつけた `op` の呼び方と、
 拒否・時間切れのときにすること (打ち直さず、ユーザーに聞く) が書いてあります。Claude Code が自分で見つける所へ置くには、
 Windows なら `op-reason --settings set skill.windows on`、WSL の distro なら `set skill.wsl.<distro> on` です
-([設定](#設定))。SSH の鍵では、hook の `op-reason --hook claude` が Claude Code の SSH の呼び出しごとに理由を渡します
-([Claude Code: SSH の呼び出しごとの理由](#claude-code-ssh-の呼び出しごとの理由))。
+([設定](#設定))。SSH の鍵では、hook の `op-reason --hook claude|codex|agy` が Claude Code・Codex CLI・Antigravity CLI の SSH の呼び出しごとに理由を渡します
+([コーディングエージェント: SSH の呼び出しごとの理由](#コーディングエージェント-ssh-の呼び出しごとの理由))。
 
 ### 表示の言語
 
@@ -308,9 +308,9 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 | `OPREASON_POWERSHELL` | WSL: launcher を起こす `powershell.exe` のコマンド (既定 `powershell.exe`) |
 | `OP_SERVICE_ACCOUNT_TOKEN`、`OP_CONNECT_HOST` と `OP_CONNECT_TOKEN` | service account か Connect: `op` はデスクトップアプリなしで走り (ウィンドウも画面も無し)、token を受け取ります。デスクトップの呼び出しには渡しません |
 | `HERDR_ENV`・`HERDR_WORKSPACE_ID`・`HERDR_PANE_ID` | [herdr](https://herdr.dev/) の中では、ウィンドウに workspace と pane を出します (任意) |
-| `OPREASON_SSH_REASON` | [SSH の中継](#ssh-の鍵-中継) を通す ssh の呼び出しの理由 (Windows の client と、WSL の `op-reason-ssh`)。`pct:` で始まる値はパーセント符号化した UTF-8 として読みます ([hook](#claude-code-ssh-の呼び出しごとの理由) が理由を先へ渡す形) |
-| `OPREASON_SSH_REASON_SOURCE` | その理由の出どころ: [hook](#claude-code-ssh-の呼び出しごとの理由) が tool の呼び出しの説明から取ったときに `bash-description` か `powershell-description`。`OPREASON_SSH_REASON` を自分で書いたときは置きません |
-| `OPREASON_HOOK_CONFIG` | hook の `hook.json` のパス ([Claude Code: SSH の呼び出しごとの理由](#claude-code-ssh-の呼び出しごとの理由)) |
+| `OPREASON_SSH_REASON` | [SSH の中継](#ssh-の鍵-中継) を通す ssh の呼び出しの理由 (Windows の client と、WSL の `op-reason-ssh`)。`pct:` で始まる値はパーセント符号化した UTF-8 として読みます ([hook](#コーディングエージェント-ssh-の呼び出しごとの理由) が理由を先へ渡す形) |
+| `OPREASON_SSH_REASON_SOURCE` | その理由の出どころ: [hook](#コーディングエージェント-ssh-の呼び出しごとの理由) が tool の呼び出しの説明 (agy はコマンドの要約) から取ったときに `bash-description` か `powershell-description`・`agy-summary`。`OPREASON_SSH_REASON` を自分で書いたときは置きません |
+| `OPREASON_HOOK_CONFIG` | hook の `hook.json` のパス ([コーディングエージェント: SSH の呼び出しごとの理由](#コーディングエージェント-ssh-の呼び出しごとの理由)) |
 | `OPREASON_SSH_EXE` | WSL: `op-reason-ssh` が起こす `ssh.exe` (既定は `PATH` の `ssh.exe`) |
 | `OPREASON_SSH_CALL` | WSL からの呼び出しの事実。`op-reason-ssh` が `ssh.exe` のコマンド行の先頭 (`-o#OPREASON_SSH_CALL=…`) に置いて中継に渡します。中継は、古い `op-reason-ssh` が置いたこの名前の変数も読みます。自分では置きません |
 
@@ -482,23 +482,30 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   収まらないときも `ssh.exe` は起こします (そのとき中継は署名ごとに聞きます)。`op-reason-ssh` と `op-reason.exe` は同じ版に
   してください。古い中継は事実を環境からしか読まず、引数を ssh のコマンドの中に見せます。
 
-### Claude Code: SSH の呼び出しごとの理由
+### コーディングエージェント: SSH の呼び出しごとの理由
 
 エージェントは自分から `OPREASON_SSH_REASON` をほとんど付けません。奥で ssh を打つコマンド (script・`make deploy`) では、
-理由が要ると気づく手がかりもありません。`op-reason --hook claude` は、Claude Code の Bash と PowerShell の tool の
-`PreToolUse` の hook で、呼び出しごとに理由を渡します ([設計](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md) (英語)):
+理由が要ると気づく手がかりもありません。`op-reason --hook <エージェント>` は、コーディングエージェントがシェルのコマンドを
+打つ前に呼ぶ hook で、呼び出しごとに理由を渡します ([設計](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md) (英語)):
 
-- **説明を理由にする。** `OPREASON_SSH_REASON` に触れないコマンドには、tool の呼び出しの説明 (Claude がコマンドについて書いた
-  description) を理由として前に付けます:
+| `--hook` | エージェント | 説明を理由にする | 見える ssh には理由を求める | 別のマシンへのコマンド |
+| --- | --- | --- | --- | --- |
+| `claude` | Claude Code (Bash と PowerShell の tool) | tool の呼び出しの説明 | する | する |
+| `codex` | Codex CLI (0.131 以降) | しない (呼び出しに説明が無い) | する | する (エージェントが書いた理由) |
+| `agy` | Antigravity CLI (`run_command`) | コマンドの要約 (`toolSummary`。数語) | する | する |
+
+- **説明を理由にする。** `OPREASON_SSH_REASON` に触れないコマンドには、tool の呼び出しの説明 (エージェントがコマンドについて
+  書いた description) を理由として前に付けます:
   `export OPREASON_SSH_REASON='<説明>' OPREASON_SSH_REASON_SOURCE=bash-description; <コマンド>` (PowerShell なら
   `$env:OPREASON_SSH_REASON = '<説明>'; $env:OPREASON_SSH_REASON_SOURCE = 'powershell-description'; <コマンド>`)。
   環境変数は子へ引き継がれるので、git・ansible・script の奥の ssh にも届きます。中継のウィンドウはその理由の見出しを
   「理由 (Bash の説明から)」にし、記録には `reason_source` が付き、`op-reason --log` は理由の頭に「(説明から)」を付けます。
+  agy からの理由は、出どころが `agy-summary`、見出しが「理由 (Antigravity のコマンドの要約から)」、印が「(要約から)」です。
   理由として渡した理由の見出しは「理由」のままです。
 - **見える ssh には理由を求める。** 署名すると分かるコマンド (`ssh`・`scp`・`sftp`・ホストへの `rsync`・`git push`・`pull`・
   `fetch`・`clone`・`ls-remote`・`remote update`・`submodule update`・`ansible`・`ansible-playbook`・`op-reason-ssh`。
   `env`・`sudo`・`timeout`・`xargs`・`nix develop --command`・`bash -c '…'` などの奥も) に `OPREASON_SSH_REASON` が無ければ
-  止め、理由 (何のために・どこへ) を付けて打ち直すよう Claude に返し、`op-reason --skill` を案内します。引用符の中・
+  止め、理由 (何のために・どこへ) を付けて打ち直すようエージェントに返し、`op-reason --skill` を案内します。引用符の中・
   here document・コメント・引数 (`grep ssh ~/.ssh/config`) の `ssh` では止めません。hook から見えないもの (script の中の ssh
   など) には説明が付きます。
 - **別のマシンへのコマンド。** 別のマシンでコマンドを打つ道具 (hc の `hc exec --on <マシン> -- <コマンド>` など) は、
@@ -508,7 +515,7 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   (向こうにもこの版以降の op-reason が要ります)。コマンドの中で渡した理由は、引用符で囲んだ文字列なら先へ渡り、変数で作った
   理由は渡りません。
 
-hook は Claude Code の設定 (`~/.claude/settings.json`) に登録します。shell がコマンドを読まないように exec の形にします:
+Claude Code では、hook を設定 (`~/.claude/settings.json`) に登録します。shell がコマンドを読まないように exec の形にします:
 
 ```json
 {
@@ -525,6 +532,38 @@ hook は Claude Code の設定 (`~/.claude/settings.json`) に登録します。
 
 Windows ではコマンドを `op-reason.exe` にし (`PATH` に無ければフルパス)、Git Bash の無い Windows で hook が落ちても呼び出しを
 止めないよう `"onFailure": "continue"` を足します。
+
+Codex では `~/.codex/hooks.json` (`%USERPROFILE%\.codex\hooks.json`) に書きます。Codex は `/hooks` で信頼した hook だけを
+動かします:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "op-reason --hook codex", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+agy では `~/.gemini/config/hooks.json` (または信頼した workspace の `.agents/hooks.json`) に書きます。一番上のキーが hook の
+名前です:
+
+```json
+{
+  "op-reason": {
+    "PreToolUse": [
+      { "matcher": "run_command", "hooks": [{ "type": "command", "command": "op-reason --hook agy", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+Codex と agy はコマンドを文字列で読みます。Windows で op-reason.exe が `PATH` に無ければ、それぞれのシェルが読める形で
+フルパスを書きます (Windows ではコマンドが PowerShell で動くので、前に付ける語は `$env:` の形になります):
+
+- Codex は PowerShell で読む: `"commandWindows": "& 'C:\\path\\to\\op-reason.exe' --hook codex"`
+- agy は `cmd /c` で読む: `"command": "\"C:\\path\\to\\op-reason.exe\" --hook agy"`
 
 `hook.json` は無くてもかまいません: WSL は `${XDG_CONFIG_HOME:-~/.config}/op-reason/hook.json`、Windows は
 `%LOCALAPPDATA%\op-reason\hook.json`、または `OPREASON_HOOK_CONFIG` のパスです。op-reason は呼び出しのたびに読み、書きは
@@ -555,16 +594,20 @@ Windows ではコマンドを `op-reason.exe` にし (`PATH` に無ければフ�
 `OPREASON_SSH_REASON='deploy the fix to web1' hc exec --env OPREASON_SSH_REASON=pct:deploy%20the%20fix%20to%20web1 --on m -- git push`
 として動きます。
 
-- **呼び出しを許可することはありません。** 許可の判断を付けずに書き換えたコマンドだけを返すので、Claude Code の許可の
-  規則とモードは、前に付けた語を含めて、Claude が書いたコマンドと同じように効きます。書き換えたコマンドで、元のコマンド
-  なら出なかった確認が出るようなら、説明から埋める部分を止めます (`"describe": false`)。
-- 許可のモードが `plan` と `dontAsk` のときは何もしません (書き換えたものを人が許可できないため)。
+- **呼び出しを許可することはありません。** Claude Code には、許可の判断を付けずに書き換えたコマンドだけを返します。Codex と
+  agy は `allow` を付けた書き換えしか受けませんが、この `allow` はどちらでも許可になりません (agy の許可は `auto_approve` で、
+  hook は返しません)。エージェントの許可の規則とモードは、前に付けた語を含めて、エージェントが書いたコマンドと同じように
+  効きます。書き換えたコマンドで、元のコマンドなら出なかった確認が出るようなら、説明から埋める部分を止めます
+  (`"describe": false`)。
+- Claude Code の許可のモードが `plan` と `dontAsk` のときは何もしません (書き換えたものを人が許可できないため)。Codex と
+  agy はこのモードを送ってきません。
 - 呼び出しの下で自分で `OPREASON_SSH_REASON` を置くプログラムは、`OPREASON_SSH_REASON_SOURCE` も置くか消してください。
   そうしないと、その理由が説明として出ます。
 - Windows のコマンドから `wsl.exe` で Linux のコマンドを打つときは、環境変数は WSL に渡りません (`WSLENV` が要ります)。
-  ほかのエージェントは対象外です (hook の入力の形が違う)。環境変数は同じものが使えます。
-- 同じ tool の呼び出しを書き換えるほかの hook とは一緒に使わないでください。どちらの書き換えが効くかを Claude Code は
-  決めていません。
+  ほかのエージェント (Gemini CLI など) は対象外です (hook の入力の形が違う)。環境変数は同じものが使えます。Codex で
+  動いているセッションへ打ち込んだものは、hook を通りません。
+- 同じ tool の呼び出しを書き換えるほかの hook とは一緒に使わないでください。どちらの書き換えが効くかを、どのエージェントも
+  はっきり決めていません。
 
 ### 記録
 

@@ -312,12 +312,12 @@ op-reason-ssh -T -o SendEnv=OPREASON_CHECK_1 … -o SendEnv=OPREASON_CHECK_12 gi
 | S45 | Open the full text again, click into its text (it has the focus now), then click **Allow this call**; do it with the relay of op-reason's scheduled task too | The full-text window closes at once; the approval window comes to the front and 1Password's prompt comes, not covered; approve it: `Hi <user>!`. The window "1Password is asking" shows the rows' counts without the button. When the request is through, the window that had the front before the click (the editor) gets it back. The record's `call.root.cmd` and `client.cmd` hold 1000 characters and `…`, as before |
 | S46 | Run the long command again, open the full text and answer nothing for 60 seconds; then run it with a show-only relay (`op-reason.exe --ssh-agent --mode show-only` in a terminal) | Both windows close with the time-out; the record says `timeout`. In show-only the window shows the rows' counts without the button (1Password's prompt decides, and nothing opens over it) |
 
-### The reason from Claude Code's hook (S47–S52)
+### The reason from the coding agents' hook (S47–S54)
 
 `op-reason --hook claude` fills `OPREASON_SSH_REASON` from the description of Claude Code's Bash and PowerShell calls,
 denies a command that visibly runs ssh without a reason, and passes the reason through the tools of `hook.json`
-([2026-12-06-ssh-reason-hook-design.md](superpowers/specs/2026-12-06-ssh-reason-hook-design.md); README, "Claude Code: a
-reason for each SSH call"). It needs the per-call relay of S37, the hook registered in Claude Code's settings as the
+([2026-12-06-ssh-reason-hook-design.md](superpowers/specs/2026-12-06-ssh-reason-hook-design.md); README, "Coding agents:
+a reason for each SSH call"); S53 and S54 check `--hook codex` and `--hook agy`. It needs the per-call relay of S37, the hook registered in Claude Code's settings as the
 README says (`op-reason.exe --hook claude` on Windows, `op-reason --hook claude` in WSL), and in WSL a script
 `check-s47.sh` that holds the one line `op-reason-ssh -T git@github.com`. S50 and S51 need a tool that runs a command on
 another machine (hc's `hc exec`) and `hook.json` with the README's `forward` example on Windows.
@@ -330,6 +330,8 @@ another machine (hc's `hc exec`) and `hook.json` with the README's `forward` exa
 | S50 | On Windows, ask Claude Code to run `hc exec --on <the WSL machine> -- bash check-s47.sh` with the description "check S50: through hc exec"; **Deny** | The window shows "check S50: through hc exec" under "Reason (from the PowerShell tool's description)" (the source traveled with the reason), although the caller is a program (hc's service); before this change such a call showed "no reason given" |
 | S51 | As S50, with `hc exec --on <the WSL machine> -- git ls-remote origin` and no reason | The hook refuses the first run; Claude runs it again as `$env:OPREASON_SSH_REASON = '…'; hc exec …`, and the window shows that reason under the plain label |
 | S52 | In a Claude Code session in Manual mode with an allow rule `Bash(ls *)`, ask it to run `ls -la` | It runs without a permission prompt. If it asks (the `export` in front made it ask), note the version of Claude Code: the README tells such users to set `"describe": false` |
+| S53 | In WSL, register `op-reason --hook codex` in Codex CLI's `~/.codex/hooks.json` as the README says and trust it in `/hooks` (Codex 0.131 or later), with S50's `hook.json`. Ask Codex to run `ssh -T git@github.com`; then `OPREASON_SSH_REASON='check the hook' hc exec --on <machine> -- ssh -T git@github.com`; then `bash check-s47.sh` | The first is refused with the hook's message (Codex: "Command blocked by PreToolUse hook"), and Codex runs it again with a reason, shown under the plain label "Reason". The second shows "check the hook" in the other machine's window, and Codex still asks before running the changed command where it would have asked for the original (the hook's `allow` approves nothing). The third shows "no reason given" (Codex's calls have no description) |
+| S54 | Register `op-reason --hook agy` in `~/.gemini/config/hooks.json` as the README says, in WSL and on Windows (op-reason.exe). Ask agy to run `bash check-s47.sh` (Windows: `./check-s49.ps1`), then `ssh -T git@github.com` | The first shows agy's summary of the command under "Reason (from Antigravity's summary of the command)" / 「理由 (Antigravity のコマンドの要約から)」, and agy's tool result says that a hook changed `CommandLine`; with agy set to ask before commands, it still asks. The second is refused with the hook's message, and agy runs it again with a reason. `op-reason --log` starts the first reason with "(summary)" |
 
 ### Results of 2026-11-18
 

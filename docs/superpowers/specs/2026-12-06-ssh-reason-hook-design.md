@@ -1,10 +1,11 @@
-# op-reason: a reason for every SSH call from an agent (the Claude Code hook) — design
+# op-reason: a reason for every SSH call from an agent (the coding agents' hook) — design
 
 - Date: 2026-12-06
 - Status: approved (the user asked for a way that AI agents report the reason of each SSH call, and chose three parts:
   fill the reason from the description of Claude Code's tool call, ask for an explicit reason when a command visibly
   runs ssh, and pass the reason through the tools that run a command on another machine. This document records the
-  design and the implementer's decisions)
+  design and the implementer's decisions. Codex CLI and Antigravity CLI were added before the merge, at the user's
+  request: the word after `--hook` names the agent, §3)
 - Builds on: `2026-11-17-ssh-relay-design.md` §7 (`op-reason-ssh` and `OPREASON_SSH_CALL`) and §9 (the records),
   `2026-11-27-relay-process-tree-design.md` (the relay's window)
 
@@ -23,12 +24,12 @@ of the client (`ssh.exe`), from WSL through `op-reason-ssh` (`OPREASON_SSH_CALL`
 
 ## 2. What op-reason adds
 
-`op-reason --hook claude`: a `PreToolUse` hook for Claude Code, in the WSL executable (`op-reason`) and in
-`op-reason.exe`. Claude Code runs it before each call of its Bash and PowerShell tools, with the call on stdin
-(<https://code.claude.com/docs/en/hooks>). It does three things:
+`op-reason --hook claude|codex|agy`: a hook that a coding agent runs before each shell command, with the call on stdin,
+in the WSL executable (`op-reason`) and in `op-reason.exe`. The word names the agent (§3): Claude Code (its Bash and
+PowerShell tools, <https://code.claude.com/docs/en/hooks>), Codex CLI and Antigravity CLI. It does three things:
 
 1. **Fill the reason (part 1).** A command that does not mention `OPREASON_SSH_REASON` gets the tool call's
-   `description` as its reason: the hook puts `OPREASON_SSH_REASON` (the description) and `OPREASON_SSH_REASON_SOURCE`
+   `description` (agy: its summary of the command; Codex has none, §3.3) as its reason: the hook puts `OPREASON_SSH_REASON` (the description) and `OPREASON_SSH_REASON_SOURCE`
    (where it came from) in front of the command, as an `export` (Bash) or `$env:` assignments (PowerShell). Variables
    are inherited, so the reason reaches the ssh under git, ansible, scripts and `op-reason-ssh` alike.
 2. **Ask for a reason (part 2).** A command that visibly runs ssh (§5) without mentioning `OPREASON_SSH_REASON` is
@@ -38,10 +39,31 @@ of the client (`ssh.exe`), from WSL through `op-reason-ssh` (`OPREASON_SSH_CALL`
    configuration (§6, empty by default) and adds the reason to their command line in the form each takes
    (`hc exec --env K=V …`).
 
-The hook only reads the call and prints an answer. It never approves a call: a rewritten command goes through Claude
-Code's permission rules and modes as Claude wrote it would have.
+The hook only reads the call and prints an answer. It never approves a call: a rewritten command goes through the
+agent's permission rules and modes as the agent wrote it would have.
 
-## 3. The answer to Claude Code
+## 3. The agents
+
+### 3.1 One hook, one word per agent
+
+Each agent sends its own JSON and takes its own answer; the rules of §4 to §6 are the same for all of them. Where an
+agent cannot do a part, the hook does what it can.
+
+| `--hook` | Agent and event | The command, and what stands for the description | Part 1 | Part 2 | Part 3 |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | Claude Code, `PreToolUse` of the Bash and PowerShell tools | `tool_input.command`, `tool_input.description` | yes | yes | yes |
+| `codex` | Codex CLI, `PreToolUse` with `tool_name` `Bash` (every shell command, on Windows too) | `tool_input.command`; no description | no | yes | yes |
+| `agy` | Antigravity CLI, `PreToolUse` of `run_command` | `toolCall.args.CommandLine`, `toolCall.args.toolSummary` | yes | yes | yes |
+
+- **Codex, part 1**: the input of `PreToolUse` has no description. The only "why" Codex keeps is `justification` of an
+  escalated command, which reaches only the `PermissionRequest` hook, and that hook cannot rewrite. Reading the
+  transcript was not taken: whether the call is written to it before the hook runs is not documented, and it is the
+  agent's whole conversation. So Codex gets parts 2 and 3: a command that visibly runs ssh is denied, and a reason the
+  agent wrote in front of `hc exec` is passed on.
+- **The shell**: Claude Code names it (`Bash`, `PowerShell`); Codex and agy run PowerShell on Windows and a POSIX shell
+  elsewhere, so the hook reads their commands by the platform it runs on (`op-reason.exe` is the Windows one).
+
+### 3.2 Claude Code
 
 | The call | stdout | exit |
 | --- | --- | --- |
@@ -65,6 +87,43 @@ Code's permission rules and modes as Claude wrote it would have.
   changes how Claude Code reads a command could not be checked against Claude Code itself while this was written (a
   manual check, S52, asks it); in the other modes the worst it can do is ask, and `describe` turns part 1 off.
 
+### 3.3 Codex CLI
+
+Codex 0.131 or later (`updatedInput`), `hooks.json` (<https://developers.openai.com/codex/hooks>):
+
+| The call | stdout | exit |
+| --- | --- | --- |
+| left as it is | nothing | 0 |
+| rewritten (part 3) | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"…"}}}` | 0 |
+| denied (part 2) | the same denial as Claude Code's | 0 |
+
+- Codex takes a new command only with `permissionDecision` `allow`, and refuses an `updatedInput` without it (the hook
+  "fails" and the original command runs). In Codex this `allow` approves nothing: the new command still goes through
+  Codex's rules, approval and sandbox. `updatedInput` holds `command` alone: Codex refuses keys it does not know.
+- Codex sends `permission_mode` `default` or `bypassPermissions` only, so the quiet modes of §3.2 never match; with no
+  part 1 there is no words in front to make a call ask.
+- On Windows Codex runs the command in PowerShell unless the model picks another shell, which the hook cannot see.
+  What part 3 adds is inert in any shell (§6.1).
+
+### 3.4 Antigravity CLI
+
+agy's `PreToolUse` with the matcher `run_command` (<https://antigravity.google/docs/hooks>). `decision` is required in
+every answer:
+
+| The call | stdout | exit |
+| --- | --- | --- |
+| left as it is | `{"decision":"allow"}` | 0 |
+| rewritten (part 1, part 3) | `{"decision":"allow","overwrite":{"CommandLine":"…"}}` | 0 |
+| denied (part 2) | `{"decision":"deny","reason":"…"}` | 0 |
+
+- `allow` "proceeds, delegating to the next hook or default policy"; approving is `auto_approve`, which the hook never
+  returns. `overwrite` is merged into the arguments; agy tells the model which keys a hook changed.
+- The summary (`toolSummary`) is a few words ("Git status check"), shorter than Claude's description, and it is marked
+  `agy-summary` (§4.3, §7).
+- agy's input has no mode, so there are no quiet modes. On Linux and macOS `run_command` runs `bash -c` (not the
+  user's login shell), on Windows PowerShell `-Command` (pwsh 7, else 5.1).
+- agy lets a user's hook fail open (a non-zero exit, no JSON, a timeout: the call goes on).
+
 ## 4. Part 1: the reason from the description
 
 ### 4.1 When
@@ -72,7 +131,7 @@ Code's permission rules and modes as Claude wrote it would have.
 The hook rewrites the command when all of these hold:
 
 - the event is `PreToolUse` and the tool is `Bash` or `PowerShell` (other tools: nothing), and the permission mode is not
-  `plan` or `dontAsk` (§3);
+  `plan` or `dontAsk` (§3.2);
 - the command does not mention `OPREASON_SSH_REASON` as a word (not followed by a letter, digit or `_`; any case in
   PowerShell): the agent gave a reason, or does something with the variable, and the hook leaves it to the agent;
 - the description is not empty after the reason's normalization (control characters to spaces, runs of spaces folded,
@@ -262,11 +321,12 @@ OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy`.
 ## 7. The window, the records, `op-reason-log`
 
 - **The window** (relay): the label above the reason says where a description came from: "Reason (from the Bash tool's
-  description)" / 「理由 (Bash の説明から)」, and the same with PowerShell. A reason given as such keeps the label
-  "Reason" / 「理由」. The toast keeps its text.
+  description)" / 「理由 (Bash の説明から)」, the same with PowerShell, and "Reason (from Antigravity's summary of the
+  command)" / 「理由 (Antigravity のコマンドの要約から)」. A reason given as such keeps the label "Reason" / 「理由」.
+  The toast keeps its text.
 - **`ssh-sign`**: `reason_source` next to `reason`, when the call carried one.
-- **`op-reason-log`**: a reason from a description starts with "(description)" / 「(説明から)」; `--json` prints the
-  record with `reason_source`.
+- **`op-reason-log`**: a reason from a description starts with "(description)" / 「(説明から)」, one from agy's summary
+  with "(summary)" / 「(要約から)」; `--json` prints the record with `reason_source`.
 
 ## 8. What it does not do
 
@@ -277,12 +337,15 @@ OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy`.
   older one shows the encoded text.
 - A Windows command that runs Linux commands through `wsl.exe` does not pass the variables into WSL (that takes
   `WSLENV`); `hc exec` and tools like it are the way part 3 covers.
-- Another hook that also returns `updatedInput` for the same call: Claude Code does not say which one wins. Use one hook
-  that rewrites a call.
+- Another hook that also rewrites the same call: Claude Code does not say which one wins; Codex runs its hooks side by
+  side on the original input and keeps the rewrite of the one that ends last; agy keeps the most restrictive decision
+  and does not say how two `overwrite`s combine. Use one hook that rewrites a call.
 - In auto mode, Claude Code documents that a command hook in settings may change Bash and PowerShell calls without a
   denial; where a denial "a hook changed this call's input after auto mode reviewed it" comes, Claude repeats the
   changed command, which already mentions `OPREASON_SSH_REASON`, and the hook leaves it as it is.
-- Codex, Gemini CLI and other agents: not covered (their hooks take other input). The variables are the same for them.
+- Gemini CLI and other agents: not covered (their hooks take other input). The variables are the same for them.
+- Codex: what the model types into a running session (`write_stdin`) and what the person types (`!cmd`) do not pass the
+  hook.
 
 ## 9. Registering it (outside this repository)
 
@@ -305,9 +368,36 @@ command:
 On Windows the command is `op-reason.exe` (with its path when it is not in `PATH`), and `"onFailure": "continue"` keeps
 a failed hook from blocking the call on a Windows without Git Bash.
 
+Codex reads `~/.codex/hooks.json` (`%USERPROFILE%\.codex\hooks.json`), and runs a hook only after the person trusts it
+in `/hooks`; the command is a string, run by bash (PowerShell on Windows, where `commandWindows` replaces it):
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "op-reason --hook codex", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+agy reads `~/.gemini/config/hooks.json` and a trusted workspace's `.agents/hooks.json`; the top-level key names the hook,
+and the command is a string, run by `sh -c` (`cmd /c` on Windows):
+
+```json
+{
+  "op-reason": {
+    "PreToolUse": [
+      { "matcher": "run_command", "hooks": [{ "type": "command", "command": "op-reason --hook agy", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
 ## 10. Tests
 
-- Core unit tests: the Bash and PowerShell lexers (spans, literals, nesting, here-documents, every false positive of
+- Core unit tests: each agent's JSON in and out (Codex's `allow` with the command alone, agy's decision in every answer,
+  the shell by platform); the Bash and PowerShell lexers (spans, literals, nesting, here-documents, every false positive of
   §5.2), the detection of §5.1, quoting, the rewrite, `forward` (inert values, literals only, and what is added after
   the words in front is inert for the shapes the review found), the configuration, the JSON in and out, random input.
 - Black-box tests (`tests/hook.test.sh`): the WSL executable on JSON calls; the rewritten commands run in bash and in
@@ -317,4 +407,4 @@ a failed hook from blocking the call on a Windows without Git Bash.
 - The relay (Windows CI): a WSL call with `reason_source` and a Windows client with `OPREASON_SSH_REASON_SOURCE` are
   recorded with it; the window's label in both languages (portable test).
 - By hand: [manual-verification.md](../../manual-verification.md), S47–S52 (the labels, a denial and the second run,
-  PowerShell, `hc exec`, Manual mode with an allow rule).
+  PowerShell, `hc exec`, Manual mode with an allow rule), S53 (Codex) and S54 (agy).

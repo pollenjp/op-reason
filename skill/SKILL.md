@@ -4,8 +4,8 @@ description: >-
   Use when running the 1Password CLI (`op`) on a machine where `op` is op-reason, a wrapper that requires a reason
   for every call (WSL or Windows), or when an `op` call was refused for a missing reason or ended with an op-reason
   exit code (2, 75, 127). Also when running ssh, git over ssh, scp or ansible where op-reason's SSH relay stands in
-  front of the 1Password SSH agent (OPREASON_SSH_REASON), or when op-reason's Claude Code hook refused a command that
-  runs ssh without a reason. Covers how to call op with --reason, how to give ssh a reason, what to do when an approval
+  front of the 1Password SSH agent (OPREASON_SSH_REASON), or when op-reason's hook (Claude Code, Codex CLI or
+  Antigravity CLI) refused a command that runs ssh without a reason. Covers how to call op with --reason, how to give ssh a reason, what to do when an approval
   is denied or times out, and how to keep secrets out of the conversation.
 ---
 
@@ -109,13 +109,14 @@ allow it in op-reason's window, which shows you as the caller, the command, the 
   - WSL or another POSIX shell: `export OPREASON_SSH_REASON='push the login fix to the review branch (github.com)'; git push`
     (`OPREASON_SSH_REASON='…' git push` works too, for that one command)
   - PowerShell: `$env:OPREASON_SSH_REASON = 'push the login fix to the review branch (github.com)'; git push`
-- Where op-reason's hook runs in Claude Code (`op-reason --hook claude`):
+- Where op-reason's hook runs (`op-reason --hook claude`, `codex` or `agy`: Claude Code, Codex CLI, Antigravity CLI):
   - A command that visibly signs (`ssh`, `scp`, `sftp`, `rsync` to a host, `git push`, `pull`, `fetch`, `clone`,
     `ls-remote`, `ansible`, `ansible-playbook`, `op-reason-ssh`) without `OPREASON_SSH_REASON` is refused with a message
     that names it. Run it again with the reason; that is not a denial by the person.
-  - Any other command gets the description of your Bash or PowerShell call as its reason, so that ssh run by a script
-    still says what it is for; the window labels it "from the Bash tool's description". Write descriptions that say
-    what a command is for, and give `OPREASON_SSH_REASON` yourself when you know that a command signs.
+  - Any other command gets the description of your Bash or PowerShell call as its reason (Antigravity: your summary of
+    the command), so that ssh run by a script still says what it is for; the window labels it "from the Bash tool's
+    description". Write descriptions that say what a command is for, and give `OPREASON_SSH_REASON` yourself when you
+    know that a command signs. Codex's calls have no description: there, give it for every command that may sign.
   - A command for another machine (`hc exec … -- git push` and other tools the user configured) takes the reason the
     same way, before the tool's command and as a quoted string (not a variable): the hook passes it on.
   - A command that mentions `OPREASON_SSH_REASON` is left as you wrote it. Do not set `OPREASON_SSH_REASON_SOURCE`:
