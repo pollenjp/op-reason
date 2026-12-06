@@ -2464,6 +2464,19 @@ impl Sandbox {
             .map(str::to_owned)
     }
 
+    /// What to look at when hold.json is not there: the records and the files of the state directory.
+    fn hold_story(&self) -> String {
+        let dir = self.root.join("lad").join("op-reason");
+        let files: Vec<String> = fs::read_dir(&dir)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        format!("files: {files:?}\nlog:\n{}", self.log())
+    }
+
     /// Ends what is left (a test that failed half-way must not leave a holder behind).
     fn end_holder(&self) {
         let _ = self.run(&[s("--pre-approve"), s("end")], &[], b"");
@@ -2495,7 +2508,9 @@ fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
         err.contains("calls 2–3 of the pre-approval may run until"),
         "{err}"
     );
-    let holder = sb.holder_pid().expect("hold.json names the holder");
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json names the holder: {err}\n{}", sb.hold_story()));
     assert!(
         process_alive(holder),
         "the holder outlives the call that declared it"
@@ -2595,7 +2610,9 @@ fn another_caller_ends_a_pre_approval() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let holder = sb.holder_pid().expect("hold.json");
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
     // the same arguments from another parent process (cmd.exe): another caller
     let out = Command::new("cmd.exe")
         .args(["/d", "/c"])
@@ -2647,7 +2664,9 @@ fn pre_approve_end_ends_it_and_signs_out() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let holder = sb.holder_pid().expect("hold.json");
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
     let out = sb.run(&[s("--pre-approve"), s("end")], &envs, b"");
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stderr).contains("ended the pre-approval and signed out"));
@@ -2682,7 +2701,9 @@ fn a_pre_approval_ends_at_its_time() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let holder = sb.holder_pid().expect("hold.json");
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
     assert!(
         wait_until(Duration::from_secs(30), || sb.hold_end().is_some()),
         "{}",

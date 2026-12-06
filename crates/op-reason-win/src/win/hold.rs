@@ -11,12 +11,11 @@
 //! random name it keeps in `%LOCALAPPDATA%\op-reason\hold.json` with its process ID and creation time. A request is one
 //! JSON line; the answer is one JSON line, then the frames of the call's output and its end ([`hold::Frame`]).
 
-use std::ffi::OsString;
+use std::ffi::{OsString, c_void};
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::windows::process::CommandExt;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -33,9 +32,12 @@ use op_reason_core::log::{self, BatchMark, Watch};
 use op_reason_core::result::{self, StderrMatch};
 use op_reason_core::{base64, messages, refs, stdin, time};
 use serde_json::Value;
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
 use windows::Win32::System::Threading::{
-    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT,
+    CreateProcessW, DETACHED_PROCESS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
 };
+use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use super::app::{self, Ctx, EXIT_INTERRUPTED, say};
 use super::opexe::{self, Found};
@@ -127,8 +129,33 @@ fn relay_frames(f: &mut File) -> io::Result<Ended> {
     }
 }
 
-/// Starts the holder, detached from our console and, where Windows allows it, from our job: it must outlive this call.
-fn spawn_holder(plan: &HoldPlan) -> io::Result<Child> {
+/// This process's variables with `set` added and `remove` left out, as an environment block (sorted, UTF-16).
+fn env_block(set: &[(&str, &str)], remove: &[&str]) -> Vec<u16> {
+    let mut vars: std::collections::BTreeMap<String, (OsString, OsString)> = std::env::vars_os()
+        .map(|(k, v)| (k.to_string_lossy().to_uppercase(), (k, v)))
+        .collect();
+    for k in remove {
+        vars.remove(&k.to_uppercase());
+    }
+    for (k, v) in set {
+        vars.insert(k.to_uppercase(), ((*k).into(), (*v).into()));
+    }
+    let mut block = Vec::new();
+    for (k, v) in vars.values() {
+        block.extend(k.encode_wide());
+        block.push(u16::from(b'='));
+        block.extend(v.encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+/// Starts the holder and returns its process ID. It gets no handle of ours (`bInheritHandles` false): holding a pipe of
+/// the caller's (our stdout, our stderr), it would keep the caller waiting for the end of our output until the holder
+/// ends. Detached from our console and, where Windows allows it, from our job: it must outlive this call. It starts in
+/// our current directory, where the declared calls run.
+fn spawn_holder(plan: &HoldPlan) -> io::Result<u32> {
     let exe = std::env::current_exe()?;
     let json =
         op_reason_core::json::to_ascii(&serde_json::to_string(plan).map_err(io::Error::other)?);
@@ -138,30 +165,56 @@ fn spawn_holder(plan: &HoldPlan) -> io::Result<Child> {
             json.len()
         )));
     }
-    let mut cmd = Command::new(exe);
-    cmd.arg(hold::HOLD_ARG)
-        .env(hold::ENV_HOLD, json)
-        .env_remove(contract::ENV_PAYLOAD)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let flags = DETACHED_PROCESS.0 | CREATE_NEW_PROCESS_GROUP.0;
-    match cmd
-        .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB.0)
-        .spawn()
-    {
-        Ok(c) => Ok(c),
+    let env = env_block(&[(hold::ENV_HOLD, &json)], &[contract::ENV_PAYLOAD]);
+    let start = |flags: PROCESS_CREATION_FLAGS| -> windows::core::Result<PROCESS_INFORMATION> {
+        let mut line: Vec<u16> = format!("\"{}\" {}", exe.display(), hold::HOLD_ARG)
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut info = PROCESS_INFORMATION::default();
+        // SAFETY: the command line, the environment block and the structures outlive the call.
+        unsafe {
+            CreateProcessW(
+                &HSTRING::from(exe.as_os_str()),
+                Some(PWSTR(line.as_mut_ptr())),
+                None,
+                None,
+                false,
+                flags | CREATE_UNICODE_ENVIRONMENT,
+                Some(env.as_ptr() as *const c_void),
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            )
+        }
+        .map(|()| info)
+    };
+    let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    let info = match start(base | CREATE_BREAKAWAY_FROM_JOB) {
+        Ok(i) => i,
         // our job does not let its processes break away: the holder then ends with it
-        Err(e) if e.raw_os_error() == Some(5) => cmd.creation_flags(flags).spawn(),
-        Err(e) => Err(e),
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => {
+            start(base).map_err(io::Error::other)?
+        }
+        Err(e) => return Err(io::Error::other(e)),
+    };
+    // SAFETY: the handles that CreateProcessW returned, closed once.
+    unsafe {
+        let _ = CloseHandle(info.hThread);
+        let _ = CloseHandle(info.hProcess);
     }
+    Ok(info.dwProcessId)
 }
 
 /// The declaring call, both faces: starts the holder, asks it to run the first call (its window lists them all) and
 /// relays its output. The end of the first call, or why the holder could not be used.
 pub(super) fn declare(plan: &HoldPlan) -> Result<(Ended, Answer), String> {
-    let child = spawn_holder(plan).map_err(|e| e.to_string())?;
-    let mut f = connect(&plan.pipe, child.id(), HOLDER_START).map_err(|e| e.to_string())?;
+    let pid = spawn_holder(plan).map_err(|e| e.to_string())?;
+    let mut f = connect(&plan.pipe, pid, HOLDER_START).map_err(|e| e.to_string())?;
     let req = Request {
         op: "first".into(),
         who: plan.who.clone(),
@@ -719,6 +772,26 @@ fn finish(sh: &Shared, why: &str, take_lock: bool) -> String {
     signout
 }
 
+/// Writes `hold.json` (through a temporary file): this process, its creation time, its pipe, the id and the end.
+fn write_hold_file(sh: &Shared) -> io::Result<()> {
+    let dir = app::state_dir().ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
+    log::ensure_dir(&dir)?;
+    let pid = std::process::id();
+    let file = HoldFile {
+        pid,
+        created: procs::created(pid).unwrap_or(0),
+        pipe: sh.plan.pipe.clone(),
+        id: sh.plan.id.clone(),
+        until: sh.plan.until,
+    };
+    let json = serde_json::to_string(&file).map_err(io::Error::other)?;
+    let tmp = dir.join(format!("{}.{pid}", hold::HOLD_FILE));
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, dir.join(hold::HOLD_FILE)).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
 /// What running a call in the holder gave.
 struct CallRun {
     exit: i32,
@@ -893,7 +966,13 @@ fn first(sh: &Shared, f: &mut File, client: Option<u32>) {
         thread::sleep(Duration::from_millis(10));
     }
     let run = run_call(sh, 0, f);
-    let held = !run.gone && opexe::signed_in(&sh.op);
+    let mut held = !run.gone && opexe::signed_in(&sh.op);
+    // Later calls find the holder through hold.json: without it nothing could pass, so the pre-approval does not start
+    let mut why_not = None;
+    if held && let Err(e) = write_hold_file(sh) {
+        held = false;
+        why_not = Some(format!("error: cannot write hold.json ({e})"));
+    }
     let window = sh.state().window.clone();
     let mut ended = Ended {
         exit: run.exit,
@@ -911,19 +990,6 @@ fn first(sh: &Shared, f: &mut File, client: Option<u32>) {
             st.busy = false;
             st.book.left()
         };
-        if let Some(path) = hold_file() {
-            let pid = std::process::id();
-            let file = HoldFile {
-                pid,
-                created: procs::created(pid).unwrap_or(0),
-                pipe: sh.plan.pipe.clone(),
-                id: sh.plan.id.clone(),
-                until: sh.plan.until,
-            };
-            if let Ok(json) = serde_json::to_string(&file) {
-                let _ = fs::write(path, json);
-            }
-        }
         sh.send(Ui::Asked { held: true });
         ended.held = true;
         ended.left = left;
@@ -933,6 +999,8 @@ fn first(sh: &Shared, f: &mut File, client: Option<u32>) {
         sh.send(Ui::Asked { held: false });
         let why = if run.gone {
             "caller-gone".to_owned()
+        } else if let Some(w) = why_not {
+            w
         } else {
             match run.stderr_match.as_deref() {
                 Some(m) => m.to_owned(),
