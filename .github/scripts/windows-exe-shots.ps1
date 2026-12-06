@@ -612,16 +612,15 @@ if ($FakeSsh) {
   Set-AppTheme dark
 
   # Clicks down a column of the window ($FromRight DIPs inside its client area's right edge) with the real mouse, every
-  # 10 DIPs from the top and no lower than 190 DIPs above its bottom (clear of the countdown's switch, the band and the
-  # buttons), until the full-text window shows: the button of the first row under a command shown in part (a click
-  # elsewhere in the window does nothing; the runner has no mouse, so the pointer's shape cannot be read). Returns that
-  # window, or zero.
+  # 10 DIPs from the top and no lower than 60 DIPs above its bottom (clear of the answer buttons), until the full-text
+  # window shows: the button of the first row under a command shown in part (a click elsewhere in the window does
+  # nothing; the runner has no mouse, so the pointer's shape cannot be read). Returns that window, or zero.
   function Open-FullText([IntPtr] $Handle, [double] $FromRight) {
     $rc = [OpReasonShots+RECT]::new()
     [void][OpReasonShots]::GetClientRect($Handle, [ref]$rc)
     $k = [math]::Max(96, [OpReasonShots]::GetDpiForWindow($Handle)) / 96.0
     $step = [math]::Max(1, [int][math]::Round(10 * $k))
-    $end = $rc.Bottom - [int][math]::Round(190 * $k)
+    $end = $rc.Bottom - [int][math]::Round(60 * $k)
     for ($y = $step; $y -lt $end; $y += $step) {
       $pt = [OpReasonShots+POINT]::new()
       $pt.X = $rc.Right - [int][math]::Round($FromRight * $k)

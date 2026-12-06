@@ -10,20 +10,21 @@
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{
     ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CreateFontIndirectW, CreateSolidBrush, DEFAULT_CHARSET, DeleteObject,
-    FF_MODERN, FIXED_PITCH, FW_NORMAL, FillRect, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
-    LOGFONTW, SetBkColor, SetTextColor,
+    FF_MODERN, FIXED_PITCH, FW_NORMAL, FillRect, GetDC, GetTextMetricsW, HBRUSH, HDC, HFONT,
+    HGDIOBJ, InvalidateRect, LOGFONTW, ReleaseDC, SelectObject, SetBkColor, SetTextColor,
+    TEXTMETRICW,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemServices::{SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX};
 use windows::Win32::UI::Controls::{
-    EM_SETLIMITTEXT, EM_SETSEL, SetWindowTheme, WC_EDITW, WC_STATICW,
+    EM_GETFIRSTVISIBLELINE, EM_LINESCROLL, EM_SETLIMITTEXT, EM_SETSEL, SetWindowTheme, WC_EDITW,
+    WC_STATICW,
 };
 use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
@@ -71,11 +72,6 @@ const TEXT_SIZE: i32 = 12;
 /// The smallest window (DIPs).
 const MIN_W: i32 = 320;
 const MIN_H: i32 = 200;
-/// The edit control's own window procedure, which [`edit_proc`] hands the other messages to: that of the class, the same
-/// for every edit control of the process. It is replaced with user32's `SetWindowLongPtrW` rather than comctl32's
-/// `SetWindowSubclass`, so that nothing here depends on the comctl32 that a program without op-reason.exe's manifest (the
-/// tests) gets.
-static EDIT_PROC: AtomicIsize = AtomicIsize::new(0);
 
 /// What the window shows: its caption, the line above its text, and the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +105,8 @@ struct State {
     text_font: HFONT,
     background: HBRUSH,
     code_bg: HBRUSH,
+    /// The height of the line above the text (pixels): its font's, which Windows' text size changes.
+    header_h: i32,
 }
 
 /// Makes the fonts and brushes for the window's DPI and theme now, gives the controls the new fonts, then lets the old
@@ -131,6 +129,7 @@ unsafe fn make_gdi(ptr: *mut State) {
         ];
         st.ui_font = ui_font(st.dpi);
         st.text_font = text_font(st.mono, st.dpi);
+        st.header_h = line_height(st.ui_font).max(scale(14, st.dpi)) + scale(2, st.dpi);
         st.background = CreateSolidBrush(super::theme::colorref(p.background));
         st.code_bg = CreateSolidBrush(super::theme::colorref(p.code_bg));
         (old, st.header, st.edit, st.ui_font, st.text_font)
@@ -195,6 +194,7 @@ pub fn open(owner: HWND, content: &Content, theme: Theme, mono: PCWSTR) -> Optio
         text_font: HFONT::default(),
         background: HBRUSH::default(),
         code_bg: HBRUSH::default(),
+        header_h: scale(18, screen.dpi),
     }));
     let mut init = Init {
         state,
@@ -272,17 +272,20 @@ pub fn open(owner: HWND, content: &Content, theme: Theme, mono: PCWSTR) -> Optio
         if !edit.is_invalid() {
             // the text is set with WM_SETTEXT, which the limit does not cover; no limit for what the keys could add
             SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(0)), None);
+            // the edit control's own procedure goes in its user data (which a control leaves to its program), then
+            // `edit_proc` takes its place: replaced with user32's `SetWindowLongPtrW` rather than comctl32's
+            // `SetWindowSubclass`, so that nothing here depends on the comctl32 of a program without op-reason.exe's
+            // manifest (the tests)
+            let own = GetWindowLongPtrW(edit, GWLP_WNDPROC);
+            SetWindowLongPtrW(edit, GWLP_USERDATA, own);
             let keys: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = edit_proc;
-            let own = SetWindowLongPtrW(edit, GWLP_WNDPROC, keys as usize as isize);
-            if own != 0 {
-                EDIT_PROC.store(own, Ordering::SeqCst);
-            }
+            SetWindowLongPtrW(edit, GWLP_WNDPROC, keys as usize as isize);
         }
     }
     scroll_bar(edit, theme);
     super::theme::caption(hwnd, theme);
     arrange(hwnd);
-    set(hwnd, content);
+    set(hwnd, content, false);
     // SAFETY: shows the window without activating it, above its owner.
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -290,17 +293,24 @@ pub fn open(owner: HWND, content: &Content, theme: Theme, mono: PCWSTR) -> Optio
     Some(hwnd)
 }
 
-/// Puts `content` in the window (its caption, the line above its text, the text, scrolled to its start).
-pub fn set(hwnd: HWND, content: &Content) {
+/// Puts `content` in the window: its caption, the line above its text, and the text, scrolled to its start, or with
+/// `keep_place` (the same line in the other language) at the line that was at the top.
+pub fn set(hwnd: HWND, content: &Content, keep_place: bool) {
     let Some((header, edit)) = controls(hwnd) else {
         return;
     };
     // SAFETY: valid window handles; the strings outlive the calls.
     unsafe {
+        let top = SendMessageW(edit, EM_GETFIRSTVISIBLELINE, None, None)
+            .0
+            .max(0);
         let _ = SetWindowTextW(hwnd, &HSTRING::from(content.title.as_str()));
         let _ = SetWindowTextW(header, &HSTRING::from(content.header.as_str()));
         let _ = SetWindowTextW(edit, &HSTRING::from(content.text.as_str()));
         SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(0)));
+        if keep_place && top > 0 {
+            SendMessageW(edit, EM_LINESCROLL, Some(WPARAM(0)), Some(LPARAM(top)));
+        }
     }
 }
 
@@ -368,6 +378,27 @@ fn ui_font(dpi: u32) -> HFONT {
     unsafe { CreateFontIndirectW(&font) }
 }
 
+/// A line's height in `font` (its cell and its leading), pixels; 0 when it cannot be measured.
+fn line_height(font: HFONT) -> i32 {
+    // SAFETY: the screen's DC, released before returning; the font is selected into it and back out.
+    unsafe {
+        let dc = GetDC(None);
+        if dc.is_invalid() {
+            return 0;
+        }
+        let old = SelectObject(dc, font.into());
+        let mut tm = TEXTMETRICW::default();
+        let read = GetTextMetricsW(dc, &mut tm).as_bool();
+        SelectObject(dc, old);
+        ReleaseDC(None, dc);
+        if read {
+            tm.tmHeight + tm.tmExternalLeading
+        } else {
+            0
+        }
+    }
+}
+
 /// The box's monospace family at [`TEXT_SIZE`] DIPs (the text).
 fn text_font(family: PCWSTR, dpi: u32) -> HFONT {
     let font = logfont(family, scale(TEXT_SIZE, dpi), true);
@@ -417,10 +448,10 @@ fn scroll_bar(edit: HWND, theme: Theme) {
 /// Places the line and the text in the client area.
 fn arrange(hwnd: HWND) {
     // SAFETY: the state pointer is valid until WM_NCDESTROY; the values are read before the calls, which send messages.
-    let Some((header, edit, dpi)) = (unsafe {
+    let Some((header, edit, dpi, line)) = (unsafe {
         (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State)
             .as_ref()
-            .map(|st| (st.header, st.edit, st.dpi))
+            .map(|st| (st.header, st.edit, st.dpi, st.header_h))
     }) else {
         return;
     };
@@ -430,7 +461,6 @@ fn arrange(hwnd: HWND) {
         return;
     }
     let (pad, gap) = (scale(PAD, dpi), scale(GAP, dpi));
-    let line = scale(18, dpi);
     let w = (rc.right - 2 * pad).max(1);
     let text_top = pad + line + gap;
     // SAFETY: moves the window's own controls.
@@ -486,7 +516,7 @@ fn register_class() -> windows::core::Result<()> {
 }
 
 /// The edit control's keys: Ctrl+A selects all (`TranslateMessage` makes it the character 1), Esc closes the window; the
-/// rest goes to the edit control's own procedure.
+/// rest goes to the edit control's own procedure, kept in its user data.
 unsafe extern "system" fn edit_proc(
     hwnd: HWND,
     msg: u32,
@@ -511,7 +541,7 @@ unsafe extern "system" fn edit_proc(
             }
             _ => {
                 let own: WNDPROC =
-                    std::mem::transmute::<isize, WNDPROC>(EDIT_PROC.load(Ordering::SeqCst));
+                    std::mem::transmute::<isize, WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
                 match own {
                     Some(_) => CallWindowProcW(own, hwnd, msg, wparam, lparam),
                     None => DefWindowProcW(hwnd, msg, wparam, lparam),

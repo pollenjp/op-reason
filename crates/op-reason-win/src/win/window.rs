@@ -2893,7 +2893,8 @@ unsafe fn choose(hwnd: HWND, ptr: *mut State, lang: Lang) {
         })
     };
     if let Some((h, content)) = update {
-        whole::set(h, &content);
+        // the same line in the other language: the reader keeps their place
+        whole::set(h, &content, true);
     }
     // The callback is taken out of the state while it runs, so that no reference into the state is held then.
     // SAFETY: (caller) the state stays valid until the window is dropped, which cannot happen during this message.
@@ -2916,6 +2917,10 @@ unsafe fn open_whole(hwnd: HWND, ptr: *mut State, i: usize) {
     // SAFETY: (caller) a valid state; the reference ends before the Win32 calls.
     let picked = unsafe {
         let st = &*ptr;
+        // the question has its answer (a click on a row in the same batch of messages as the answer's): nothing opens
+        if st.answer.is_some() {
+            return;
+        }
         st.layout.wholes.get(i).and_then(|at| {
             let w = st.texts.get(st.lang).view.wholes.get(at.index)?;
             Some((
@@ -2934,7 +2939,7 @@ unsafe fn open_whole(hwnd: HWND, ptr: *mut State, i: usize) {
     let open = open.filter(|&h| unsafe { IsWindow(Some(h)) }.as_bool());
     let shown = match open {
         Some(h) => {
-            whole::set(h, &content);
+            whole::set(h, &content, false);
             Some(h)
         }
         None => whole::open(hwnd, &content, theme, mono),
@@ -3239,15 +3244,15 @@ mod tests {
         }
     }
 
-    /// The approval window of `f`, shown and drawn, its buttons armed.
+    /// The approval window of `f` that asks, shown and drawn, its buttons armed.
     fn window(f: &Facts) -> Window {
-        let w = Window::create(
-            &relay_ui::both(f, Phase::Ask),
-            Lang::En,
-            false,
-            Box::new(|_| {}),
-        )
-        .expect("the window");
+        window_in(f, Phase::Ask)
+    }
+
+    /// The approval window of `f` in `phase`, shown and drawn, its buttons armed.
+    fn window_in(f: &Facts, phase: Phase) -> Window {
+        let w = Window::create(&relay_ui::both(f, phase), Lang::En, false, Box::new(|_| {}))
+            .expect("the window");
         w.draw_without_gpu();
         w.show();
         pump_for(BUTTON_ARMING + Duration::from_millis(150));
@@ -3452,11 +3457,70 @@ mod tests {
             "the box has lines to cut: {}",
             tall.code_h
         );
-        let short = lay_out(&fonts, &both.en, Lang::En, width, false, 300.0).expect("layout");
+        // a screen a little shorter than the window without the tree: the box is cut, its row counted in, and it fits
+        let no_tree = build(&fonts, &both.en, Lang::En, width, false, Fit::NoTree).expect("layout");
+        let max_h = no_tree.height - 40.0;
+        let short = lay_out(&fonts, &both.en, Lang::En, width, false, max_h).expect("layout");
         assert_eq!(
             short.wholes.iter().map(|x| x.index).collect::<Vec<_>>(),
             [0],
             "the box cut to fit: the row of its line"
         );
+        assert!(
+            short.height <= max_h + 1.0,
+            "the cut window fits: {} > {max_h}",
+            short.height
+        );
+    }
+
+    #[test]
+    fn the_language_switch_puts_the_full_text_in_the_other_language() {
+        let w = window(&facts(400, 40));
+        click(&w, wholes(&w)[0]);
+        let (h, _) = popup(&w).expect("the full-text window");
+        assert_eq!(text_of(h), "Root command in full · bash.exe (pid 31337)");
+        // SAFETY: the window's own state; no reference is held across the call.
+        unsafe { choose(w.hwnd, w.state, Lang::Ja) };
+        pump();
+        assert_eq!(text_of(h), "起点のコマンドの全文 · bash.exe (pid 31337)");
+        assert!(text_of(edit_of(h)).contains("\r\n起点のコマンド行の全体:\r\n"));
+        assert_eq!(popup(&w), Some((h, 0)), "the same window, the same line");
+    }
+
+    #[test]
+    fn the_windows_while_1password_asks_give_the_count_without_a_button() {
+        let f = facts(400, 40);
+        let w = window(&f);
+        click(&w, *buttons(&w).last().expect("Deny"));
+        assert_eq!(w.answer(), Some(Button::Deny));
+        // the window after an answer, and show-only's
+        w.set_texts(&relay_ui::both(&f, Phase::Asking));
+        pump();
+        assert!(wholes(&w).is_empty(), "no button to press");
+        // SAFETY: the state is valid while the window lives; the reference ends here.
+        let counts = unsafe {
+            (*w.state)
+                .texts
+                .en
+                .view
+                .wholes
+                .iter()
+                .map(|x| (x.count.clone(), x.button.is_none()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            counts,
+            [
+                ("1,362 chars".to_owned(), true),
+                ("626 chars".to_owned(), true)
+            ],
+            "the counts stay"
+        );
+        let show = Facts {
+            mode: Mode::ShowOnly,
+            ..f
+        };
+        let w = window_in(&show, Phase::Asking);
+        assert!(wholes(&w).is_empty(), "show-only: no button either");
     }
 }

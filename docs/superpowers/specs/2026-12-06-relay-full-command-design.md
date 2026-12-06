@@ -84,10 +84,11 @@ A row under the last part that shows the line (the box and its note, or the smal
 - the button answers a press and a release on it, like the window's other controls, and takes no press for the first
   400 ms after the buttons appear or after the full-text window closes (§5.4);
 - the hand pointer over the button;
-- the button is where the person decides: in the window that asks, and in show-only's window (1Password's prompt
-  decides, this window next to it). A window that has its answer (while 1Password asks after a click that allows, and
-  the window of a request that an earlier answer let through when 1Password is slow) gives the count alone: 1Password's
-  prompt comes there, and the full-text window, above the approval window, could cover it.
+- the button is in the window that asks only. The windows while 1Password asks (after a click that allows, show-only,
+  and a request that 1Password is slow to answer) give the count alone: 1Password's prompt is up or comes, and the
+  full-text window, above the approval window, could cover it; a double click on its close button could land on that
+  prompt (the arming of §5.4 guards op-reason's buttons only), Esc pressed for it could reach the prompt, and a click
+  into it brings op-reason to the front, where 1Password may bring a prompt that it kept behind its icon.
 
 The row is there when the window shows less than the whole line:
 
@@ -221,7 +222,7 @@ Within the chosen approach:
 | How long a line the relay holds | 32,000 characters | 1000: commands that write files through ssh run past it; no bound: one window could hold megabytes |
 | A WSL root's line | sent whole within 32,000 characters of `OPREASON_SSH_CALL` | Kept at 1000: the full text of a WSL call, the call that showed the problem, would still be cut |
 | The root's text | the command a wrapper holds, then the whole line | The whole line only: the command inside Claude Code's `eval '…'` reads with `'\''` for every quote |
-| After an answer | it closes, and the window that has its answer gives the count without the button | It stays, or opens again: above the approval window, it could cover 1Password's prompt, which comes after a click that allows |
+| After an answer | it closes, and the windows while 1Password asks give the count without the button | It stays, or opens again: above the approval window, it could cover 1Password's prompt, which comes after a click that allows |
 
 ## 8. Code
 
@@ -252,9 +253,11 @@ Within the chosen approach:
   - In-process (the window and the full-text window): the rows of a window with cut commands; a click on a row opens
     the full-text window, owned by the approval window, not active, its text the line in full; the approval window's
     buttons in the same places and no answer; the other row replaces the text; closing it arms the buttons again; an
-    answer closes it; the approval window's end closes it.
-  - End to end (the real mouse): a long ssh command line; the row's button found by the hand pointer; the full-text
-    window's text, masked; Deny closes both.
+    answer closes it; the approval window's end closes it; Ctrl+A and Esc; the language switch; no button while
+    1Password asks (after an answer, show-only); a box cut to fit a short screen gets its row, and the window fits.
+  - End to end (the real mouse): a long ssh command line; the row's button found by clicking down the column of the
+    rows' buttons (the runner has no mouse, so the pointer's shape cannot be read); the full-text window's text, masked;
+    Deny closes both.
 - Screenshots: the window of a long command with its rows, and the full-text window, dark and light.
 
 ## 10. What changes for other programs
@@ -274,8 +277,25 @@ Within the chosen approach:
 | Does the full-text window take the focus? | No; a click into it does | As the approval window: keys typed elsewhere stay there, and the relay does not come to the front uninvited |
 | Where does it open? | Left of the approval window; in the middle on a narrow screen | Never over the approval window's buttons where there is room; §5.4 when there is not |
 | What closes it? | Its close button, Esc, an answer, the approval window's end | §5.3 |
-| The button in the windows without buttons | Only in show-only's window; the windows after an answer give the count alone | show-only's window is where the person reads before deciding in 1Password's prompt; after an answer, the full text could only cover that prompt |
+| The button in the windows without buttons (after an answer, show-only, a slow answer) | None: the count alone | 1Password's prompt is up or comes in those windows: the full-text window could cover it, a double click on its close button could land on it, Esc meant for it could reach it, and a click into it brings op-reason to the front, where 1Password may bring a hidden prompt (found in the review before the pull request); show-only loses the full text, which needs checks with the real app before it comes back |
 | How is a double click on its close button kept from answering? | The approval window's buttons arm again for 400 ms | The rule of a window that just appeared |
 | Its font and colors? | The box's monospace font at 12 DIPs, the box's colors, the system's message font for the line above | It is the box's text, in full |
 | One or two windows for the two lines? | One, its text replaced | Two would cover each other and the screen |
 | What does the count count? | Characters (Unicode scalar values) of the masked line | The unit of the cuts at 200, 300 and 1000 |
+
+## 12. The review before the pull request
+
+A fresh reviewer read the branch against this document. It found no way for a row, the full-text window, its focus or
+its closing to answer the approval window. What it found, and what changed:
+
+| Finding | Change |
+| --- | --- |
+| show-only's window offered the button while 1Password's prompt for the same request was up: the full-text window, above the approval window, could cover the prompt, a double click on its close button could land on it, Esc meant for it could reach it, and a click into it brings op-reason to the front, where 1Password may bring a prompt it kept behind its icon | Only the window that asks has the button; the windows while 1Password asks give the count alone (§3.2) |
+| The end-to-end test stopped its search 190 DIPs above the window's bottom, above the ssh command's row when a short screen drops the band | It searches down to 60 DIPs above the bottom (the answer buttons start 41 DIPs above it); the screenshots too |
+| A click on a row in the same batch of messages as the answer's could open the full-text window after the answer | Nothing opens once the question has its answer |
+| The line above the text was 18 DIPs high, cut when Windows' text size makes the system's font taller | Its height is its font's |
+| The language switch put the reader back at the start of the same line | The line that was at the top stays at the top |
+| The edit control's own procedure was kept once for the process | Each edit control keeps its own in its user data |
+| A test placed between another function's comment and that function; the documents said the button was found by the hand pointer after the test stopped doing so; the test of a short screen used a height the window cannot reach; no test of the language switch or of the windows while 1Password asks | Moved; the documents say how the test finds it; the test takes a reachable height and checks that the window fits; the two tests |
+| On the shortest screens the row comes on top of the box's two lines, and the window, too tall already, grows by 22 DIPs | Kept: the box is cut the most then, and the row is what shows the rest |
+

@@ -747,14 +747,10 @@ fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
         tree,
         tree_short,
         facts,
-        // the full text opens where the person decides: the window that asks, and show-only's (design
-        // `2026-12-06-relay-full-command-design.md` §5.3)
-        wholes: wholes(
-            t,
-            f,
-            powershell,
-            phase == Phase::Ask || f.mode == Mode::ShowOnly,
-        ),
+        // the full text opens in the window that asks only: in the others 1Password's prompt is up or comes, and the
+        // full-text window, above the approval window, could cover it (design `2026-12-06-relay-full-command-design.md`
+        // §3.2)
+        wholes: wholes(t, f, powershell, phase == Phase::Ask),
         notes: Vec::new(),
         countdown,
         status,
@@ -1968,18 +1964,22 @@ mod tests {
         );
         assert_eq!(ja.wholes[1].title, "ssh のコマンドの全文");
         assert_eq!(ja.wholes[1].header, "全 476 字");
-        // after the answer, while 1Password asks: the count without the button; show-only keeps the button
-        for phase in [Phase::Asking, Phase::Seen, Phase::Hidden] {
-            let after = view(&f, phase, Lang::En).wholes;
-            assert_eq!(after.len(), 2);
-            assert!(after.iter().all(|w| w.button.is_none()), "{phase:?}");
-            assert_eq!(after[0].count, v.wholes[0].count);
-        }
+        // after the answer and in show-only, while 1Password asks: the count without the button
         let show = Facts {
             mode: Mode::ShowOnly,
             ..f.clone()
         };
-        assert_eq!(view(&show, Phase::Asking, Lang::En).wholes, v.wholes);
+        for (facts, phase) in [
+            (&f, Phase::Asking),
+            (&f, Phase::Seen),
+            (&f, Phase::Hidden),
+            (&show, Phase::Asking),
+        ] {
+            let after = view(facts, phase, Lang::En).wholes;
+            assert_eq!(after.len(), 2);
+            assert!(after.iter().all(|w| w.button.is_none()), "{phase:?}");
+            assert_eq!(after[0].count, v.wholes[0].count);
+        }
         // the window shows only the cut parts: 200 characters of the root's line in its box, 300 of the ssh command
         assert_eq!(v.code.chars().count(), 201);
         assert_eq!(v.tree.unwrap().small.unwrap().1.chars().count(), 301);

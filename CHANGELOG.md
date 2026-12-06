@@ -9,8 +9,8 @@
   own at the left of the approval window: read-only text that wraps and scrolls, to select and copy (Ctrl+A selects
   all, Esc closes it), the command a wrapper holds first, then the root's whole line. It opens without taking the focus,
   leaves the approval window and its buttons as they are, and closes with the answer or with the approval window; right
-  after it closes, the approval window's buttons take no press for 400 ms. After an answer, while 1Password asks, the
-  row gives the length alone. The relay holds each line, masked as before,
+  after it closes, the approval window's buttons take no press for 400 ms. Only the window that asks has the button:
+  while 1Password asks (after an answer, in show-only mode), the row gives the length alone. The relay holds each line, masked as before,
   up to 32,000 characters; the records keep their 1000.
 - **`op-reason-ssh` sends a WSL root's command line whole** (masked) in `OPREASON_SSH_CALL`, with its length
   (`cmd_chars`), so that the relay's window can count it and open it in full; it cut the line at 1000 characters before.

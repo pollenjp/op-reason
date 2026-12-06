@@ -388,8 +388,8 @@ mod screen {
 
     /// Clicks down a column of the window's client area with the real mouse, `from_right` DIPs inside its right edge,
     /// every `step` DIPs from the top, until `done` holds (asked for up to 400 ms after each click), and no lower than
-    /// `above_bottom` DIPs above its bottom (clear of the countdown's switch, the band and the buttons). Whether `done`
-    /// came to hold. (The pointer's shape cannot be read on the runner, which has no mouse: no scan for the hand.)
+    /// `above_bottom` DIPs above its bottom (clear of the answer buttons). Whether `done` came to hold. (The pointer's
+    /// shape cannot be read on the runner, which has no mouse: no scan for the hand.)
     pub fn click_down_until(
         h: HWND,
         from_right: f32,
@@ -1342,8 +1342,6 @@ fn an_ssh_exe_connection_without_session_bind_asks_for_every_signature() {
     assert_ne!(rules[1], "unbound", "with session-bind, the call's rule");
 }
 
-/// PowerShell for the launcher of Claude Code's PowerShell tool: `pwsh.exe` on `PATH` (PowerShell 7), else Windows
-/// PowerShell.
 /// The full text of a long command line (design `docs/superpowers/specs/2026-12-06-relay-full-command-design.md`): the
 /// window's row under the ssh command holds a button, found by clicking down the column where the rows' buttons are; it
 /// opens the full-text window, owned by the approval window and not in front, its text the whole command line, masked.
@@ -1397,8 +1395,9 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     let h = screen::titled(ASK).expect("the window");
     // the rows' buttons end 14 DIPs (the tree's boxes) or 0 inside the text area, whose right edge is 14 DIPs inside the
     // client area: clicks down that column (a click elsewhere in the window does nothing), past the root's row if it has
-    // one, until the ssh command's full text shows; never as low as the countdown's switch, the band and the buttons
-    let opened = screen::click_down_until(h, 48.0, 10.0, 190.0, || {
+    // one, until the ssh command's full text shows; never as low as the answer buttons (41 DIPs above the bottom). The
+    // language switch below the rows is reached only when the ssh command's row is missing, and the test fails then
+    let opened = screen::click_down_until(h, 48.0, 10.0, 60.0, || {
         screen::full_text().is_some_and(|f| f.1 == "ssh command in full")
     });
     let (popup, _, owner, full) = screen::full_text().filter(|_| opened).unwrap_or_else(|| {
@@ -1434,6 +1433,8 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     assert!(want.starts_with(recorded.trim_end_matches('…')));
 }
 
+/// PowerShell for the launcher of Claude Code's PowerShell tool: `pwsh.exe` on `PATH` (PowerShell 7), else Windows
+/// PowerShell.
 fn powershell(system: &Path) -> PathBuf {
     std::env::var_os("PATH")
         .and_then(|path| {
