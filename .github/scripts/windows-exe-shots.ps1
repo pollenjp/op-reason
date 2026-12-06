@@ -40,6 +40,9 @@
 # opens next to the window (the button found by clicking down the column of the rows' buttons), in Japanese and, in the
 # light mode, in English (docs/superpowers/specs/2026-12-06-relay-full-command-design.md).
 #
+# A call from WSL whose reason op-reason's hook took from the description of a Bash call: the label above the reason
+# says so, in English and in Japanese (docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md, section 7).
+#
 # Every scene runs in Windows' dark app mode (AppsUseLightTheme 0, which op-reason's windows and toasts follow); the
 # window of an op call with references, the relay's windows and its toasts again in the light mode, named `<scene>-light`
 # (docs/superpowers/specs/2026-11-26-modern-window-design.md). The value is put back at the end.
@@ -697,6 +700,14 @@ if ($FakeSsh) {
   Set-AppTheme light
   Show-FullText '23-relay-full-text-en-light' 'en' 'SSH key: allow this call?'
   Set-AppTheme dark
+  # a reason from the description of a Bash call (op-reason --hook claude)
+  $describedCall = [ordered]@{}
+  foreach ($k in $claudeCall.Keys) { $describedCall[$k] = $claudeCall[$k] }
+  $describedCall['reason'] = 'Push the login fix to the review branch'
+  $describedCall['reason_source'] = 'bash-description'
+  Show-Relay '24-relay-claude-description-en' 'per-call' 'en' 'SSH key: allow this call?' $describedCall
+  Show-Relay '24-relay-claude-description-ja' 'per-call' 'ja' `
+    (& $u 'SSH \u306e\u9375: \u3053\u306e\u547c\u3073\u51fa\u3057\u3092\u8a31\u53ef\u3057\u307e\u3059\u304b') $describedCall
 
   # three fetches of other repositories first: the two later calls push two of them out (+2 under the third card)
   # (ForEach-Object runs in this scope: its variables must not take a name of the script's, such as $repo)
