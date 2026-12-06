@@ -117,7 +117,7 @@ allow it in op-reason's window, which shows you as the caller, the command, the 
     still says what it is for; the window labels it "from the Bash tool's description". Write descriptions that say
     what a command is for, and give `OPREASON_SSH_REASON` yourself when you know that a command signs.
   - A command for another machine (`hc exec … -- git push` and other tools the user configured) takes the reason the
-    same way, before the tool's command: the hook passes it on.
+    same way, before the tool's command and as a quoted string (not a variable): the hook passes it on.
   - A command that mentions `OPREASON_SSH_REASON` is left as you wrote it. Do not set `OPREASON_SSH_REASON_SOURCE`:
     it tells the window that the reason came from a description.
 - One answer covers one call: everything one command does (all connections of one `git push`, all hosts of one

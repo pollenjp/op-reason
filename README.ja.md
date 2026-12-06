@@ -308,7 +308,7 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 | `OPREASON_POWERSHELL` | WSL: launcher を起こす `powershell.exe` のコマンド (既定 `powershell.exe`) |
 | `OP_SERVICE_ACCOUNT_TOKEN`、`OP_CONNECT_HOST` と `OP_CONNECT_TOKEN` | service account か Connect: `op` はデスクトップアプリなしで走り (ウィンドウも画面も無し)、token を受け取ります。デスクトップの呼び出しには渡しません |
 | `HERDR_ENV`・`HERDR_WORKSPACE_ID`・`HERDR_PANE_ID` | [herdr](https://herdr.dev/) の中では、ウィンドウに workspace と pane を出します (任意) |
-| `OPREASON_SSH_REASON` | [SSH の中継](#ssh-の鍵-中継) を通す ssh の呼び出しの理由 (Windows の client と、WSL の `op-reason-ssh`) |
+| `OPREASON_SSH_REASON` | [SSH の中継](#ssh-の鍵-中継) を通す ssh の呼び出しの理由 (Windows の client と、WSL の `op-reason-ssh`)。`pct:` で始まる値はパーセント符号化した UTF-8 として読みます ([hook](#claude-code-ssh-の呼び出しごとの理由) が理由を先へ渡す形) |
 | `OPREASON_SSH_REASON_SOURCE` | その理由の出どころ: [hook](#claude-code-ssh-の呼び出しごとの理由) が tool の呼び出しの説明から取ったときに `bash-description` か `powershell-description`。`OPREASON_SSH_REASON` を自分で書いたときは置きません |
 | `OPREASON_HOOK_CONFIG` | hook の `hook.json` のパス ([Claude Code: SSH の呼び出しごとの理由](#claude-code-ssh-の呼び出しごとの理由)) |
 | `OPREASON_SSH_EXE` | WSL: `op-reason-ssh` が起こす `ssh.exe` (既定は `PATH` の `ssh.exe`) |
@@ -503,7 +503,10 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   など) には説明が付きます。
 - **別のマシンへのコマンド。** 別のマシンでコマンドを打つ道具 (hc の `hc exec --on <マシン> -- <コマンド>` など) は、
   向こうでその道具のサービスの子としてコマンドを起こすので、こちらで置いた環境変数は届きません。その道具を `hook.json`
-  (下) に書くと、hook がその道具の受け取り方で、理由と出どころをコマンドラインに足します。
+  (下) に書くと、hook がその道具の受け取り方で、理由と出どころをコマンドラインに足します。理由はパーセント符号化
+  (`pct:Deploy%20the%20site`) で、どの shell にも文字としか読まれない字だけで渡し、向こうの `op-reason-ssh` と中継が戻します
+  (向こうにもこの版以降の op-reason が要ります)。コマンドの中で渡した理由は、引用符で囲んだ文字列なら先へ渡り、変数で作った
+  理由は渡りません。
 
 hook は Claude Code の設定 (`~/.claude/settings.json`) に登録します。shell がコマンドを読まないように exec の形にします:
 
@@ -544,12 +547,13 @@ Windows ではコマンドを `op-reason.exe` にし (`PATH` に無ければフ�
 | `describe` | `true` | 説明から理由を埋める |
 | `require` | `true` | 見える ssh に理由が無ければ止める |
 | `ssh-commands` | `[]` | ssh として数えるプログラムを足す (自作の ssh の包みなど) |
-| `forward` | `[]` | 別のマシンでコマンドを打つ道具。`command`: そのコマンドの始まりの語 (プログラム、続けてそのまま続く語)。`env`: 環境変数 1 つごとに足す引数 (`{name}` と `{value}` を置き換える)。hook は `command` の語の直後に足します。`--` より後ろの語は向こうで打つコマンドで、見える ssh かどうかもそこで見ます |
+| `forward` | `[]` | 別のマシンでコマンドを打つ道具。`command`: そのコマンドの始まりの語 (プログラム、続けてそのまま続く語)。`env`: 環境変数 1 つごとに足す引数 (`{name}` と `{value}` を置き換える。字は英数字と `_ = : . / + - %` だけ)。hook は `command` の語の直後に足します。`--` より後ろの語は向こうで打つコマンドで、見える ssh かどうかもそこで見ます |
 
-この例では、`hc exec --on m -- make deploy` は前に付けた語の後ろで
-`hc exec --env OPREASON_SSH_REASON="${OPREASON_SSH_REASON}" --env OPREASON_SSH_REASON_SOURCE="${OPREASON_SSH_REASON_SOURCE}" --on m -- make deploy`
-として、`OPREASON_SSH_REASON='web1 に修正を出す' hc exec --on m -- git push` は
-`OPREASON_SSH_REASON='web1 に修正を出す' hc exec --env OPREASON_SSH_REASON='web1 に修正を出す' --on m -- git push` として動きます。
+この例では、説明「Deploy the site」の `hc exec --on m -- make deploy` は前に付けた語の後ろで
+`hc exec --env OPREASON_SSH_REASON=pct:Deploy%20the%20site --env OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy`
+として、`OPREASON_SSH_REASON='deploy the fix to web1' hc exec --on m -- git push` は
+`OPREASON_SSH_REASON='deploy the fix to web1' hc exec --env OPREASON_SSH_REASON=pct:deploy%20the%20fix%20to%20web1 --on m -- git push`
+として動きます。
 
 - **呼び出しを許可することはありません。** 許可の判断を付けずに書き換えたコマンドだけを返すので、Claude Code の許可の
   規則とモードは、前に付けた語を含めて、Claude が書いたコマンドと同じように効きます。書き換えたコマンドで、元のコマンド

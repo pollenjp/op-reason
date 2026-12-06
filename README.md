@@ -316,7 +316,7 @@ next call does).
 | `OPREASON_POWERSHELL` | WSL: the `powershell.exe` command for the launcher (default `powershell.exe`) |
 | `OP_SERVICE_ACCOUNT_TOKEN`, `OP_CONNECT_HOST` + `OP_CONNECT_TOKEN` | service account or Connect: `op` runs without the desktop app (no window, no prompt) and gets the token; desktop calls never get these variables |
 | `HERDR_ENV`, `HERDR_WORKSPACE_ID`, `HERDR_PANE_ID` | inside [herdr](https://herdr.dev/), the window shows the workspace and pane (optional) |
-| `OPREASON_SSH_REASON` | the reason of an ssh call through the [SSH relay](#ssh-keys-the-relay) (Windows clients, and `op-reason-ssh` on WSL) |
+| `OPREASON_SSH_REASON` | the reason of an ssh call through the [SSH relay](#ssh-keys-the-relay) (Windows clients, and `op-reason-ssh` on WSL); a value that starts with `pct:` is read as percent-encoded UTF-8 (how [the hook](#claude-code-a-reason-for-each-ssh-call) passes a reason on) |
 | `OPREASON_SSH_REASON_SOURCE` | where that reason came from: `bash-description` or `powershell-description` when [the hook](#claude-code-a-reason-for-each-ssh-call) took it from a tool call's description; unset for a reason given as such |
 | `OPREASON_HOOK_CONFIG` | the path of the hook's `hook.json` ([Claude Code: a reason for each SSH call](#claude-code-a-reason-for-each-ssh-call)) |
 | `OPREASON_SSH_EXE` | WSL: the `ssh.exe` that `op-reason-ssh` runs (default: `ssh.exe` in `PATH`) |
@@ -530,7 +530,10 @@ and PowerShell tools that gives each call a reason
 - **Commands for another machine.** A tool that runs a command on another machine, such as hc's
   `hc exec --on <machine> -- <command>`, starts it there as a child of its own service: a variable set here does not
   travel with it. List such tools in `hook.json` (below), and the hook adds the reason and its source to their command
-  line, in the form each takes.
+  line, in the form each takes. The reason goes percent-encoded (`pct:Deploy%20the%20site`), in characters that no
+  shell reads as more than text, and `op-reason-ssh` and the relay on the other side decode it (op-reason of this
+  version or later there). A reason given in the command goes on when it is a quoted string; one made of variables does
+  not.
 
 Register the hook in Claude Code's settings (`~/.claude/settings.json`), in exec form so that no shell reads the
 command:
@@ -571,12 +574,13 @@ on Windows, or the path in `OPREASON_HOOK_CONFIG`. op-reason reads it on each ca
 | `describe` | `true` | fill the reason from the description |
 | `require` | `true` | deny a command that visibly runs ssh without a reason |
 | `ssh-commands` | `[]` | more programs that count as ssh (wrappers of ssh of your own) |
-| `forward` | `[]` | tools that run a command elsewhere. `command`: the words their commands start with (the program, then the words that follow it exactly); `env`: the arguments to add for each variable, with `{name}` and `{value}`. The hook adds them right after the `command` words. The words after `--` are the command run elsewhere, which counts as a visible ssh as well |
+| `forward` | `[]` | tools that run a command elsewhere. `command`: the words their commands start with (the program, then the words that follow it exactly); `env`: the arguments to add for each variable, with `{name}` and `{value}`, made of letters, digits and `_ = : . / + - %` only. The hook adds them right after the `command` words. The words after `--` are the command run elsewhere, which counts as a visible ssh as well |
 
-With this example, `hc exec --on m -- make deploy` runs, after the words in front, as
-`hc exec --env OPREASON_SSH_REASON="${OPREASON_SSH_REASON}" --env OPREASON_SSH_REASON_SOURCE="${OPREASON_SSH_REASON_SOURCE}" --on m -- make deploy`,
+With this example, `hc exec --on m -- make deploy` with the description "Deploy the site" runs, after the words in
+front, as
+`hc exec --env OPREASON_SSH_REASON=pct:Deploy%20the%20site --env OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy`,
 and `OPREASON_SSH_REASON='deploy the fix to web1' hc exec --on m -- git push` as
-`OPREASON_SSH_REASON='deploy the fix to web1' hc exec --env OPREASON_SSH_REASON='deploy the fix to web1' --on m -- git push`.
+`OPREASON_SSH_REASON='deploy the fix to web1' hc exec --env OPREASON_SSH_REASON=pct:deploy%20the%20fix%20to%20web1 --on m -- git push`.
 
 - **It never approves a call.** It returns the changed command without a permission decision, so Claude Code's
   permission rules and mode apply to it as they would to Claude's own command, the words in front included. If a

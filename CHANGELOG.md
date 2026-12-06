@@ -48,12 +48,14 @@
   `pull`, `fetch`, `clone`, `ls-remote`, ansible, `op-reason-ssh`, also behind wrappers and `bash -c`) without a reason
   is denied, with a message that tells the agent how to give one; quoted text, here-documents, comments and arguments
   do not count. `hook.json` (`forward`, empty by default) names the tools that run a command on another machine and
-  how they take a variable, such as `hc exec --env K=V`, and the hook passes the reason on to them. The hook never
-  approves a call, and does nothing in the `plan` and `dontAsk` permission modes.
+  how they take a variable, such as `hc exec --env K=V`, and the hook passes the reason on to them, percent-encoded
+  (`pct:…`) so that only characters no shell reads as more than text go into the command. The hook never approves a
+  call, and does nothing in the `plan` and `dontAsk` permission modes.
 - **The SSH relay says where a reason came from**: "Reason (from the Bash tool's description)" (or the PowerShell
   tool's) above a reason that the hook took from a description. `op-reason-ssh` carries `OPREASON_SSH_REASON_SOURCE`
   in `OPREASON_SSH_CALL` (`reason_source`, optional: the call stays version 1), `ssh-sign` records have
-  `reason_source`, and `op-reason --log` starts such a reason with "(description)".
+  `reason_source`, and `op-reason --log` starts such a reason with "(description)". `op-reason-ssh` and the relay
+  read a value of `OPREASON_SSH_REASON` that starts with `pct:` as percent-encoded UTF-8.
 - The guide for agents (`op-reason --skill`) says how to give ssh a reason (what for, and where to) and what the hook
   does.
 

@@ -108,9 +108,8 @@ $env:OPREASON_SSH_REASON = '<description>'; $env:OPREASON_SSH_REASON_SOURCE = 'p
   hands the script to PowerShell through an environment variable (UTF-16), so no code page stands between: the
   characters are those of the call. (Windows PowerShell 5.1 reading a BOM-less file in the ANSI code page would turn
   the bytes of some UTF-8 characters into `‘`; the hook never writes a file.)
-- For PowerShell the hook also turns `"` into `'` and drops trailing backslashes: Windows PowerShell 5.1 hands an
-  argument that holds them (`hc exec --env "OPREASON_SSH_REASON=$env:…"`, §6.1) to a program without escaping them, and
-  the argument would split.
+- The words in front come first in the command, outside anything the lexer could misjudge: only their quoting keeps
+  the description a string.
 
 ### 4.3 `OPREASON_SSH_REASON_SOURCE`
 
@@ -155,11 +154,13 @@ directory, `.exe` and case):
 ### 5.2 What does not count
 
 Words that are not run: quoted strings (`echo "ssh host"`, `git commit -m 'fix ssh'`), comments (`# then ssh`),
-here-document bodies (`cat <<'EOF' … ssh … EOF`), arguments (`grep ssh ~/.ssh/config`, `which ssh`, `man ssh`), a
-program name made of expansions (`$SSH host`), case patterns, function names, `[[ … ]]` operands, redirection targets,
-arithmetic, array assignments and extended globs. PowerShell: strings (`'…'`, `"…"`, here-strings, also with the
-typographic quotes), comments (`#`, `<# … #>`), variables and expressions at the start of a statement, keywords
-(`if`, `foreach`, `function`, …) and hash literals.
+here-document bodies (`cat <<'EOF' … ssh … EOF`, the delimiter taken as written: `<<$EOF` ends at `$EOF`), arguments
+(`grep ssh ~/.ssh/config`, `which ssh`, `man ssh`, `command -pv ssh`), a program name made of expansions (`$SSH host`),
+case patterns, function names, the words of `[[ … ]]` (`[[ $c =~ ^(ssh|scp)$ ]]`), redirection targets, arithmetic,
+array assignments and extended globs. PowerShell: strings (`'…'`, `"…"`, here-strings, also with the typographic
+quotes), comments (`#`, `<# … #>`), variables and expressions at the start of a statement, keywords (`if`, `foreach`,
+`function`, …), hash literals (also typed: `[pscustomobject]@{ ssh = 1 }`) and the labels of a `switch`
+(`switch ($p) { ssh { … } }`).
 
 ### 5.3 The parsers
 
@@ -168,13 +169,16 @@ Two small lexers in the core, written for this purpose, not full shells:
 - **Bash** (`hook/sh.rs`): words with their byte spans and whether they are literal (no expansion), operators (`;`,
   `&`, `&&`, `|`, `||`, `|&`, `;;`, `;&`, `;;&`, `(`, `)`, newline), redirections with their targets, comments,
   single, double and `$'…'` quotes, backslashes and line continuations, `$( … )` and process substitutions parsed in
-  place (their words keep spans in the command), backquotes and literal `-c` strings parsed as text of their own,
-  here-documents (several on one line, `<<-`, quoted delimiters) and here-strings, `${ … }`, `$(( … ))` and `(( … ))`,
-  reserved words, `for`/`select` lists, `case` patterns, function definitions, array assignments and extended globs.
+  place (their words keep spans in the command; a subshell's `)` inside them does not end them), backquotes and
+  literal `-c` strings parsed as text of their own, here-documents (several on one line, `<<-`, quoted delimiters, the
+  delimiter as written) and here-strings, `${ … }`, `$(( … ))` and `(( … ))`, `[[ … ]]` (its `(`, `)`, `|`, `&`, `<`
+  and `>` belong to its words), reserved words, `for`/`select` lists, `case` patterns, function definitions, array
+  assignments and extended globs.
 - **PowerShell** (`hook/ps.rs`): statements split at `;`, `|`, `&&`, `||`, newlines, braces and parentheses; the call
   operator `&` and dot-sourcing; strings and here-strings with their escapes (backquote, doubled quotes, the typographic
-  quotes), `$( … )` and `@( … )` parsed in place, comments, line continuations, `@{ … }` skipped, assignments
-  (`$out = git push` runs `git push`), keywords, redirections.
+  quotes), `$( … )` and `@( … )` parsed in place, comments, line continuations, `@{ … }` skipped (also after a type),
+  assignments (`$out = git push` runs `git push`; `$env:NAME = '…'` is kept for §6.1), keywords, `switch` labels,
+  redirections.
 - Anything they cannot follow (an unterminated quote, more nesting than 64) makes the hook skip parts 2 and 3: the
   call is not denied and no `forward` argument is added. Part 1 needs no parsing (the words go in front), so it still
   applies. Each run is linear in the command's length; a test feeds random text to both and expects no panic.
@@ -223,20 +227,37 @@ defaults too, with a line on stderr, which Claude Code shows only in its debug l
 
 ### 6.1 Part 3: what is added
 
-For each command of a `forward` tool that does not already mention `OPREASON_SSH_REASON`:
+For each command of a `forward` tool that does not already mention `OPREASON_SSH_REASON`, the hook writes the `env`
+arguments of each variable right after the `command` words, with the value as a literal:
 
-| The reason | Added (Bash) | Added (PowerShell) |
-| --- | --- | --- |
-| filled by part 1 | `--env OPREASON_SSH_REASON="$OPREASON_SSH_REASON" --env OPREASON_SSH_REASON_SOURCE="$OPREASON_SSH_REASON_SOURCE"` | `--env "OPREASON_SSH_REASON=$env:OPREASON_SSH_REASON" --env "OPREASON_SSH_REASON_SOURCE=$env:OPREASON_SSH_REASON_SOURCE"` |
-| given in a prefix assignment of that command (`OPREASON_SSH_REASON='…' hc exec …`) | the assignment's value as written: `--env OPREASON_SSH_REASON='…'` | — |
-| given otherwise (an `export` or `$env:` earlier in the command) | `--env OPREASON_SSH_REASON="$OPREASON_SSH_REASON"` | `--env "OPREASON_SSH_REASON=$env:OPREASON_SSH_REASON"` |
-| none | nothing | nothing |
+| The reason | The values (same in Bash and PowerShell) |
+| --- | --- |
+| filled by part 1 | `OPREASON_SSH_REASON=pct:<the description, percent-encoded>`, `OPREASON_SSH_REASON_SOURCE=bash-description` (or `powershell-description`) |
+| a literal string assigned in the command: in front of the tool's command (`OPREASON_SSH_REASON='…' hc exec …`, `env OPREASON_SSH_REASON=… hc …`), or before it (`export OPREASON_SSH_REASON='…';`, an assignment alone, `$env:OPREASON_SSH_REASON = '…';`) | `OPREASON_SSH_REASON=pct:<that string, percent-encoded>` (no source: a reason given as such) |
+| anything else: an expansion (`OPREASON_SSH_REASON="$R"`), an append, `unset`, a mention without an assignment | nothing |
 
-- The values are references, expanded by the shell when the command runs: the description is written once.
-- A prefix assignment applies to the command's environment, not to the expansion of its own arguments, so its value is
-  copied as written (quotes and expansions included) instead of referred to.
+With the README's example, `hc exec --on m -- make deploy` with the description "Deploy the site" becomes, after the
+words in front, `hc exec --env OPREASON_SSH_REASON=pct:Deploy%20the%20site --env
+OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy`.
+
+- **Only inert text is written into the command.** `pct:` and percent-encoded UTF-8 keep letters, digits, `_`, `.` and
+  `-` and write every other byte as `%XX`; the `env` arguments of `hook.json` may hold only letters, digits and
+  `_ = : . / + - %` (not starting with `=`, not `--%`), and an entry that holds anything else is skipped. None of these
+  characters means anything to bash, zsh or PowerShell, inside quotes, here-documents or out. So when the lexer
+  misjudges a place (a review found two such shapes before this was written: a subshell inside `$( … )`, a
+  here-document ended by `$EOF`; both are fixed and tested), what lands there is text, never code: the description
+  cannot run. References to the variables (`"${OPREASON_SSH_REASON}"`) would expand there.
+- References would also be wrong in another way: a prefix assignment applies to the command's environment, not to the
+  expansion of its own arguments, so `OPREASON_SSH_REASON='…' hc exec --env OPREASON_SSH_REASON="$OPREASON_SSH_REASON"`
+  passes an empty value. A reason that is not a literal is not passed on (the other machine shows "no reason given",
+  as before), rather than passed on empty.
+- The other machine decodes it: `op-reason-ssh` and the relay take a value of `OPREASON_SSH_REASON` that starts with
+  `pct:` as percent-encoded UTF-8 (a value that does not decode stays as it is). That needs op-reason of this version
+  or later on the other machine.
 - Only words that the shell parses as words of the command get arguments: not words inside a `-c` string, `eval` or
   backquotes.
+- Percent-encoding also keeps Windows PowerShell 5.1 from splitting the argument: it passes an argument with `"` or a
+  trailing `\` to a program without escaping them.
 
 ## 7. The window, the records, `op-reason-log`
 
@@ -252,6 +273,8 @@ For each command of a `forward` tool that does not already mention `OPREASON_SSH
 - It does not make the reason true. The description is what the agent wrote about the command, and the agent can write
   any reason. As elsewhere in op-reason, the window shows facts and claims, not proofs.
 - It does not see ssh hidden in a script, an alias or a function (part 1 fills those), nor a command built at run time.
+- A reason passed on to another machine reads well there only with op-reason of this version or later (§6.1); an
+  older one shows the encoded text.
 - A Windows command that runs Linux commands through `wsl.exe` does not pass the variables into WSL (that takes
   `WSLENV`); `hc exec` and tools like it are the way part 3 covers.
 - Another hook that also returns `updatedInput` for the same call: Claude Code does not say which one wins. Use one hook
@@ -285,9 +308,12 @@ a failed hook from blocking the call on a Windows without Git Bash.
 ## 10. Tests
 
 - Core unit tests: the Bash and PowerShell lexers (spans, literals, nesting, here-documents, every false positive of
-  §5.2), the detection of §5.1, quoting, the rewrite, `forward`, the configuration, the JSON in and out, random input.
+  §5.2), the detection of §5.1, quoting, the rewrite, `forward` (inert values, literals only, and what is added after
+  the words in front is inert for the shapes the review found), the configuration, the JSON in and out, random input.
 - Black-box tests (`tests/hook.test.sh`): the WSL executable on JSON calls; the rewritten commands run in bash and in
-  pwsh, and the variables they see compared with the descriptions; `op-reason-ssh` carries `reason_source`.
+  pwsh, and the variables they see compared with the descriptions; a fake `hc` gets the encoded reason; a description
+  full of command substitutions, with the shapes the review found, runs nothing in bash. `op-reason-ssh` carries
+  `reason_source` and decodes `pct:`.
 - The relay (Windows CI): a WSL call with `reason_source` and a Windows client with `OPREASON_SSH_REASON_SOURCE` are
   recorded with it; the window's label in both languages (portable test).
 - By hand: [manual-verification.md](../../manual-verification.md), S47–S52 (the labels, a denial and the second run,

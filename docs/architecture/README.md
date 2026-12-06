@@ -311,9 +311,9 @@ built that way (§2 of the same design).
 The WSL executable under the name `op-reason-ssh` walks `/proc` from itself (stat and cmdline; a parent that started
 after its child ends the chain), applies the same rules to find the root (`claude`, an interactive shell, the parent),
 collects the caller as the wrapper does (Claude Code, `CLAUDE_CODE_SESSION_ID`, herdr's workspace with its label within
-a second, the place), `WSL_DISTRO_NAME`, `OPREASON_SSH_REASON` (normalized) and, with a reason,
-`OPREASON_SSH_REASON_SOURCE` (as `reason_source`, at most 50 characters), and puts them first on `ssh.exe`'s command
-line as `-o#OPREASON_SSH_CALL=<base64 of the ASCII JSON>`, an option that every OpenSSH skips as a comment
+a second, the place), `WSL_DISTRO_NAME`, `OPREASON_SSH_REASON` (a `pct:` value decoded, then normalized) and, with a
+reason, `OPREASON_SSH_REASON_SOURCE` (as `reason_source`, at most 50 characters), and puts them first on `ssh.exe`'s
+command line as `-o#OPREASON_SSH_CALL=<base64 of the ASCII JSON>`, an option that every OpenSSH skips as a comment
 (the JSON is at most 24,000 characters, and short enough that the command line stays within 32,000: the root's masked
 command line whole as far as it fits, with its length `cmd_chars`; then the command lines, the reason and the directory
 are cut shorter until it fits; with no room at all it is left out; version 1). Then it `exec`s `ssh.exe`
@@ -341,8 +341,10 @@ It reads the call (JSON, at most 4 MiB) on stdin and `hook.json` (`OPREASON_HOOK
 3. otherwise writes `updatedInput` (every field of the call, the command changed), without a permission decision, when
    it fills the reason from the description (`export OPREASON_SSH_REASON='…' OPREASON_SSH_REASON_SOURCE=bash-description;`
    or `$env:` assignments in front; quoted for that shell) or adds the reason to the command of a `forward` tool (its
-   `env` arguments right after its `command` words: references to the variables, or the literal value of a prefix
-   assignment of that command).
+   `env` arguments right after its `command` words). That reason is the description, or a literal string the command
+   assigns (in front of the tool, or earlier), written as `pct:` and percent-encoded UTF-8: only characters that no
+   shell reads as more than text go into the command, so that a place the lexer misjudged gets text, never code. A
+   reason that is not a literal is not passed on.
 
 A command that the lexer cannot follow is not denied and gets no `forward` arguments; the reason in front still
 applies. The hook exits 0, or 1 for a wrong option (never 2). The relay shows `reason_source` in the label above the
