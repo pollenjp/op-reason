@@ -12,13 +12,15 @@
 //! Both windows list the references the call reads after the command line, and link those whose vault and item are
 //! IDs to the 1Password app ([`RefLines`]; design `2026-11-17-refs-in-window-design.md` §4 and §5).
 
+use op_reason_core::batch::Effect;
 use op_reason_core::contract::{Facts, Notify, Refs};
+use op_reason_core::invisible;
 use op_reason_core::lang::Lang;
 use op_reason_core::refs;
 use serde_json::{Value, json};
 
 use crate::account;
-use crate::look::{self, Band, Chip, ChipKind, Icon, Reason, Sketch, View};
+use crate::look::{self, Band, Chip, ChipKind, Icon, Reason, Sketch, Step, StepState, Steps, View};
 
 /// The texts of one window and its toast (the launcher's status `ui`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +85,23 @@ impl Texts {
                 "hint": r.hint,
             });
         }
+        if let Some(steps) = &self.view.steps {
+            ui["steps"] = json!({
+                "label": steps.label,
+                "items": steps.items.iter().map(|s| json!({
+                    "reason": s.reason,
+                    "command": s.code,
+                    "pill": s.pill.as_ref().map(|(word, _)| word),
+                    "state": match s.state {
+                        StepState::Waiting => "waiting",
+                        StepState::Running => "running",
+                        StepState::Done => "done",
+                        StepState::Failed => "failed",
+                        StepState::NotRun => "not-run",
+                    },
+                })).collect::<Vec<_>>(),
+            });
+        }
         ui
     }
 }
@@ -100,6 +119,19 @@ impl Both {
         Both {
             en: build(f, Lang::En, account),
             ja: build(f, Lang::Ja, account),
+        }
+    }
+
+    /// [`build_batch`] in English and in Japanese.
+    pub fn build_batch(
+        f: &Facts,
+        steps: &[BatchStep],
+        states: &[StepState],
+        account: Option<&str>,
+    ) -> Both {
+        Both {
+            en: build_batch(f, steps, states, Lang::En, account),
+            ja: build_batch(f, steps, states, Lang::Ja, account),
         }
     }
 
@@ -287,6 +319,108 @@ pub fn words(lang: Lang) -> &'static Words {
     }
 }
 
+/// The words of a batch's window (design `2026-12-06-batch-approval-design.md` §3.3). Only `op-reason.exe` draws a
+/// batch: the launcher runs one call at a time, so these are not in its table.
+#[derive(Debug)]
+pub struct BatchWords {
+    /// `{0}`: the number of calls.
+    pub subtitle: &'static str,
+    pub label: &'static str,
+    pub deletes: &'static str,
+    pub changes: &'static str,
+    /// The command line of the status `ui` and of the toast: `{0}` the first command, `{1}` the number of the others.
+    pub more: &'static str,
+}
+
+pub const BATCH_EN: BatchWords = BatchWords {
+    subtitle: "op-reason · {0} calls with one approval",
+    label: "Calls, run in this order (stops at the first that fails)",
+    deletes: "deletes",
+    changes: "changes",
+    more: "{0} (+{1} more)",
+};
+
+pub const BATCH_JA: BatchWords = BatchWords {
+    subtitle: "op-reason · {0} 件を 1 回の承認で",
+    label: "呼び出し (この順に打ち、失敗したらそこで止めます)",
+    deletes: "削除",
+    changes: "書き換え",
+    more: "{0} (ほか {1} 件)",
+};
+
+pub fn batch_words(lang: Lang) -> &'static BatchWords {
+    match lang {
+        Lang::En => &BATCH_EN,
+        Lang::Ja => &BATCH_JA,
+    }
+}
+
+/// One call of a batch, as the window lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchStep {
+    /// The call's own reason, when it gave one (the batch's reason is the window's).
+    pub reason: Option<String>,
+    /// The masked command.
+    pub command: String,
+    pub effect: Effect,
+}
+
+/// The texts of a batch's window: those of one call built from the batch's facts (its reason, its first command), with
+/// the calls listed in the place of the command (design `2026-12-06-batch-approval-design.md` §3.3). `states` gives
+/// each call's state (missing ones are waiting). As in [`build`], what the window and the toast show is made visible
+/// first ([`Facts::shown`], and the calls' reasons and commands as one line each): `<U+202E>` in place of a character
+/// that changes the direction of text.
+pub fn build_batch(
+    f: &Facts,
+    steps: &[BatchStep],
+    states: &[StepState],
+    lang: Lang,
+    account: Option<&str>,
+) -> Texts {
+    let b = batch_words(lang);
+    let mut t = build(f, lang, account);
+    let f = &f.shown();
+    let n = steps.len().to_string();
+    let first = steps
+        .first()
+        .map(|s| invisible::line(&s.command))
+        .unwrap_or_default();
+    let command = if steps.len() > 1 {
+        fill(b.more, &[&first, &(steps.len() - 1).to_string()])
+    } else {
+        first
+    };
+    let table = table(lang);
+    for (label, value) in t.lines.iter_mut() {
+        if *label == table.command {
+            *value = command.clone();
+        }
+    }
+    if let Some(last) = t.toast.last_mut() {
+        let short = caller_short(Some(f), lang);
+        *last = format!("{short} · {}", clip_utf16(&command, 80));
+    }
+    t.view.subtitle = fill(b.subtitle, &[&n]);
+    t.view.steps = Some(Steps {
+        label: b.label.to_owned(),
+        items: steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| Step {
+                reason: s.reason.as_deref().map(invisible::line),
+                code: invisible::line(&s.command),
+                pill: match s.effect {
+                    Effect::Delete => Some((b.deletes.to_owned(), true)),
+                    Effect::Change => Some((b.changes.to_owned(), false)),
+                    Effect::Read => None,
+                },
+                state: states.get(i).copied().unwrap_or(StepState::Waiting),
+            })
+            .collect(),
+    });
+    t
+}
+
 /// The launcher's `Get-Clip`: text longer than `n` UTF-16 units is cut (never inside a surrogate pair) and gets `…`.
 pub fn clip_utf16(s: &str, n: usize) -> String {
     let units: Vec<u16> = s.encode_utf16().collect();
@@ -461,6 +595,7 @@ fn view(f: &Facts, lang: Lang) -> View {
         code_note: None,
         tree: None,
         tree_short: None,
+        steps: None,
         facts: Vec::new(),
         wholes: Vec::new(),
         notes,
@@ -774,6 +909,132 @@ mod tests {
         assert!(t.lines[5].1.contains("理由「why」"));
         assert_eq!(t.toast[1].chars().count(), "理由: ".chars().count() + 101);
         assert_eq!(t.toast[2], "Claude Code · op vault list");
+    }
+
+    fn batch_steps() -> Vec<BatchStep> {
+        vec![
+            BatchStep {
+                reason: None,
+                command: "op read op://Private/api/token".into(),
+                effect: Effect::Read,
+            },
+            BatchStep {
+                reason: Some("書き換える".into()),
+                command: "op item edit x a=b".into(),
+                effect: Effect::Change,
+            },
+            BatchStep {
+                reason: Some("delete the older copy".into()),
+                command: "op item delete y".into(),
+                effect: Effect::Delete,
+            },
+        ]
+    }
+
+    #[test]
+    fn a_batch_lists_its_calls_in_the_place_of_the_command() {
+        let mut f = facts();
+        f.notes.clear();
+        f.reason = "clean up the duplicate tokens".into();
+        f.command = "op read op://Private/api/token".into();
+        let states = [StepState::Done, StepState::Running];
+        let t = build_batch(&f, &batch_steps(), &states, Lang::En, None);
+        assert_eq!(t.view.subtitle, "op-reason · 3 calls with one approval");
+        assert_eq!(
+            t.view.reason,
+            Reason::Given("clean up the duplicate tokens".into())
+        );
+        let steps = t.view.steps.as_ref().expect("the list");
+        assert_eq!(
+            steps.label,
+            "Calls, run in this order (stops at the first that fails)"
+        );
+        let pills: Vec<Option<(String, bool)>> =
+            steps.items.iter().map(|s| s.pill.clone()).collect();
+        assert_eq!(
+            pills,
+            [
+                None,
+                Some(("changes".into(), false)),
+                Some(("deletes".into(), true))
+            ]
+        );
+        let got: Vec<StepState> = steps.items.iter().map(|s| s.state).collect();
+        assert_eq!(
+            got,
+            [StepState::Done, StepState::Running, StepState::Waiting],
+            "a call without a state waits"
+        );
+        assert_eq!(steps.items[0].reason, None);
+        assert_eq!(steps.items[2].code, "op item delete y");
+        assert_eq!(
+            t.lines[4],
+            (
+                "Command".into(),
+                "op read op://Private/api/token (+2 more)".into()
+            )
+        );
+        assert_eq!(
+            t.toast[2],
+            "Claude Code · op read op://Private/api/token (+2 more)"
+        );
+        let ui = t.json();
+        assert_eq!(ui["steps"]["items"][1]["pill"], "changes");
+        assert_eq!(ui["steps"]["items"][0]["state"], "done");
+        assert_eq!(ui["steps"]["items"][2]["state"], "waiting");
+        let ja = build_batch(&f, &batch_steps(), &[], Lang::Ja, None);
+        assert_eq!(ja.view.subtitle, "op-reason · 3 件を 1 回の承認で");
+        assert_eq!(
+            ja.view.steps.as_ref().unwrap().items[2].pill,
+            Some(("削除".into(), true))
+        );
+        assert_eq!(ja.lines[4].1, "op read op://Private/api/token (ほか 2 件)");
+        let one = build_batch(&f, &batch_steps()[..1], &[], Lang::En, None);
+        assert_eq!(one.lines[4].1, "op read op://Private/api/token");
+        assert!(build(&f, Lang::En, None).view.steps.is_none());
+        assert!(build(&f, Lang::En, None).json().get("steps").is_none());
+    }
+
+    #[test]
+    fn a_batch_shows_the_characters_that_hide_text() {
+        let mut f = facts();
+        f.notes.clear();
+        f.caller = FactsCaller {
+            kind: "human".into(),
+            ..FactsCaller::default()
+        };
+        f.herdr = Some(Herdr {
+            workspace: "w".into(),
+            label: "l\u{202E}ab".into(),
+            pane: "1".into(),
+        });
+        let steps = vec![
+            BatchStep {
+                reason: None,
+                command: "op read op://v/i/\u{202E}txt.exe".into(),
+                effect: Effect::Read,
+            },
+            BatchStep {
+                reason: Some("rename \u{200B}it".into()),
+                command: "op item edit x".into(),
+                effect: Effect::Change,
+            },
+        ];
+        let t = build_batch(&f, &steps, &[], Lang::En, None);
+        let items = &t.view.steps.as_ref().unwrap().items;
+        assert_eq!(items[0].code, "op read op://v/i/<U+202E>txt.exe");
+        assert_eq!(items[1].reason.as_deref(), Some("rename <U+200B>it"));
+        let command = t.lines.iter().find(|(label, _)| label == "Command");
+        assert_eq!(
+            command.map(|(_, v)| v.as_str()),
+            Some("op read op://v/i/<U+202E>txt.exe (+1 more)")
+        );
+        let toast = t.toast.last().unwrap();
+        assert!(
+            toast.contains("l<U+202E>ab") && toast.contains("<U+202E>txt.exe"),
+            "{toast}"
+        );
+        assert!(!t.json().to_string().contains('\u{202E}'));
     }
 
     #[test]

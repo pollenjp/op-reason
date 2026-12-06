@@ -235,6 +235,42 @@ pub fn whole_place(owner: Rect, work: Rect, k: f32) -> Rect {
     }
 }
 
+/// Where a call of a batch is (design `2026-12-06-batch-approval-design.md` §3.3): its number's badge shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    /// Not started yet: the number, outlined.
+    Waiting,
+    /// Running: the number on the accent color.
+    Running,
+    /// Ended with 0: a check.
+    Done,
+    /// Ended otherwise: a cross.
+    Failed,
+    /// Not run (an earlier call failed, or the batch was stopped): a dash, the texts in the tertiary color.
+    NotRun,
+}
+
+/// One call of a batch in the window's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// The call's own reason, when it gave one.
+    pub reason: Option<String>,
+    /// The command in its box ([`color_words`]).
+    pub code: String,
+    /// What it does, in a pill: the word, and whether it deletes (the critical color) rather than changes (the caution
+    /// color). None for a read.
+    pub pill: Option<(String, bool)>,
+    pub state: StepState,
+}
+
+/// The calls of a batch, drawn in the place of the command section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Steps {
+    /// Above the list, in the place of the command section's label.
+    pub label: String,
+    pub items: Vec<Step>,
+}
+
 /// The most processes between the root and the client that a tree shows one per row (design
 /// `2026-11-27-relay-process-tree-design.md` §3.3).
 pub const BETWEEN_SHOWN: usize = 4;
@@ -277,6 +313,9 @@ pub struct View {
     /// The same tree with the processes between the root and the client in one row, for a window taller than its
     /// screen (design `2026-11-27-relay-process-tree-design.md` §3.6); `None` when there are fewer than two.
     pub tree_short: Option<Tree>,
+    /// A batch: its calls, drawn in the place of the command section (design `2026-12-06-batch-approval-design.md`
+    /// §3.3).
+    pub steps: Option<Steps>,
     pub facts: Vec<Fact>,
     /// The relay: the command lines that the window may show in part, the root's first (design
     /// `2026-12-06-relay-full-command-design.md` §3).

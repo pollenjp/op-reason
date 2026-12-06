@@ -35,8 +35,8 @@ const COMPLETION_FISH: &str = include_str!("../../../../completions/op.fish");
 const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(250);
 /// Exit codes when interrupted (the WSL numbers for SIGINT and SIGHUP).
-const EXIT_INTERRUPTED: i32 = 130;
-const EXIT_CONSOLE_CLOSED: i32 = 129;
+pub(super) const EXIT_INTERRUPTED: i32 = 130;
+pub(super) const EXIT_CONSOLE_CLOSED: i32 = 129;
 
 fn env_nonempty(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
@@ -46,7 +46,7 @@ fn out(text: &str) {
     let _ = std::io::stdout().lock().write_all(text.as_bytes());
 }
 
-fn say(lines: &[String]) {
+pub(super) fn say(lines: &[String]) {
     let mut err = std::io::stderr().lock();
     for l in lines {
         let _ = writeln!(err, "{}{l}", messages::PREFIX);
@@ -93,7 +93,7 @@ pub(super) fn account_for(facts: &Facts) -> Option<String> {
 }
 
 /// Keeps the account whoami reported at the end of a call; quiet when it cannot.
-fn remember_account(seen: Option<Account>) {
+pub(super) fn remember_account(seen: Option<Account>) {
     if let (Some(seen), Some(file)) = (seen, account_file()) {
         let _ = account::remember(&file, &seen);
     }
@@ -167,6 +167,7 @@ pub fn run() -> i32 {
         Plan::Log(rest) => return log_viewer(&rest, lang),
         Plan::Settings(rest) => return super::settings::run(&rest, lang),
         Plan::Hook(rest) => return hook(&rest, lang),
+        Plan::Batch(file) => return super::batch::entry(lang, file),
         Plan::Refuse(refusal) => {
             let line = match refusal {
                 Refusal::EmptyReason => messages::empty_reason(lang),
@@ -217,22 +218,22 @@ fn log_viewer(argv: &[OsString], lang: Lang) -> i32 {
 }
 
 /// Everything known about the call before it runs.
-struct Ctx {
-    lang: Lang,
-    state_dir: Option<PathBuf>,
-    id: String,
-    session: Option<String>,
-    caller: Caller,
-    facts_caller: FactsCaller,
-    is_claude: bool,
-    reason: String,
-    masked: Vec<String>,
-    display: String,
-    place: Place,
+pub(super) struct Ctx {
+    pub(super) lang: Lang,
+    pub(super) state_dir: Option<PathBuf>,
+    pub(super) id: String,
+    pub(super) session: Option<String>,
+    pub(super) caller: Caller,
+    pub(super) facts_caller: FactsCaller,
+    pub(super) is_claude: bool,
+    pub(super) reason: String,
+    pub(super) masked: Vec<String>,
+    pub(super) display: String,
+    pub(super) place: Place,
 }
 
 impl Ctx {
-    fn collect(lang: Lang, parsed: &Parsed) -> Ctx {
+    pub(super) fn collect(lang: Lang, parsed: &Parsed) -> Ctx {
         let masked = args::mask(&parsed.op_args_text());
         let display = args::display(&masked);
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -313,7 +314,7 @@ impl Ctx {
     }
 
     /// Writes `refused`, prints the lines (after the short usage when `usage`) and returns the exit code.
-    fn refuse(&self, why: &str, code: i32, usage: bool, lines: &[String]) -> i32 {
+    pub(super) fn refuse(&self, why: &str, code: i32, usage: bool, lines: &[String]) -> i32 {
         let now = time::now();
         self.append(log::line(&log::Refused {
             v: 1,
@@ -575,7 +576,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
 /// Waits for op.exe. `tick` runs every 250 ms (and the message queue is served when `with_messages`).
 /// After Ctrl+C, op.exe gets two seconds to exit by itself, then it and what it started are terminated. When it ends by
 /// itself, what it left running is released from the job. Returns op's exit code.
-fn wait_op(running: &mut Running, with_messages: bool, mut tick: impl FnMut()) -> i32 {
+pub(super) fn wait_op(running: &mut Running, with_messages: bool, mut tick: impl FnMut()) -> i32 {
     let handle = HANDLE(running.child.as_raw_handle());
     let mut interrupted_at: Option<Instant> = None;
     let mut last_tick = Instant::now();
@@ -664,32 +665,15 @@ pub(super) fn run_desktop(
     let me = std::env::current_exe().ok();
     let own = std::process::id();
     let mut others = procs::count_named(&image, &[own], me.as_deref()) as i64;
-    let win = match texts.map(|t| window::Window::create(t, lang, others > 0, Box::new(remember))) {
+    let win = match texts {
         None => {
             o.window = Some("skipped".to_owned());
             None
         }
-        Some(Ok(w)) => {
-            w.show();
-            // The first frame is drawn while the queue is served; `shown` means it was presented.
-            let t0 = Instant::now();
-            loop {
-                window::pump();
-                if w.painted() || t0.elapsed() >= Duration::from_millis(500) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            o.window = Some(if w.painted() {
-                "shown".to_owned()
-            } else {
-                "failed: the window was not painted".to_owned()
-            });
-            Some(w)
-        }
-        Some(Err(e)) => {
-            o.window = Some(format!("failed: {}", opexe::short(&e.message(), 120)));
-            None
+        Some(t) => {
+            let (w, shown) = show_window(t, lang, others > 0);
+            o.window = Some(shown);
+            w
         }
     };
     let mut pending = texts.map(|t| toast::start_for_window(t.get(lang).toast.clone()));
@@ -745,8 +729,38 @@ pub(super) fn run_desktop(
     code
 }
 
+/// Creates and shows the window, and waits up to half a second for its first frame: the window, and the record's
+/// `window` field (`shown`, or why not).
+pub(super) fn show_window(
+    t: &ui::Both,
+    lang: Lang,
+    others: bool,
+) -> (Option<window::Window>, String) {
+    match window::Window::create(t, lang, others, Box::new(remember)) {
+        Ok(w) => {
+            w.show();
+            // The first frame is drawn while the queue is served; `shown` means it was presented.
+            let t0 = Instant::now();
+            loop {
+                window::pump();
+                if w.painted() || t0.elapsed() >= Duration::from_millis(500) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let shown = if w.painted() {
+                "shown".to_owned()
+            } else {
+                "failed: the window was not painted".to_owned()
+            };
+            (Some(w), shown)
+        }
+        Err(e) => (None, format!("failed: {}", opexe::short(&e.message(), 120))),
+    }
+}
+
 /// Closes the window, and its notification with it; a notification without a window stays.
-fn close_window(win: Option<window::Window>, pending: &mut Option<toast::Pending>) {
+pub(super) fn close_window(win: Option<window::Window>, pending: &mut Option<toast::Pending>) {
     let shown = win.is_some();
     drop(win);
     if shown && let Some(p) = pending.as_mut() {

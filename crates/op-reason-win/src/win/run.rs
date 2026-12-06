@@ -12,15 +12,17 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use op_reason_core::args::Mode;
-use op_reason_core::contract::{self, Payload};
+use op_reason_core::batch as core_batch;
+use op_reason_core::contract::{self, CallStatus, Payload};
 use op_reason_core::lang::Lang;
 use op_reason_core::result::{self, StderrMatch};
 use op_reason_core::{messages, settings, stdin, time};
 
 use super::app::{self, How, Outcome};
-use super::{console, holder, mutex, opexe, toast};
+use super::{batch, console, holder, mutex, opexe, toast};
+use crate::look::StepState;
 use crate::payload::{self, Status};
-use crate::ui;
+use crate::ui::{self, BatchStep};
 
 const EXIT_INTERRUPTED: i32 = 130;
 
@@ -96,6 +98,9 @@ pub fn run() -> i32 {
     if p.mode == "notify" {
         return notify(&p, lang, &out);
     }
+    if p.mode == "batch" {
+        return run_batch(&p, lang, &out);
+    }
     call(&p, lang, &out)
 }
 
@@ -123,6 +128,139 @@ fn holder_reason_command(p: &Payload) -> (String, String) {
         _ => "(no reason: help)".to_owned(),
     };
     (reason, command)
+}
+
+/// Takes the mutex unless the payload skipped the lock, writing the holder file: the guard (`None` without the mutex),
+/// or the exit code of a time-out or Ctrl+C, after writing the status.
+fn lock(p: &Payload, lang: Lang, out: &Out, st: &mut Status) -> Result<Option<mutex::Held>, i32> {
+    if p.lock == "skipped" {
+        return Ok(None);
+    }
+    let state_dir = app::state_dir();
+    let wait = p.lock_wait;
+    match mutex::acquire(
+        contract::MUTEX_NAME,
+        Duration::from_secs(wait),
+        Duration::from_secs(1),
+        || say(&messages::lock_waiting(lang, wait)),
+        console::interrupted,
+    ) {
+        Ok(mutex::Acquired::Held(h)) => {
+            st.lock = "held".into();
+            if let Some(dir) = &state_dir {
+                let (reason, command) = holder_reason_command(p);
+                holder::write(
+                    dir,
+                    &time::now().hms,
+                    &ui::caller_short(p.facts.as_ref(), lang),
+                    &reason,
+                    &command,
+                );
+            }
+            Ok(Some(h))
+        }
+        Ok(mutex::Acquired::TimedOut) => {
+            st.error = "lock-timeout".into();
+            st.lock = "timeout".into();
+            st.holder = Some(holder::describe(state_dir.as_deref(), lang));
+            out.write(st);
+            Err(contract::EXIT_LOCK_TIMEOUT)
+        }
+        Ok(mutex::Acquired::Interrupted) => {
+            st.error = "interrupted".into();
+            out.write(st);
+            Err(EXIT_INTERRUPTED)
+        }
+        // The mutex could not be used at all: run without it rather than not at all (as the entry face does).
+        Err(_) => {
+            st.lock = "failed".into();
+            Ok(None)
+        }
+    }
+}
+
+/// `batch`: every call in order under one approval, the status written as each call starts and ends (design
+/// `2026-12-06-batch-approval-design.md` §3.4). The WSL binary writes the records from it.
+fn run_batch(p: &Payload, lang: Lang, out: &Out) -> i32 {
+    let mut st = Status::default();
+    let calls = match payload::batch_args(p) {
+        Ok(c) => c,
+        Err(e) => return out.fail(st, e, 1),
+    };
+    let steps: Vec<BatchStep> = p
+        .calls
+        .iter()
+        .zip(&calls)
+        .map(|(c, args)| BatchStep {
+            reason: c.own.then(|| c.reason.clone()),
+            command: c.command.clone(),
+            effect: core_batch::effect(
+                &args
+                    .iter()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            ),
+        })
+        .collect();
+    let facts = p.facts.clone().unwrap_or_default();
+    let account = app::account_for(&facts);
+    st.ui = Some(ui::build_batch(&facts, &steps, &[], lang, account.as_deref()).json());
+    let close = p.lock != "skipped";
+    let held = match lock(p, lang, out, &mut st) {
+        Ok(h) => h,
+        Err(code) => return code,
+    };
+    let op = PathBuf::from(p.op.clone().unwrap_or_default());
+    let code = if op.as_os_str().is_empty() || !op.is_file() {
+        let error = format!("op.exe not found: {}", op.display());
+        say(&error);
+        st.error = error;
+        contract::EXIT_MISSING
+    } else {
+        let commands: Vec<String> = p.calls.iter().map(|c| c.command.clone()).collect();
+        let texts = |states: &[StepState]| {
+            ui::Both::build_batch(&facts, &steps, states, account.as_deref())
+        };
+        let mut so_far: Vec<CallStatus> = Vec::new();
+        let done = {
+            let st = &mut st;
+            batch::run_steps(
+                &op,
+                &calls,
+                &commands,
+                &texts,
+                lang,
+                opexe::Env::AsIs,
+                close,
+                &mut |i, cs| {
+                    so_far.truncate(i);
+                    so_far.push(cs.clone());
+                    st.started = true;
+                    st.calls = Some(so_far.clone());
+                    out.write(st);
+                },
+            )
+        };
+        st.started = done.calls.iter().any(|c| c.started);
+        st.exit = st.started.then_some(done.code);
+        if done.interrupted {
+            st.error = "interrupted".into();
+        }
+        st.window = done.window;
+        st.toast = done.toast;
+        st.others = done.others;
+        st.signout = done.signout;
+        st.calls = Some(done.calls.into_iter().filter(|c| c.started).collect());
+        done.code
+    };
+    if held.is_some()
+        && let Some(dir) = &app::state_dir()
+    {
+        holder::remove(dir);
+    }
+    drop(held);
+    out.write(&st);
+    code
 }
 
 /// `desktop`, `help` and `service`.

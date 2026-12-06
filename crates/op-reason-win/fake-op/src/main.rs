@@ -7,8 +7,10 @@
 //!   separated by NUL.
 //! - `whoami`: prints `FAKE_WHOAMI_OUT` (when set) and exits with `FAKE_WHOAMI_RC` (default 1, "not signed in").
 //! - `signout`: prints `SIGNOUT-OUT` and `SIGNOUT-ERR`, exits 0.
-//! - anything else: copies stdin to stdout, sleeps `FAKE_SLEEP_MS`, prints `FAKE_STDERR` (default
-//!   `FAKE-ERR 日本語`) to stderr and exits with `FAKE_RC` (default 0).
+//! - anything else: copies stdin to stdout, prints `out <arguments>` when `FAKE_ECHO_ARGS` is set, sleeps
+//!   `FAKE_SLEEP_MS`, prints `FAKE_STDERR` (default `FAKE-ERR 日本語`) to stderr and exits with `FAKE_RC` (default 0).
+//!   When one of its arguments is `FAKE_FAIL_ARG` (a call of a batch), it prints `FAKE_FAIL_STDERR` (default the same)
+//!   and exits with `FAKE_FAIL_RC` (default 1) instead.
 //! - `--opened <file> <url>` (not op's: the tests register it as the handler of `onepassword:` URLs): appends the URL
 //!   and a newline to the file, records no call and exits 0.
 
@@ -139,13 +141,33 @@ fn main() {
     let _ = io::stdin().lock().read_to_end(&mut input);
     let mut out = io::stdout().lock();
     let _ = out.write_all(&input);
+    if var("FAKE_ECHO_ARGS").is_some() {
+        let words: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let _ = writeln!(out, "out {}", words.join(" "));
+    }
     let _ = out.flush();
     if let Some(ms) = var("FAKE_SLEEP_MS").and_then(|v| v.parse().ok()) {
         std::thread::sleep(Duration::from_millis(ms));
     }
+    let fail =
+        var("FAKE_FAIL_ARG").is_some_and(|f| args.iter().any(|a| a.to_str() == Some(f.as_str())));
     let msg = var("FAKE_STDERR").unwrap_or_else(|| "FAKE-ERR 日本語".to_owned());
+    let msg = if fail {
+        var("FAKE_FAIL_STDERR").unwrap_or(msg)
+    } else {
+        msg
+    };
     let mut err = io::stderr().lock();
     let _ = writeln!(err, "{msg}");
-    let rc = var("FAKE_RC").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let rc = if fail {
+        var("FAKE_FAIL_RC")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1)
+    } else {
+        var("FAKE_RC").and_then(|v| v.parse().ok()).unwrap_or(0)
+    };
     std::process::exit(rc);
 }

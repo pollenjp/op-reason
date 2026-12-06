@@ -94,7 +94,9 @@ use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
 use super::whole;
-use crate::look::{self, ChipKind, FactKind, Icon, Reason, RowTone, Sketch, Tone, Under, Word};
+use crate::look::{
+    self, ChipKind, FactKind, Icon, Reason, RowTone, Sketch, StepState, Tone, Under, Word,
+};
 use crate::theme::{self, Palette, Rgb, Theme};
 use crate::ui::{self, Both, Button, Rect, Texts};
 
@@ -153,6 +155,11 @@ const TREE_TEXT: f32 = 14.0;
 const TREE_PILL_H: f32 = 18.0;
 const TREE_INSET: f32 = 14.0;
 const TREE_GAP: f32 = 6.0;
+// A batch's list (design `2026-12-06-batch-approval-design.md` §3.3): the badge of a call's number or state, the gap
+// between calls, and how many lines of a command a window too tall for its screen keeps.
+const STEP_BADGE: f32 = 20.0;
+const STEP_GAP: f32 = 8.0;
+const STEP_CODE_LINES: f32 = 2.0;
 /// The width of a layout that must not wrap.
 const NO_WRAP: f32 = 10_000.0;
 /// How long a closing window waits for the threads that open links.
@@ -707,15 +714,35 @@ impl Builder<'_> {
 
     /// The command in its box with colored words (design §4.6), its top left at (`x`, `y`), `w` wide, cut to the height
     /// that `fit` keeps. Returns the box's height and the command's.
-    fn code_box(&mut self, code: &str, (x, y): (f32, f32), w: f32, fit: Fit) -> Result<(f32, f32)> {
+    fn code_box(&mut self, code: &str, at: (f32, f32), w: f32, fit: Fit) -> Result<(f32, f32)> {
+        let fonts = self.f;
+        self.code_box_with(code, at, w, fit, &fonts.m12, false)
+    }
+
+    /// [`Builder::code_box`] in the format `fmt`; `faint` draws the command in the tertiary color, without colored words
+    /// (a call of a batch that did not run).
+    fn code_box_with(
+        &mut self,
+        code: &str,
+        (x, y): (f32, f32),
+        w: f32,
+        fit: Fit,
+        fmt: &IDWriteTextFormat,
+        faint: bool,
+    ) -> Result<(f32, f32)> {
         let fonts = self.f;
         let inner_w = w - 2.0 * CODE_PAD_X;
         let (layout, _, code_h) = match fit {
-            Fit::CutCode(keep) => fonts.cut_text(&fonts.m12, code, inner_w, keep)?,
-            _ => fonts.text(&fonts.m12, code, inner_w)?,
+            Fit::CutCode(keep) => fonts.cut_text(fmt, code, inner_w, keep)?,
+            _ => fonts.text(fmt, code, inner_w)?,
         };
         let mut tints = Vec::new();
-        for (start, len, word) in look::color_words(code) {
+        let words = if faint {
+            Vec::new()
+        } else {
+            look::color_words(code)
+        };
+        for (start, len, word) in words {
             match word {
                 Word::Program => {
                     // SAFETY: a valid layout; the range is inside its text.
@@ -746,7 +773,7 @@ impl Builder<'_> {
             x: x + CODE_PAD_X,
             y: y + CODE_PAD_Y,
             h: code_h,
-            ink: Ink::CodeText,
+            ink: if faint { Ink::Tertiary } else { Ink::CodeText },
             tints,
             link: None,
             clip: matches!(fit, Fit::CutCode(_)).then(|| rect(x, y, w, box_h)),
@@ -790,6 +817,128 @@ impl Builder<'_> {
         self.labels[i].x = end - count_w;
         self.labels[i].y = top + (WHOLE_H - count_h) / 2.0;
         Ok(WHOLE_TOP + WHOLE_H)
+    }
+
+    /// A batch's calls from `y` (design `2026-12-06-batch-approval-design.md` §3.3): per call its badge (the number
+    /// while it waits or runs, a check, a cross or a dash), its pill and its own reason on the first line, and its
+    /// command in a box. Returns where the list ends.
+    fn steps(&mut self, steps: &look::Steps, mut y: f32, fit: Fit) -> Result<f32> {
+        let fonts = self.f;
+        let x0 = PAD_LEFT;
+        let right = self.right();
+        let tx = x0 + STEP_BADGE + 8.0;
+        for (i, step) in steps.items.iter().enumerate() {
+            let top = y;
+            let (cx, cy, r) = (
+                x0 + STEP_BADGE / 2.0,
+                top + STEP_BADGE / 2.0,
+                STEP_BADGE / 2.0 - 1.0,
+            );
+            let faint = step.state == StepState::NotRun;
+            // the badge
+            let (fill, stroke, number) = match step.state {
+                StepState::Waiting => (None, Some((Ink::Secondary, 1.2)), Some(Ink::Secondary)),
+                StepState::Running => (Some(Ink::Accent), None, Some(Ink::OnAccent)),
+                StepState::Done => (None, Some((Ink::Success, 1.5)), None),
+                StepState::Failed => (None, Some((Ink::Critical, 1.5)), None),
+                StepState::NotRun => (None, Some((Ink::Tertiary, 1.0)), None),
+            };
+            self.parts.push(Part::Dot {
+                cx,
+                cy,
+                r,
+                fill,
+                stroke,
+            });
+            match step.state {
+                StepState::Done => {
+                    self.line((cx - 4.5, cy), (cx - 1.5, cy + 3.5), Ink::Success, 1.8);
+                    self.line(
+                        (cx - 1.5, cy + 3.5),
+                        (cx + 4.5, cy - 3.5),
+                        Ink::Success,
+                        1.8,
+                    );
+                }
+                StepState::Failed => {
+                    self.line(
+                        (cx - 3.5, cy - 3.5),
+                        (cx + 3.5, cy + 3.5),
+                        Ink::Critical,
+                        1.8,
+                    );
+                    self.line(
+                        (cx - 3.5, cy + 3.5),
+                        (cx + 3.5, cy - 3.5),
+                        Ink::Critical,
+                        1.8,
+                    );
+                }
+                StepState::NotRun => self.line((cx - 4.0, cy), (cx + 4.0, cy), Ink::Tertiary, 1.5),
+                StepState::Waiting | StepState::Running => {}
+            }
+            if let Some(ink) = number {
+                let (i, w, h) =
+                    self.label(&fonts.f10b, &(i + 1).to_string(), (0.0, 0.0), NO_WRAP, ink)?;
+                self.labels[i].x = cx - w / 2.0;
+                self.labels[i].y = cy - h / 2.0;
+            }
+            // the first line: the pill, then the call's own reason
+            let mut x = tx;
+            let mut line_h: f32 = 0.0;
+            if let Some((word, deletes)) = &step.pill {
+                let ink = if faint {
+                    Ink::Tertiary
+                } else if *deletes {
+                    Ink::Critical
+                } else {
+                    Ink::Caution
+                };
+                let (layout, w, h) = fonts.text(&fonts.f10b, word, NO_WRAP)?;
+                let ph = h.max(TREE_PILL_H);
+                let py = top + (STEP_BADGE - ph) / 2.0;
+                self.rect(rect(x, py, w + 14.0, ph), ph / 2.0, None, Some((ink, 1.0)));
+                self.labels.push(Label {
+                    layout,
+                    x: x + 7.0,
+                    y: py + (ph - h) / 2.0,
+                    h,
+                    ink,
+                    tints: Vec::new(),
+                    link: None,
+                    clip: None,
+                });
+                x += w + 14.0 + TREE_GAP;
+                line_h = STEP_BADGE;
+            }
+            if let Some(reason) = &step.reason {
+                let fmt = if fit.small_reason() {
+                    &fonts.f11
+                } else {
+                    &fonts.f12
+                };
+                let ink = if faint { Ink::Tertiary } else { Ink::Text };
+                let (_, _, h) =
+                    self.label(fmt, reason, (x, top + 2.0), (right - x).max(60.0), ink)?;
+                line_h = line_h.max(h + 4.0);
+            }
+            y = if line_h > 0.0 {
+                top + line_h + 2.0
+            } else {
+                top
+            };
+            // the command
+            let keep = Fit::CutCode(STEP_CODE_LINES * REF_SIZE * 1.4);
+            let box_fit = if matches!(fit, Fit::CutCode(_)) {
+                keep
+            } else {
+                fit
+            };
+            let (box_h, _) =
+                self.code_box_with(&step.code, (tx, y), right - tx, box_fit, &fonts.m11, faint)?;
+            y = (y + box_h).max(top + STEP_BADGE) + STEP_GAP;
+        }
+        Ok(y - STEP_GAP)
     }
 
     /// The relay's process tree from `y` (design `2026-11-27-relay-process-tree-design.md` §3): a row per process, each
@@ -1328,14 +1477,20 @@ fn lay_out(
         layout = build(fonts, text, lang, width, others, fit)?;
     }
     if layout.height > max_h {
-        // a cut box gets the row of its line (design `2026-12-06-relay-full-command-design.md` §3.2): counted in first
-        let row = match shown_wholes(&text.view.wholes, Fit::CutCode(0.0)) {
-            (Some(k), _) if !text.view.wholes[k].cut => WHOLE_TOP + WHOLE_H,
-            _ => 0.0,
-        };
-        let keep = (layout.code_h - (layout.height + row - max_h)).max(2.0 * CODE_SIZE * 1.4);
-        if keep < layout.code_h {
-            layout = build(fonts, text, lang, width, others, Fit::CutCode(keep))?;
+        if text.view.steps.is_some() {
+            // a batch: each command's box keeps its first lines (the commands never vanish)
+            layout = build(fonts, text, lang, width, others, Fit::CutCode(0.0))?;
+        } else {
+            // a cut box gets the row of its line (design `2026-12-06-relay-full-command-design.md` §3.2): counted in
+            // first
+            let row = match shown_wholes(&text.view.wholes, Fit::CutCode(0.0)) {
+                (Some(k), _) if !text.view.wholes[k].cut => WHOLE_TOP + WHOLE_H,
+                _ => 0.0,
+            };
+            let keep = (layout.code_h - (layout.height + row - max_h)).max(2.0 * CODE_SIZE * 1.4);
+            if keep < layout.code_h {
+                layout = build(fonts, text, lang, width, others, Fit::CutCode(keep))?;
+            }
         }
     }
     Ok(layout)
@@ -1492,11 +1647,20 @@ fn build(
     } else {
         v.tree.as_ref()
     };
-    let label = tree.map_or(&v.code_label, |t| &t.label);
+    let label = match (&v.steps, tree) {
+        (Some(steps), _) => &steps.label,
+        (None, Some(t)) => &t.label,
+        (None, None) => &v.code_label,
+    };
     let (_, _, h) = b.label(&fonts.f10, label, (x0, y), width, Ink::Secondary)?;
     let code_h;
     let (under_box, under_small) = shown_wholes(&v.wholes, fit);
-    if let Some(tree) = tree {
+    if let Some(steps) = &v.steps {
+        // a batch: its calls in the place of the command
+        y += h + 6.0;
+        y = b.steps(steps, y, fit)?;
+        code_h = 0.0;
+    } else if let Some(tree) = tree {
         y += h + 6.0;
         (y, code_h) = b.tree(tree, &v.wholes, y, fit)?;
     } else {

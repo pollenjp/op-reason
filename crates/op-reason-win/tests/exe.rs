@@ -125,6 +125,10 @@ impl Sandbox {
             .env_remove("OP_CONNECT_HOST")
             .env_remove("OP_CONNECT_TOKEN")
             .env_remove("FAKE_RC")
+            .env_remove("FAKE_ECHO_ARGS")
+            .env_remove("FAKE_FAIL_ARG")
+            .env_remove("FAKE_FAIL_RC")
+            .env_remove("FAKE_FAIL_STDERR")
             .env_remove("FAKE_WHOAMI_RC")
             .env_remove("FAKE_SLEEP_MS")
             .env_remove("FAKE_STDERR")
@@ -2101,4 +2105,330 @@ fn a_pseudoconsole_is_the_console_of_a_call() {
         text.contains(&format!("op-reason {}", env!("CARGO_PKG_VERSION"))),
         "the version reached the pseudoconsole: {text:?}"
     );
+}
+
+// ---- A batch: several calls under one approval (design 2026-12-06-batch-approval-design.md §3)
+
+const BATCH: &str = r#"{
+  "reason": "clean up the duplicate tokens",
+  "calls": [
+    {"args": ["read", "op://Private/api/token"]},
+    {"args": ["item", "get", "deploy token", "--vault", "Private"]},
+    {"args": ["item", "delete", "older", "--vault", "Private"], "reason": "delete the older copy"}
+  ]
+}"#;
+
+impl Sandbox {
+    /// Writes a batch file into the sandbox and returns its path.
+    fn batch_file(&self, text: &str) -> PathBuf {
+        let p = self.root.join("calls.json");
+        fs::write(&p, text).unwrap();
+        p
+    }
+
+    /// The `stdin` that the fake op.exe of call `n` saw.
+    fn stdin_of(&self, n: usize) -> String {
+        self.env_of(n)
+            .lines()
+            .find_map(|l| l.strip_prefix("STDIN="))
+            .unwrap_or("")
+            .to_owned()
+    }
+}
+
+const BATCH_OUT: &str = "==> [1/3] op read op://Private/api/token <==\r\nout read op://Private/api/token\r\n==> [2/3] op item get \"deploy token\" --vault Private <==\r\nout item get deploy token --vault Private\r\n==> [3/3] op item delete older --vault Private <==\r\nout item delete older --vault Private\r\n";
+
+#[test]
+fn a_batch_runs_its_calls_in_order_under_one_window_and_signs_out_once() {
+    let _g = serial();
+    let sb = Sandbox::new("batch");
+    let file = sb.batch_file(BATCH);
+    let out = sb.run(
+        &[s("--batch"), file.as_os_str()],
+        &[
+            ("FAKE_WHOAMI_RC", "0"),
+            ("FAKE_ECHO_ARGS", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "sess-b"),
+        ],
+        b"not for op",
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        stdout,
+        BATCH_OUT.replace("\r\n", "\n"),
+        "each call's header, then its output, in order"
+    );
+    assert!(
+        err.trim_end()
+            .ends_with("op-reason: the batch ran all 3 calls."),
+        "{err}"
+    );
+    assert_eq!(
+        sb.calls(),
+        5,
+        "three calls, then one whoami and one signout"
+    );
+    assert_eq!(
+        sb.call(2),
+        ["item", "get", "deploy token", "--vault", "Private"]
+            .map(OsString::from)
+            .to_vec()
+    );
+    for n in 1..=3 {
+        assert_eq!(
+            sb.stdin_of(n),
+            "char",
+            "call {n} gets NUL, not the caller's stdin"
+        );
+    }
+    assert_eq!(sb.call(4), whoami_call());
+    assert_eq!(
+        sb.call(5),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
+    let log = sb.log();
+    let starts = lines_with(&log, "start");
+    let ends = lines_with(&log, "end");
+    assert_eq!((starts.len(), ends.len()), (3, 3), "{log}");
+    for (i, start) in starts.iter().enumerate() {
+        let n = i + 1;
+        assert!(start.contains(&format!(r#""n":{n},"of":3"#)), "{start}");
+        assert!(start.contains(r#""session":"sess-b""#), "{start}");
+        assert!(
+            start.contains(&format!(r#"-{n}","event":"start""#)),
+            "{start}"
+        );
+    }
+    assert!(
+        starts[0].contains(r#""reason":"clean up the duplicate tokens""#),
+        "{}",
+        starts[0]
+    );
+    assert!(
+        starts[2].contains(r#""reason":"delete the older copy""#),
+        "{}",
+        starts[2]
+    );
+    assert!(
+        ends.iter().all(|e| e.contains(r#""result":"approved""#)),
+        "{log}"
+    );
+    assert!(
+        ends[0].contains(r#""signout":null"#) && ends[1].contains(r#""signout":null"#),
+        "{log}"
+    );
+    assert!(ends[2].contains(r#""signout":"ok""#), "{}", ends[2]);
+    assert!(ends[2].contains(r#""window":"shown""#), "{}", ends[2]);
+    assert!(
+        !sb.root
+            .join("lad")
+            .join("op-reason")
+            .join("holder.json")
+            .exists(),
+        "the holder file is removed at the end"
+    );
+}
+
+#[test]
+fn a_batch_stops_at_the_first_failure_and_still_signs_out() {
+    let _g = serial();
+    let sb = Sandbox::new("batch-fail");
+    let file = sb.batch_file(BATCH);
+    let out = sb.run(
+        &[s("--batch"), file.as_os_str()],
+        &[
+            ("FAKE_WHOAMI_RC", "0"),
+            ("FAKE_FAIL_ARG", "deploy token"),
+            ("FAKE_FAIL_RC", "5"),
+            (
+                "FAKE_FAIL_STDERR",
+                "[ERROR] 2026/12/06 10:00:00 \"deploy token\" isn't an item",
+            ),
+        ],
+        b"",
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(5),
+        "the code of the call that failed: {err}"
+    );
+    assert!(
+        err.contains("op-reason: call 2 of 3 failed (exit 5); the calls after it were not run."),
+        "{err}"
+    );
+    assert_eq!(sb.calls(), 4, "two calls, then whoami and signout: {err}");
+    assert_eq!(sb.call(3), whoami_call());
+    assert_eq!(
+        sb.call(4),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
+    let log = sb.log();
+    let ends = lines_with(&log, "end");
+    assert_eq!(ends.len(), 2, "{log}");
+    assert!(
+        ends[1].contains(r#""result":"failed""#) && ends[1].contains(r#""exit":5"#),
+        "{}",
+        ends[1]
+    );
+    assert!(ends[1].contains(r#""signout":"ok""#), "{}", ends[1]);
+    let refused = lines_with(&log, "refused");
+    assert_eq!(refused.len(), 1, "{log}");
+    assert!(
+        refused[0].contains(r#""why":"batch-stopped""#),
+        "{}",
+        refused[0]
+    );
+    assert!(refused[0].contains(r#""n":3,"of":3"#), "{}", refused[0]);
+}
+
+#[test]
+fn a_denied_batch_asks_once() {
+    let _g = serial();
+    let sb = Sandbox::new("batch-deny");
+    let file = sb.batch_file(BATCH);
+    let out = sb.run(
+        &[s("--batch"), file.as_os_str()],
+        &[
+            ("FAKE_FAIL_ARG", "op://Private/api/token"),
+            (
+                "FAKE_FAIL_STDERR",
+                "[ERROR] 2026/12/06 10:00:00 authorization prompt dismissed, please try again",
+            ),
+        ],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        sb.calls(),
+        2,
+        "one call, then whoami (not signed in): no second prompt"
+    );
+    let log = sb.log();
+    assert!(
+        lines_with(&log, "end")[0].contains(r#""result":"denied""#),
+        "{log}"
+    );
+    assert_eq!(
+        refusal_whys(&log),
+        ["batch-stopped", "batch-stopped"],
+        "{log}"
+    );
+}
+
+#[test]
+fn bad_batches_are_refused_before_anything_runs() {
+    let _g = serial();
+    let sb = Sandbox::new("batch-bad");
+    let file = sb.batch_file(r#"{"reason":"r","calls":[{"arg":["x"]}]}"#);
+    let out = sb.run(&[s("--batch"), file.as_os_str()], &[], b"");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown field `arg`"));
+    assert_eq!(sb.calls(), 0);
+    let log = sb.log();
+    assert_eq!(refusal_whys(&log), ["bad-batch"], "{log}");
+    assert!(log.contains(r#""args":["--batch","#), "{log}");
+    let out = sb.run(&[s("--batch")], &[], b"");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--batch takes one file"));
+    let sb = Sandbox::new("batch-service");
+    let file = sb.batch_file(BATCH);
+    let out = sb.run(
+        &[s("--batch"), file.as_os_str()],
+        &[("OP_SERVICE_ACCOUNT_TOKEN", "ops_x")],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(sb.calls(), 0);
+    assert_eq!(
+        refusal_whys(&sb.log()),
+        ["bad-batch", "bad-batch", "bad-batch"]
+    );
+}
+
+#[test]
+fn a_batch_reads_its_file_from_stdin() {
+    let _g = serial();
+    let sb = Sandbox::new("batch-stdin");
+    let out = sb.run(&[s("--batch"), s("-")], &[], BATCH.as_bytes());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(sb.calls(), 4, "three calls and whoami");
+}
+
+#[test]
+fn run_batch_writes_each_call_into_the_status() {
+    let _g = serial();
+    let sb = Sandbox::new("run-batch");
+    let mut p = sb.payload("desktop", &[]);
+    p["mode"] = "batch".into();
+    p["stdin"] = "null".into();
+    p["stderr"] = "scan".into();
+    p["facts"] = serde_json::json!({
+        "time": "2026-12-06 10:00:00",
+        "caller": {"type": "claude", "pid": 4242, "session": "s", "detail": null},
+        "herdr": null,
+        "place": {"repo": "o/r", "branch": "main", "cwd": "~/src/r"},
+        "reason": "clean up the duplicate tokens",
+        "command": "op read op://Private/api/token",
+        "notes": []
+    });
+    p["calls"] = serde_json::json!([
+        {"args64": [b64("read"), b64("op://Private/api/token")], "reason": "clean up the duplicate tokens", "command": "op read op://Private/api/token"},
+        {"args64": [b64("item"), b64("get"), b64("deploy token"), b64("--vault"), b64("Private")], "reason": "clean up the duplicate tokens", "command": "op item get \"deploy token\" --vault Private"},
+        {"args64": [b64("item"), b64("delete"), b64("older"), b64("--vault"), b64("Private")], "reason": "delete the older copy", "own": true, "command": "op item delete older --vault Private"}
+    ]);
+    let out = sb.run_payload(
+        &p.to_string(),
+        &[
+            ("FAKE_WHOAMI_RC", "0"),
+            ("FAKE_ECHO_ARGS", "1"),
+            ("FAKE_FAIL_ARG", "older"),
+            ("FAKE_FAIL_RC", "3"),
+            (
+                "FAKE_FAIL_STDERR",
+                "[ERROR] 2026/12/06 10:00:00 authorization timeout",
+            ),
+        ],
+        b"",
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(
+        stdout.starts_with("==> [1/3] op read op://Private/api/token <==\nout read"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("==> [3/3] op item delete older --vault Private <==\n"),
+        "{stdout}"
+    );
+    assert_eq!(sb.calls(), 5, "three calls, whoami and signout");
+    let st = sb.status();
+    assert_eq!(st["started"], true, "{st}");
+    assert_eq!(st["exit"], 3, "{st}");
+    assert_eq!(st["signout"], "ok", "{st}");
+    assert_eq!(st["window"], "shown", "{st}");
+    let calls = st["calls"].as_array().cloned().unwrap_or_default();
+    assert_eq!(calls.len(), 3, "{st}");
+    assert_eq!(calls[0]["exit"], 0, "{st}");
+    assert_eq!(calls[2]["exit"], 3, "{st}");
+    assert_eq!(calls[2]["stderrMatch"], "timeout", "{st}");
+    assert!(
+        calls
+            .iter()
+            .all(|c| c["start"].is_i64() && c["end"].is_i64()),
+        "{st}"
+    );
+    assert_eq!(st["ui"]["steps"]["items"][2]["pill"], "deletes", "{st}");
+    assert!(sb.log().is_empty(), "the runner writes no records");
+    for n in 1..=3 {
+        assert_eq!(sb.stdin_of(n), "char", "call {n} gets NUL");
+    }
 }

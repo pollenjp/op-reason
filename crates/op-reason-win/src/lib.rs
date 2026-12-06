@@ -7,8 +7,8 @@
 //! crate adds what the A' PowerShell entry and launcher do on Windows: the lock and its holder file, the caller from
 //! the process tree, the window (Direct2D), the toast, starting `op.exe` in a Job Object and signing out ([`win`],
 //! Windows only), plus platform-neutral parts that are tested everywhere: the window texts ([`ui`]), the payload and
-//! status of the runner ([`payload`]), the command-line length ([`cmdline`]) and the account copy that links references
-//! to the 1Password app ([`account`]).
+//! status of the runner ([`payload`]), the command-line length ([`cmdline`]), the account copy that links references
+//! to the 1Password app ([`account`]) and the sign-out at the end of a batch ([`signout`]).
 //!
 //! A third face, `op-reason.exe --ssh-agent`, is the SSH relay (design `2026-11-17-ssh-relay-design.md`): its options
 //! ([`relay_opts`]), texts ([`relay_ui`]), the cards of its toasts ([`pass_toast`]; design
@@ -29,6 +29,7 @@ pub mod relay_prompt;
 pub mod relay_ui;
 pub mod relay_watch;
 pub mod settings_ui;
+pub mod signout;
 pub mod theme;
 pub mod tray_ui;
 pub mod ui;
