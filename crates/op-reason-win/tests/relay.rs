@@ -386,48 +386,46 @@ mod screen {
         unsafe { GetForegroundWindow() }
     }
 
-    /// The points of a column of the window's client area, `from_right` DIPs inside its right edge, where the pointer
-    /// becomes the hand (the window's controls), as screen points: the middle of each run, from the top.
-    pub fn hand_runs(h: HWND, from_right: f32) -> Vec<(i32, i32)> {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CURSORINFO, GetCursorInfo, IDC_HAND, LoadCursorW,
-        };
-        let mut runs = Vec::new();
+    /// Clicks down a column of the window's client area with the real mouse, `from_right` DIPs inside its right edge,
+    /// every `step` DIPs from the top, until `done` holds (asked for up to 400 ms after each click), and no lower than
+    /// `above_bottom` DIPs above its bottom (clear of the countdown's switch, the band and the buttons). Whether `done`
+    /// came to hold. (The pointer's shape cannot be read on the runner, which has no mouse: no scan for the hand.)
+    pub fn click_down_until(
+        h: HWND,
+        from_right: f32,
+        step: f32,
+        above_bottom: f32,
+        done: impl Fn() -> bool,
+    ) -> bool {
         // SAFETY: Win32 calls with valid arguments; the window belongs to another process of this desktop.
-        unsafe {
+        let (x, mut y, end, step) = unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let Ok(hand) = LoadCursorW(None, IDC_HAND) else {
-                return runs;
-            };
             let mut rc = RECT::default();
             let _ = GetClientRect(h, &mut rc);
             let k = GetDpiForWindow(h).max(96) as f32 / 96.0;
-            let x = rc.right - (from_right * k).round() as i32;
-            let step = (3.0 * k).round().max(1.0) as i32;
-            let mut start: Option<POINT> = None;
-            let mut y = 0;
-            while y < rc.bottom {
-                let mut pt = POINT { x, y };
-                let _ = ClientToScreen(h, &mut pt);
-                let _ = SetCursorPos(pt.x, pt.y);
-                std::thread::sleep(std::time::Duration::from_millis(30));
-                let mut info = CURSORINFO {
-                    cbSize: size_of::<CURSORINFO>() as u32,
-                    ..Default::default()
-                };
-                let on = GetCursorInfo(&mut info).is_ok() && info.hCursor == hand;
-                match (on, start) {
-                    (true, None) => start = Some(pt),
-                    (false, Some(s)) => {
-                        runs.push((s.x, (s.y + pt.y) / 2));
-                        start = None;
-                    }
-                    _ => {}
+            let step = (step * k).round().max(1.0) as i32;
+            (
+                rc.right - (from_right * k).round() as i32,
+                step,
+                rc.bottom - (above_bottom * k).round() as i32,
+                step,
+            )
+        };
+        while y < end {
+            let mut pt = POINT { x, y };
+            // SAFETY: a valid window handle and a point on the stack.
+            let _ = unsafe { ClientToScreen(h, &mut pt) };
+            click_at((pt.x, pt.y));
+            let t0 = std::time::Instant::now();
+            while t0.elapsed() < std::time::Duration::from_millis(400) {
+                if done() {
+                    return true;
                 }
-                y += step;
+                std::thread::sleep(std::time::Duration::from_millis(25));
             }
+            y += step;
         }
-        runs
+        done()
     }
 
     /// Clicks a screen point with the real mouse.
@@ -1347,9 +1345,9 @@ fn an_ssh_exe_connection_without_session_bind_asks_for_every_signature() {
 /// PowerShell for the launcher of Claude Code's PowerShell tool: `pwsh.exe` on `PATH` (PowerShell 7), else Windows
 /// PowerShell.
 /// The full text of a long command line (design `docs/superpowers/specs/2026-12-06-relay-full-command-design.md`): the
-/// window's row under the ssh command holds a button, found by the hand pointer over it; a click opens the full-text
-/// window, owned by the approval window and not in front, its text the whole command line, masked. Deny closes both; the
-/// record keeps its 1000 characters.
+/// window's row under the ssh command holds a button, found by clicking down the column where the rows' buttons are; it
+/// opens the full-text window, owned by the approval window and not in front, its text the whole command line, masked.
+/// Deny closes both; the record keeps its 1000 characters.
 #[test]
 fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     use op_reason_core::ssh::cmdline;
@@ -1398,22 +1396,14 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     std::thread::sleep(Duration::from_millis(500));
     let h = screen::titled(ASK).expect("the window");
     // the rows' buttons end 14 DIPs (the tree's boxes) or 0 inside the text area, whose right edge is 14 DIPs inside the
-    // client area; the scan stops at the first runs, above the countdown's switch and the buttons
-    let runs = screen::hand_runs(h, 48.0);
-    assert!(!runs.is_empty(), "a button under the hand pointer");
-    let mut shown = None;
-    for at in runs.iter().take(2) {
-        screen::click_at(*at);
-        if wait_until(Duration::from_secs(5), || {
-            screen::full_text().is_some_and(|f| f.1 == "ssh command in full")
-        }) {
-            shown = screen::full_text();
-            break;
-        }
-    }
-    let (popup, _, owner, full) = shown.unwrap_or_else(|| {
+    // client area: clicks down that column (a click elsewhere in the window does nothing), past the root's row if it has
+    // one, until the ssh command's full text shows; never as low as the countdown's switch, the band and the buttons
+    let opened = screen::click_down_until(h, 48.0, 10.0, 190.0, || {
+        screen::full_text().is_some_and(|f| f.1 == "ssh command in full")
+    });
+    let (popup, _, owner, full) = screen::full_text().filter(|_| opened).unwrap_or_else(|| {
         panic!(
-            "the full text of the ssh command (runs {runs:?}, now {:?})",
+            "the full text of the ssh command (now {:?})",
             screen::full_text().map(|f| (f.1, f.3.chars().count()))
         )
     });

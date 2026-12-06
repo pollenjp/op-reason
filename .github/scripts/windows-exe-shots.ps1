@@ -37,8 +37,8 @@
 #
 # A WSL call of Claude Code whose root command and ssh command are longer than the window shows: the rows with their
 # lengths and buttons under the box and the ssh command, then the full-text window that a click on the first button
-# opens next to the window (the button found by the hand pointer over it), in Japanese and, in the light mode, in
-# English (docs/superpowers/specs/2026-12-06-relay-full-command-design.md).
+# opens next to the window (the button found by clicking down the column of the rows' buttons), in Japanese and, in the
+# light mode, in English (docs/superpowers/specs/2026-12-06-relay-full-command-design.md).
 #
 # Every scene runs in Windows' dark app mode (AppsUseLightTheme 0, which op-reason's windows and toasts follow); the
 # window of an op call with references, the relay's windows and its toasts again in the light mode, named `<scene>-light`
@@ -85,11 +85,8 @@ public static class OpReasonShots {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
-  [DllImport("user32.dll")] public static extern IntPtr LoadCursorW(IntPtr inst, IntPtr name);
-  [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO info);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-  [StructLayout(LayoutKind.Sequential)] public struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT ptScreenPos; }
 }
 '@
 [void][OpReasonShots]::SetProcessDPIAware()
@@ -614,34 +611,31 @@ if ($FakeSsh) {
   Show-PowerShellCall '22-relay-claude-powershell-en-light' 'en' 'SSH key: allow this ssh?'
   Set-AppTheme dark
 
-  # The first point of a column of the window ($FromRight DIPs inside its client area's right edge) where the pointer
-  # becomes the hand, from the top: the button of the first row under a command shown in part (screen pixels).
-  function Find-HandPoint([IntPtr] $Handle, [double] $FromRight) {
-    $hand = [OpReasonShots]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
+  # Clicks down a column of the window ($FromRight DIPs inside its client area's right edge) with the real mouse, every
+  # 10 DIPs from the top and no lower than 190 DIPs above its bottom (clear of the countdown's switch, the band and the
+  # buttons), until the full-text window shows: the button of the first row under a command shown in part (a click
+  # elsewhere in the window does nothing; the runner has no mouse, so the pointer's shape cannot be read). Returns that
+  # window, or zero.
+  function Open-FullText([IntPtr] $Handle, [double] $FromRight) {
     $rc = [OpReasonShots+RECT]::new()
     [void][OpReasonShots]::GetClientRect($Handle, [ref]$rc)
     $k = [math]::Max(96, [OpReasonShots]::GetDpiForWindow($Handle)) / 96.0
-    $step = [math]::Max(1, [int][math]::Round(3 * $k))
-    $start = $null
-    for ($y = 0; $y -lt $rc.Bottom; $y += $step) {
+    $step = [math]::Max(1, [int][math]::Round(10 * $k))
+    $end = $rc.Bottom - [int][math]::Round(190 * $k)
+    for ($y = $step; $y -lt $end; $y += $step) {
       $pt = [OpReasonShots+POINT]::new()
       $pt.X = $rc.Right - [int][math]::Round($FromRight * $k)
       $pt.Y = $y
       [void][OpReasonShots]::ClientToScreen($Handle, [ref]$pt)
       [void][OpReasonShots]::SetCursorPos($pt.X, $pt.Y)
-      [Threading.Thread]::Sleep(30)
-      $info = [OpReasonShots+CURSORINFO]::new()
-      $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)
-      $on = [OpReasonShots]::GetCursorInfo([ref]$info) -and $info.hCursor -eq $hand
-      if ($on -and $null -eq $start) { $start = $pt }
-      if (-not $on -and $null -ne $start) {
-        $mid = [OpReasonShots+POINT]::new()
-        $mid.X = $start.X
-        $mid.Y = [int](($start.Y + $pt.Y) / 2)
-        return $mid
-      }
+      [Threading.Thread]::Sleep(100)
+      [OpReasonShots]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+      [Threading.Thread]::Sleep(60)
+      [OpReasonShots]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+      $full = Wait-ClassWindow 'op-reason-full-text' 400
+      if ($full -ne [IntPtr]::Zero) { return $full }
     }
-    return $null
+    return [IntPtr]::Zero
   }
 
   # A WSL call of Claude Code with a long command: the window with its rows, then the full-text window of its first row.
@@ -688,21 +682,13 @@ if ($FakeSsh) {
       [Threading.Thread]::Sleep(800)
       Save-Window $h (Join-Path $Out "$Name.png")
       # the rows' buttons end 14 DIPs (the tree's boxes) or 0 inside the text area, 14 DIPs inside the client area
-      $at = Find-HandPoint $h 48
-      if ($null -eq $at) { Write-Warning "no button of a row for scene $Name" } else {
-        [void][OpReasonShots]::SetCursorPos($at.X, $at.Y)
-        [Threading.Thread]::Sleep(100)
-        [OpReasonShots]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
-        [Threading.Thread]::Sleep(60)
-        [OpReasonShots]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
-        # out of the way of the screenshots
-        [void][OpReasonShots]::SetCursorPos(400, 600)
-        $full = Wait-ClassWindow 'op-reason-full-text' 5000
-        if ($full -eq [IntPtr]::Zero) { Write-Warning "no full-text window for scene $Name" } else {
-          [Threading.Thread]::Sleep(500)
-          Save-Window $full (Join-Path $Out "$Name-full.png")
-          Save-Screen (Join-Path $Out "$Name-screen.png")
-        }
+      $full = Open-FullText $h 48
+      # out of the way of the screenshots
+      [void][OpReasonShots]::SetCursorPos(400, 600)
+      if ($full -eq [IntPtr]::Zero) { Write-Warning "no full-text window for scene $Name" } else {
+        [Threading.Thread]::Sleep(500)
+        Save-Window $full (Join-Path $Out "$Name-full.png")
+        Save-Screen (Join-Path $Out "$Name-screen.png")
       }
     }
     foreach ($p in @($client, $relay)) { if (-not $p.HasExited) { $p.Kill() }; $p.WaitForExit() }
