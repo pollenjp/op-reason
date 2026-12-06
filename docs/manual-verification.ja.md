@@ -288,6 +288,25 @@ Claude Code が要ります。S40 は `op-reason-ssh` のある WSL が要りま
 | S40 | WSL で Claude Code に、Bash の tool の 1 回の呼び出しで `OPREASON_SSH_REASON='check S40: WSL tree' op-reason-ssh -T git@github.com` を打たせる。ウィンドウを見てから **この呼び出しを許可** | 木は Claude Code (`pid …`、Linux の PID) → 起点 (tool のコマンドを走らせる shell。「起点」の印。枠に Claude Code が打ったとおりのコマンド (`=` の後の値は伏せる)、行の残りは枠の下に小さく) →「… WSL の中は見えない」→ `ssh.exe` (Windows の PID。下に ssh のコマンドを小さく)。実線の囲み「この呼び出し」が起点から下を囲み、ボタンは今までどおり **この呼び出しを許可**・**拒否** |
 | S41 | Windows Terminal (PowerShell) で `$env:OPREASON_SSH_REASON = 'check S41: terminal tree'; ssh -T git@github.com` を打つ。暗いテーマでウィンドウを見て、開いたまま Windows を明るいテーマにし (設定 → 個人用設定 → 色)、**拒否** | 木は 人 (端末) (`pwsh.exe · pid …`、緑の点) → `ssh.exe` (「起点」の印、枠にコマンド)。実線の囲み「この呼び出し」が `ssh.exe` を、点線の囲み「このターミナル」が shell から下を囲む。ボタンは **この呼び出しを許可**・**このターミナルを 60 分許可**・**拒否**。木の線・囲み・字が、どちらのテーマでも読める |
 
+### ウィンドウが切ったコマンドと、その全文 (S42〜S46)
+
+ウィンドウは起点のコマンドを行の 200 字 (包みを外すときは記録の 1000 字) で、ssh のコマンドを 300 字で切ります。一部だけを
+出した行の下には、その行の全体の字数と、その行を別のウィンドウで開くボタンを並べます
+([2026-12-06-relay-full-command-design.md](superpowers/specs/2026-12-06-relay-full-command-design.md))。
+`\\.\pipe\op-reason-ssh-agent` の per-call の中継と、Claude Code と `op-reason.exe` と同じ版の `op-reason-ssh` のある WSL が
+要ります。長いコマンドは、ssh の前に 1200 字ほどの文字列を置き、ssh のコマンドに `SendEnv` を 12 個ほど足したもの。例:
+`echo 'xxxx…' >/dev/null && OPREASON_SSH_REASON='check S42: full text' op-reason-ssh -T -o SendEnv=OPREASON_CHECK_1 …
+-o SendEnv=OPREASON_CHECK_12 git@github.com`。
+
+| # | すること | 期待 |
+| --- | --- | --- |
+| S42 | WSL で Claude Code に、Bash の tool の 1 回の呼び出しで長いコマンドを打たせる。エディタ (メモ帳) を前面にし、ウィンドウが出る間も打ち続ける。続けて枠の下の **全文を表示** を押す | 枠 (起点の段) の下に「全 1,2xx 字」と **全文を表示** の行。`ssh.exe` の段の下に、300 字で切った ssh のコマンドと「全 3xx 字」の行とボタン。打った字はエディタに入る。押すと承認のウィンドウの左に、フォーカスを取らずにウィンドウが開く: 見出しは「起点のコマンドの全文 · bash (pid …)」、本文の上に「全 1,2xx 字」、本文は Claude Code が打ったとおりのコマンド、空行、「起点のコマンド行の全体:」、行の全体 (`=` の後の値は伏せ字)。承認のウィンドウは大きさもボタンの位置も変わらず、残り秒は減り続ける |
+| S43 | 全文の中をクリックし、Ctrl+A と Ctrl+C を押してエディタに貼る。スクロールし、ウィンドウの大きさを変える。`ssh.exe` の段の下の **全文を表示** を押す。承認のウィンドウを英語に切り替える。Windows のテーマを切り替える | Ctrl+A ですべて選べ、貼ったものは本文の全部。スクロールも大きさの変更もできる。2 つ目のボタンで同じウィンドウに ssh のコマンドの全文が出る (「ssh のコマンドの全文」)。英語では "ssh command in full" と "3xx chars"。色と見出しの帯はテーマに合わせて変わる。このウィンドウの中のキーは、承認のウィンドウに何もしない |
+| S44 | 全文のウィンドウを承認のウィンドウのボタンの上へ動かし、その閉じるボタンをダブルクリックする。2 秒待つ | 全文のウィンドウが閉じる。承認のウィンドウは答えない (記録はまだ無く、聞き続けている) |
+| S45 | もう一度全文を開き、**この呼び出しを許可** を押す | 全文のウィンドウはすぐ閉じる。承認のウィンドウが前面に出て、1Password の画面が隠れずに出る。承認すると `Hi <user>!`。記録の `call.root.cmd` と `client.cmd` は今までどおり 1000 字と `…` |
+| S46 | 長いコマンドをもう一度打たせ、全文を開いて 60 秒答えない | 時間切れで両方のウィンドウが閉じる。記録は `timeout` |
+
+
 ### 2026-11-18 の結果
 
 この PR の op-reason 0.3.0 (Windows は PR の Windows exe の workflow の zip、WSL は branch の release の build)、1Password CLI

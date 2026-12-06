@@ -294,6 +294,25 @@ Windows with its PowerShell tool; S40 needs WSL with `op-reason-ssh`.
 | S40 | In WSL, ask Claude Code to run, in one call of its Bash tool, `OPREASON_SSH_REASON='check S40: WSL tree' op-reason-ssh -T git@github.com`; look at the window, then **Allow this call** | The tree: Claude Code (`pid …`, the PID on Linux) → the root (the shell that runs the tool's command, the mark "Root", the box with the command as Claude Code ran it, the value after `=` masked, the rest of the root's line small under the box) → "… in WSL, not seen" → `ssh.exe` (its Windows PID) with the ssh command small under it; one solid frame "this call" from the root down; the buttons **Allow this call** and **Deny**, as before |
 | S41 | In Windows Terminal (PowerShell), type `$env:OPREASON_SSH_REASON = 'check S41: terminal tree'; ssh -T git@github.com`; look at the window in the dark theme, switch Windows to the light theme while it is open (Settings → Personalization → Colors), then **Deny** | The tree: Human (terminal) (`pwsh.exe · pid …`, a green dot) → `ssh.exe` (the mark "Root", the box with the command); a solid frame "this call" around `ssh.exe` and a dashed frame "this terminal" from the shell down; the buttons **Allow this call**, **Allow this terminal for 60 minutes**, **Deny**. The tree's lines, frames and texts stay readable in both themes |
 
+### A command the window cuts, and its full text (S42–S46)
+
+The window cuts the root command at 200 characters of its line (or the record's 1000 when a wrapper comes off) and the
+ssh command at 300; under a line it shows in part, a row gives the line's length and a button that opens the line in a
+window of its own ([2026-12-06-relay-full-command-design.md](superpowers/specs/2026-12-06-relay-full-command-design.md)).
+It needs a per-call relay on `\\.\pipe\op-reason-ssh-agent` and WSL with Claude Code and `op-reason-ssh` of the same
+version as `op-reason.exe`. The long command: a string of some 1200 characters before the ssh, and a dozen `SendEnv`
+options in the ssh command, for example `echo 'xxxx…' >/dev/null && OPREASON_SSH_REASON='check S42: full text'
+op-reason-ssh -T -o SendEnv=OPREASON_CHECK_1 … -o SendEnv=OPREASON_CHECK_12 git@github.com`.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| S42 | In WSL, ask Claude Code to run the long command in one call of its Bash tool, with an editor (Notepad) in front; keep typing in the editor while the window comes; then click **Show full text** under the box | Under the box (the root's row), a row "1,2xx chars" and **Show full text**; under `ssh.exe`'s row, the ssh command cut at 300 characters and a row "3xx chars" with its button. The keys typed stay in the editor. The click opens a window at the left of the approval window, without taking the focus: its caption "Root command in full · bash (pid …)", above its text "1,2xx chars", the text the command as Claude Code ran it, a blank line, "The root's whole command line:" and the whole line (the value after `=` masked). The approval window keeps its size and its buttons where they were, and its countdown goes on |
+| S43 | Click into the full text, press Ctrl+A and Ctrl+C, paste into the editor; scroll; resize the window; click **Show full text** under `ssh.exe`'s row; switch the approval window to Japanese; switch Windows' theme | Ctrl+A selects all of it, the paste is the whole text; it scrolls and resizes. The second button shows the ssh command whole in the same window ("ssh command in full"); in Japanese the window says 「ssh のコマンドの全文」 and 「全 3xx 字」; its colors and caption follow the theme. No key in it does anything to the approval window |
+| S44 | Drag the full-text window over the approval window's buttons and double-click its close button; wait two seconds | The full-text window closes; the approval window does not answer (no record yet, it still asks) |
+| S45 | Open the full text again, then click **Allow this call** | The full-text window closes at once; the approval window comes to the front and 1Password's prompt comes, not covered; approve it: `Hi <user>!`. The record's `call.root.cmd` and `client.cmd` hold 1000 characters and `…`, as before |
+| S46 | Run the long command again, open the full text and answer nothing for 60 seconds | Both windows close with the time-out; the record says `timeout` |
+
+
 ### Results of 2026-11-18
 
 op-reason 0.3.0 from this pull request (Windows: the zip of its Windows exe workflow; WSL: a release build of the
