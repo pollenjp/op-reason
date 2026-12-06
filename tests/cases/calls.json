@@ -569,6 +569,52 @@
       }
     },
     {
+      "name": "--pre-approve with a file declares calls",
+      "invokedAs": "op",
+      "argv": [
+        "--pre-approve",
+        "calls.json"
+      ],
+      "expect": {
+        "action": "pre-approve"
+      }
+    },
+    {
+      "name": "--pre-approve end ends the pre-approval",
+      "invokedAs": "op-reason",
+      "argv": [
+        "--pre-approve",
+        "end"
+      ],
+      "expect": {
+        "action": "pre-approve-end"
+      }
+    },
+    {
+      "name": "--pre-approve without a file is a usage error",
+      "invokedAs": "op",
+      "argv": [
+        "--pre-approve"
+      ],
+      "expect": {
+        "action": "error",
+        "exit": 2
+      }
+    },
+    {
+      "name": "--pre-approve with two words is a usage error",
+      "invokedAs": "op-reason",
+      "argv": [
+        "--pre-approve",
+        "end",
+        "now"
+      ],
+      "expect": {
+        "action": "error",
+        "exit": 2
+      }
+    },
+    {
       "name": "a service account token makes a service call",
       "invokedAs": "op",
       "argv": [

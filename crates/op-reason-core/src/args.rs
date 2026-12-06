@@ -346,6 +346,9 @@ pub enum Plan {
     /// `--batch <file>`: several calls under one approval (design `2026-12-06-batch-approval-design.md` §3). `None`
     /// when `--batch` is not followed by exactly one file: a message on stderr, exit 2, nothing logged.
     Batch(Option<OsString>),
+    /// `--pre-approve <file>` or `--pre-approve end`: calls approved ahead (design
+    /// `2026-12-06-batch-approval-design.md` §4).
+    PreApprove(PreApprove),
     /// Refuse the call: log it, print a message, exit 2.
     Refuse(Refusal),
     /// Run `op`.
@@ -355,6 +358,17 @@ pub enum Plan {
         /// The finer kind.
         kind: Kind,
     },
+}
+
+/// What `--pre-approve` was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreApprove {
+    /// A file (or `-` for stdin): declare the calls, run the first.
+    File(OsString),
+    /// `end`: end the pre-approval that runs now.
+    End,
+    /// Not exactly one word after it: a message on stderr, exit 2, nothing logged.
+    Usage,
 }
 
 /// The exit code of a refusal at the argument stage.
@@ -404,6 +418,14 @@ pub fn plan(name: Name, args: &[OsString], env: &dyn Fn(&str) -> Option<String>)
                 _ => None,
             };
             return (Parsed::default(), Plan::Batch(file));
+        }
+        if first == "--pre-approve" {
+            let what = match rest {
+                [word] if word == "end" => PreApprove::End,
+                [file] if !file.is_empty() => PreApprove::File(file.clone()),
+                _ => PreApprove::Usage,
+            };
+            return (Parsed::default(), Plan::PreApprove(what));
         }
         if name == Name::OpReason && rest.is_empty() {
             if first == "--help" || first == "-h" {

@@ -5,6 +5,7 @@
 //!   zero-width ones, tags), shown as `<U+202E>`, and line breaks shown as spaces
 //! - [`batch`]: several calls under one approval (the file that lists them, what each does, the lines around them)
 //! - [`contract`]: the payload the entry passes to the runner and the status the runner writes back
+//! - [`hold`]: calls approved ahead (the file, who calls, what counts as the same call, the wire to the holder)
 //! - [`log`]: log records and appending with rotation; [`logview`]: the log viewer
 //! - [`place`]: the repository and branch of a directory, read from git files
 //! - [`lang`] and [`messages`]: English and Japanese texts; [`settings`]: the language chosen in the window
@@ -19,6 +20,7 @@ pub mod args;
 pub mod base64;
 pub mod batch;
 pub mod contract;
+pub mod hold;
 pub mod hook;
 pub mod invisible;
 pub mod json;

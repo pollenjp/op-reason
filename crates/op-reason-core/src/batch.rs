@@ -62,6 +62,8 @@ pub enum Problem {
     ReasonInArgs(usize),
     /// Call `n` is `op inject` without `-i`: its template would come from stdin, which a batch does not give.
     InjectStdin(usize),
+    /// `minutes` belongs to a pre-approval (`--pre-approve`), not to a batch.
+    Minutes,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +71,7 @@ pub enum Problem {
 struct FileJson {
     reason: Option<String>,
     calls: Option<Vec<CallJson>>,
+    minutes: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +83,15 @@ struct CallJson {
 
 /// Reads a batch from the text of its file.
 pub fn parse(text: &str) -> Result<Batch, Problem> {
+    match parse_file(text)? {
+        (_, Some(_)) => Err(Problem::Minutes),
+        (b, None) => Ok(b),
+    }
+}
+
+/// Reads the file of a batch or of a pre-approval: the batch, and the pre-approval's `minutes` as written (checked by
+/// [`crate::hold::parse`]).
+pub fn parse_file(text: &str) -> Result<(Batch, Option<serde_json::Value>), Problem> {
     let file: FileJson = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|e| Problem::NotJson(e.to_string()))?;
     let reason = normalize(file.reason.as_deref().unwrap_or(""));
@@ -122,7 +134,7 @@ pub fn parse(text: &str) -> Result<Batch, Problem> {
         }
         calls.push(Call { args, own });
     }
-    Ok(Batch { reason, calls })
+    Ok((Batch { reason, calls }, file.minutes))
 }
 
 /// What a call does, as the window marks it.
@@ -319,6 +331,11 @@ mod tests {
             parse(r#"{"reason":"r","calls":[],"more":1}"#),
             Err(Problem::NotJson(_))
         ));
+        assert_eq!(
+            parse(r#"{"reason":"r","calls":[{"args":["whoami"]}],"minutes":5}"#),
+            Err(Problem::Minutes),
+            "minutes belong to a pre-approval"
+        );
         assert!(matches!(
             parse(r#"{"reason":"r","calls":[{"args":[1]}]}"#),
             Err(Problem::NotJson(_))
