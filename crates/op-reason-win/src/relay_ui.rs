@@ -16,12 +16,12 @@
 //! And the toast of a signature that an earlier answer let through without a window ([`pass_texts`]; design
 //! `2026-11-18-pass-toasts-design.md` §4.3).
 
-use op_reason_core::args;
 use op_reason_core::contract::{Herdr, Place};
 use op_reason_core::lang::Lang;
 use op_reason_core::ssh::call::{CMD_MAX, FULL_MAX};
 use op_reason_core::ssh::decide::Answer;
 use op_reason_core::ssh::wire::Purpose;
+use op_reason_core::{args, invisible};
 
 use crate::look::{
     self, Band, Chip, ChipKind, Fact, FactKind, Frame, Icon, Reason, Row, RowTone, Sketch, Under,
@@ -178,6 +178,24 @@ impl Line {
     fn longer_than(&self, shown: usize) -> bool {
         self.chars.is_none_or(|n| n > shown)
     }
+
+    /// The line as one line that shows what it holds ([`invisible::line`]), its counts longer by the characters that
+    /// adds. The lines the relay makes hold none to change ([`cmdline::masked`] and `call::decode` show them already):
+    /// this is for a line that came in with the characters as they were.
+    ///
+    /// [`cmdline::masked`]: op_reason_core::ssh::cmdline::masked
+    fn shown(&self) -> Line {
+        let text = invisible::line(&self.text);
+        let added = text
+            .chars()
+            .count()
+            .saturating_sub(self.text.chars().count());
+        Line {
+            text,
+            held: self.held.saturating_add(added),
+            chars: self.chars.map(|n| n.saturating_add(added)),
+        }
+    }
 }
 
 /// A number with its thousands apart: `1,234`.
@@ -245,6 +263,103 @@ pub struct Facts {
     /// `2026-12-06-relay-full-command-design.md` §4).
     pub root_line: Option<Line>,
     pub command_line: Option<Line>,
+}
+
+impl Facts {
+    /// The facts with every text as one line that shows what it holds: line breaks as spaces, the characters that
+    /// change the direction of text or are not drawn as their code points, `<U+202E>` ([`invisible::line`]). The
+    /// windows, the toasts and the notifications are built from these ([`build`], [`pass_texts`]), whatever the client's
+    /// process, `op-reason-ssh` or the agent put in them.
+    pub fn shown(&self) -> Facts {
+        let line = |s: &str| invisible::line(s);
+        let opt = |s: &Option<String>| s.as_deref().map(line);
+        let proc = |p: &TreeProc| TreeProc {
+            name: line(&p.name),
+            pid: p.pid,
+        };
+        // every field named, so that a new one is not left out
+        let Facts {
+            time,
+            mode,
+            caller,
+            root,
+            herdr,
+            distro,
+            place,
+            reason,
+            command,
+            destination,
+            host_key,
+            forwarded,
+            request,
+            limit_minutes,
+            waiting,
+            terminal,
+            single,
+            tree,
+            per_ssh,
+            root_line,
+            command_line,
+        } = self;
+        Facts {
+            time: line(time),
+            mode: *mode,
+            caller: match caller {
+                Caller::Person { shell } => Caller::Person { shell: line(shell) },
+                Caller::Program { name } => Caller::Program { name: line(name) },
+                other => other.clone(),
+            },
+            root: root.as_ref().map(|r| Root {
+                name: line(&r.name),
+                pid: r.pid,
+                cmd: line(&r.cmd),
+                claude_powershell: r.claude_powershell,
+            }),
+            herdr: herdr.as_ref().map(Herdr::shown),
+            distro: opt(distro),
+            place: place.as_ref().map(Place::shown),
+            reason: line(reason),
+            command: line(command),
+            destination: opt(destination),
+            host_key: opt(host_key),
+            forwarded: forwarded.as_ref().map(|f| Forwarded {
+                from: line(&f.from),
+                from_key: opt(&f.from_key),
+                onward_key: opt(&f.onward_key),
+            }),
+            request: match request {
+                Request::Sign {
+                    purpose,
+                    comment,
+                    fingerprint,
+                } => Request::Sign {
+                    purpose: match purpose {
+                        Purpose::UserAuth { user } => Purpose::UserAuth { user: line(user) },
+                        Purpose::Sshsig { namespace } => Purpose::Sshsig {
+                            namespace: line(namespace),
+                        },
+                        Purpose::Other => Purpose::Other,
+                    },
+                    comment: opt(comment),
+                    fingerprint: line(fingerprint),
+                },
+                other => other.clone(),
+            },
+            limit_minutes: *limit_minutes,
+            waiting: *waiting,
+            terminal: *terminal,
+            single: *single,
+            tree: tree.as_ref().map(|t| Tree {
+                head: t.head.as_ref().map(proc),
+                between: t.between.iter().map(proc).collect(),
+                unseen: t.unseen,
+                client: t.client.as_ref().map(proc),
+            }),
+            per_ssh: *per_ssh,
+            root_line: root_line.as_ref().map(Line::shown),
+            command_line: command_line.as_ref().map(Line::shown),
+        }
+    }
 }
 
 /// Which window.
@@ -523,8 +638,9 @@ fn fill(template: &str, value: &str) -> String {
 
 /// The texts of one window and its toast in `lang`: the [`View`] the window draws (design
 /// `2026-11-26-modern-window-design.md` §4.3), the buttons and the toast. The relay reports no status, so its texts
-/// keep no "label: value" lines.
+/// keep no "label: value" lines. They come from the facts as one line each that shows what it holds ([`Facts::shown`]).
 pub fn build(f: &Facts, phase: Phase, lang: Lang) -> Texts {
+    let f = &f.shown();
     let t = table(lang);
     let title = match phase {
         Phase::Ask if f.per_ssh => t.title_ask_ssh,
@@ -1118,7 +1234,7 @@ pub fn caller_short(c: &Caller, lang: Lang) -> String {
     match c {
         Caller::Claude { .. } => table(lang).claude.to_owned(),
         Caller::Person { .. } => ui::table(lang).human_short.to_owned(),
-        Caller::Program { name } => name.clone(),
+        Caller::Program { name } => invisible::line(name),
         Caller::Unknown(_) => "?".to_owned(),
     }
 }
@@ -1157,8 +1273,10 @@ impl PassTexts {
     }
 }
 
-/// The toast's texts for a signature of the call of `f` that the earlier `answer` let through.
+/// The toast's texts for a signature of the call of `f` that the earlier `answer` let through (from the facts as one
+/// line each that shows what it holds, [`Facts::shown`]).
 pub fn pass_texts(f: &Facts, answer: Answer, lang: Lang) -> PassTexts {
+    let f = &f.shown();
     let t = table(lang);
     let how = match answer {
         Answer::AllowTerminal => t.pass_terminal,
@@ -1290,6 +1408,63 @@ mod tests {
 
     fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
         build(f, phase, lang).view
+    }
+
+    #[test]
+    fn the_windows_and_the_toasts_show_invisible_characters() {
+        let rlo = '\u{202E}';
+        let f = Facts {
+            caller: Caller::Program {
+                name: format!("evil{rlo}hs.png"),
+            },
+            root: Some(Root {
+                name: format!("bash{rlo}"),
+                pid: 31337,
+                cmd: format!("bash -c -l \"git push origin fix/{rlo}login\""),
+                claude_powershell: false,
+            }),
+            herdr: Some(Herdr {
+                workspace: "w1".into(),
+                label: format!("de{rlo}ploy"),
+                pane: "w1:p2".into(),
+            }),
+            distro: Some("Ubuntu\u{200B}".into()),
+            reason: format!("push {rlo}the fix"),
+            command: format!("ssh.exe host \"echo {rlo}x\""),
+            destination: Some(format!("host{rlo}")),
+            request: Request::Sign {
+                purpose: Purpose::UserAuth {
+                    user: format!("git{rlo}"),
+                },
+                comment: Some(format!("Git{rlo}Hub")),
+                fingerprint: "SHA256:k".into(),
+            },
+            tree: Some(Tree {
+                head: None,
+                between: vec![pid(&format!("make{rlo}"), 7)],
+                unseen: false,
+                client: Some(pid("ssh.exe", 8)),
+            }),
+            ..facts()
+        };
+        let pass = pass_texts(&f, Answer::Allow, Lang::En);
+        for phase in [Phase::Ask, Phase::Asking, Phase::Seen, Phase::Hidden] {
+            for lang in [Lang::En, Lang::Ja] {
+                // Debug writes such a character as its escape, or as it is
+                let all = format!("{:?} {pass:?}", build(&f, phase, lang));
+                for c in [rlo, '\u{200B}'] {
+                    let escaped = c.escape_unicode().to_string();
+                    assert!(!all.contains(c) && !all.contains(&escaped), "{all}");
+                }
+                assert!(all.contains("fix/<U+202E>login"), "{all}");
+            }
+        }
+        assert_eq!(pass.command, "ssh.exe host \"echo <U+202E>x\"");
+        assert_eq!(pass.destination.as_deref(), Some("host<U+202E>"));
+        assert_eq!(pass.caller, "evil<U+202E>hs.png");
+        assert!(pass.why.ends_with("push <U+202E>the fix"), "{}", pass.why);
+        assert_eq!(f.shown().shown(), f.shown(), "shown twice: the same");
+        assert_eq!(facts().shown(), facts(), "nothing to show: the same facts");
     }
 
     fn pid(name: &str, pid: u32) -> TreeProc {

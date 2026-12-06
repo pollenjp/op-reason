@@ -659,6 +659,45 @@
         "action": "run",
         "command": "op item get \"a [2Jb \""
       }
+    },
+    {
+      "name": "the reason shows the marks that change the direction of text; C1 controls and separators break no line",
+      "invokedAs": "op",
+      "argv": [
+        "--reason",
+        "deploy \u202egnp.exe\u202c now\u0085next\u2028line",
+        "item",
+        "get",
+        "a"
+      ],
+      "expect": {
+        "action": "run",
+        "reason": "deploy <U+202E>gnp.exe<U+202C> now next line"
+      }
+    },
+    {
+      "name": "invisible characters in an argument show their code points in the command",
+      "invokedAs": "op",
+      "argv": [
+        "--reason",
+        "show",
+        "read",
+        "op://v/i/\u202etxt.exe",
+        "x\u200by",
+        "--session",
+        "s\u20663"
+      ],
+      "expect": {
+        "action": "run",
+        "masked": [
+          "read",
+          "op://v/i/\u202etxt.exe",
+          "x\u200by",
+          "--session",
+          "***"
+        ],
+        "command": "op read \"op://v/i/<U+202E>txt.exe\" \"x<U+200B>y\" --session ***"
+      }
     }
   ]
 }

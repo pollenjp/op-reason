@@ -349,8 +349,11 @@ pub fn lock_waiting(lang: Lang, secs: u64) -> String {
     }
 }
 
-/// The holder of the lock as one line, from `current.json`'s fields.
+/// The holder of the lock as one line, from `current.json`'s fields (each as one line that shows what it holds,
+/// [`crate::invisible::line`]: the file is another call's, maybe of an older release).
 pub fn holder_line(lang: Lang, time: &str, caller: &str, reason: &str, command: &str) -> String {
+    use crate::invisible::line;
+    let (time, caller, reason, command) = (line(time), line(caller), line(reason), line(command));
     match lang {
         Lang::En => format!("{time} {caller} reason \"{reason}\" {command}"),
         Lang::Ja => format!("{time} {caller} 理由「{reason}」 {command}"),

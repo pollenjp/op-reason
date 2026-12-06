@@ -173,11 +173,67 @@ fn cut(text: &str, n: usize) -> String {
     }
 }
 
-/// The call in an `OPREASON_SSH_CALL` value (`None` when it is not one of version 1).
+/// The call in an `OPREASON_SSH_CALL` value (`None` when it is not one of version 1), its texts as one line that shows
+/// what they hold ([`WslCall::shown`]): what the relay shows and records of it never holds a character that changes the
+/// direction of text or is not drawn, whichever `op-reason-ssh` sent it (one of an older release too).
 pub fn decode(text: &str) -> Option<WslCall> {
     serde_json::from_str::<WslCall>(text)
         .ok()
         .filter(|c| c.v == 1)
+        .map(|c| c.shown())
+}
+
+impl Proc {
+    /// Its name and command line as one line that shows what they hold ([`crate::invisible::line`]), and the line's
+    /// length longer by the characters that adds: a line sent with the characters as they were still counts as cut when
+    /// it was (each code point shown takes more characters than the character did).
+    pub fn shown(&self) -> Proc {
+        let Proc {
+            pid,
+            start,
+            name,
+            cmd,
+            cmd_chars,
+        } = self;
+        let line = crate::invisible::line(cmd);
+        let added = line.chars().count().saturating_sub(cmd.chars().count());
+        Proc {
+            pid: *pid,
+            start: *start,
+            name: crate::invisible::line(name),
+            cmd: line,
+            cmd_chars: cmd_chars.map(|n| n.saturating_add(added)),
+        }
+    }
+}
+
+impl WslCall {
+    /// Every text as one line that shows what it holds: line breaks as spaces, the characters that change the
+    /// direction of text or are not drawn as their code points, `<U+202E>` ([`crate::invisible::line`]).
+    pub fn shown(&self) -> WslCall {
+        use crate::invisible::line;
+        // every field named, so that a new one is not left out
+        let WslCall {
+            v,
+            distro,
+            rule,
+            root,
+            shell,
+            caller,
+            session,
+            reason,
+        } = self;
+        WslCall {
+            v: *v,
+            distro: line(distro),
+            rule: line(rule),
+            root: root.shown(),
+            shell: shell.as_ref().map(Proc::shown),
+            caller: caller.shown(),
+            session: session.as_deref().map(line),
+            reason: line(reason),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -316,6 +372,54 @@ mod tests {
         let older = r#"{"v":1,"distro":"Ubuntu","rule":"claude","root":{"pid":7,"start":8,"name":"bash","cmd":"bash -c x"},"caller":{"type":"claude","claude_pid":6,"herdr":null,"cwd":"~","repo":null,"branch":null},"session":null,"reason":""}"#;
         let c = decode(older).expect("a call of version 1");
         assert_eq!((c.root.cmd.as_str(), c.root.cmd_chars), ("bash -c x", None));
+    }
+
+    #[test]
+    fn a_decoded_call_shows_what_its_texts_hold() {
+        // as an older op-reason-ssh could send it: the characters as they were
+        let rlo = '\u{202E}';
+        let sent = WslCall {
+            v: 1,
+            distro: format!("Ubuntu{rlo}"),
+            rule: "shell".into(),
+            root: Proc {
+                pid: 1,
+                name: format!("evil{rlo}hs.png"),
+                cmd: format!("git push origin fix/{rlo}x\u{200B}"),
+                // the line was longer, and cut to fit
+                cmd_chars: Some(100),
+                ..Proc::default()
+            },
+            caller: Caller {
+                kind: "human".into(),
+                cwd: format!("~/src/{rlo}r"),
+                branch: Some(format!("main{rlo}")),
+                ..Caller::default()
+            },
+            session: Some(format!("s{rlo}")),
+            reason: format!("deploy{rlo}"),
+            ..WslCall::default()
+        };
+        let back = decode(&to_json(&sent)).unwrap();
+        assert_eq!(back.root.name, "evil<U+202E>hs.png");
+        assert_eq!(back.root.cmd, "git push origin fix/<U+202E>x<U+200B>");
+        assert_eq!(back.caller.cwd, "~/src/<U+202E>r");
+        assert_eq!(back.caller.branch.as_deref(), Some("main<U+202E>"));
+        assert_eq!(back.distro, "Ubuntu<U+202E>");
+        assert_eq!(back.session.as_deref(), Some("s<U+202E>"));
+        assert_eq!(back.reason, "deploy<U+202E>");
+        assert_eq!(back.root.pid, 1);
+        // each of the two takes 7 characters more: the line still counts as cut, and a line sent whole stays whole
+        assert_eq!(back.root.cmd_chars, Some(114));
+        let whole = Proc {
+            cmd_chars: Some(sent.root.cmd.chars().count()),
+            ..sent.root.clone()
+        }
+        .shown();
+        assert_eq!(whole.cmd_chars, Some(whole.cmd.chars().count()));
+        let mut plain = call();
+        plain.root.cmd_chars = Some(plain.root.cmd.chars().count());
+        assert_eq!(decode(&encode(&call())), Some(plain), "plain texts stay");
     }
 
     #[test]

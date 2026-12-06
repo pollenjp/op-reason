@@ -27,6 +27,8 @@
 #   the usage on stdout, exit 0
 #   English (OPREASON_LANG=en): headers, results and refusals in English
 #   Columns are aligned by display width (Japanese characters count 2)
+#   Control characters in a value are escapes; the characters that are not drawn as themselves (U+202E, U+200B) show
+#   their code points (<U+202E>), and --json writes them as JSON escapes
 #
 # ## How
 #
@@ -221,6 +223,21 @@ if [[ $(row ctrl 制御) == *'a\x1b[2Jb\x09c'* ]] && ! grep -q "${esc}" "${work}
 else
   ng "control characters in a logged value are shown as escapes, never sent to the terminal" "$(od -c "${work}/ctrl.out" | head)"
 fi
+# A record of an older op-reason holds U+202E (right-to-left override) and U+200B (zero-width space) as they are
+rlo=$(printf '\xe2\x80\xae')
+rec "{v: 1, id: \"hidden-1\", event: \"start\", epoch: (\$now - 20), kind: \"desktop\", caller: ${human},
+  reason: (\"古い版の\" + ([8238] | implode) + \"理由\"), args: [\"read\", (\"op://v/i/\" + ([8203] | implode) + \"f\")]}" \
+  >>"${dir}/log.jsonl"
+run hidden
+run hidden-json --json
+detail="$(cat "${work}/hidden.out")"
+if [[ $(row hidden 古い版の) == *'古い版の<U+202E>理由'*'op read op://v/i/<U+200B>f'* ]] && ! grep -q "${rlo}" "${work}/hidden.out" &&
+  ! grep -q "${rlo}" "${work}/hidden-json.out" && [[ $(jq -r 'select(.id == "hidden-1") | .reason' "${work}/hidden-json.out") == "古い版の${rlo}理由" ]]; then
+  ok "invisible characters in a logged value show their code points; --json escapes them (the same value)"
+else
+  ng "invisible characters in a logged value show their code points; --json escapes them (the same value)" "${detail}"
+fi
+unset detail
 run since-mb --since=5分
 detail="rc=${rc} err=$(cat "${work}/since-mb.err")"
 check "--since with a Japanese unit is a usage error (exit 2), not a crash" test "${rc}" == 2

@@ -18,7 +18,9 @@ use op_reason_core::contract::{
 use op_reason_core::lang::{self, Lang};
 use op_reason_core::log::{self, Caller, Fallback};
 use op_reason_core::messages::FallbackWhy;
-use op_reason_core::{base64, logview, messages, place, refs, result, settings, stdin, time};
+use op_reason_core::{
+    base64, invisible, logview, messages, place, refs, result, settings, stdin, time,
+};
 
 use crate::launch::{self, print_stderr, print_stdout};
 use crate::lock::{self, Holder, Outcome};
@@ -296,10 +298,8 @@ fn collect(lang: Lang, parsed: &Parsed) -> Call {
     let herdr = if std::env::var("HERDR_ENV").as_deref() == Ok("1") {
         let workspace = std::env::var("HERDR_WORKSPACE_ID").unwrap_or_default();
         if !workspace.is_empty() && launch::which("herdr").is_some() {
-            herdr_label = herdr_workspace_label(&workspace, Duration::from_secs(2))
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
+            herdr_label =
+                invisible::line(&herdr_workspace_label(&workspace, Duration::from_secs(2)));
         }
         Some(Herdr {
             workspace,

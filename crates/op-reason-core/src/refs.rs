@@ -303,22 +303,12 @@ pub fn read_file(path: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// A reference as the window and the log show it: control characters and the marks that change the direction of
-/// text become spaces, so that it cannot rewrite a line or pose as another reference; spaces at both ends go.
+/// A reference as the window and the log show it: control characters (and U+2028, U+2029) become spaces, so that it
+/// cannot rewrite a line; the marks that change the direction of text and the other characters that are not drawn
+/// become their code points, `<U+202E>` ([`crate::invisible::line`]), so that it cannot pose as another reference;
+/// spaces at both ends go.
 pub fn shown(r: &str) -> String {
-    r.chars()
-        .map(|c| {
-            if c.is_control()
-                || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-            {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect::<String>()
-        .trim_matches(' ')
-        .to_string()
+    crate::invisible::line(r).trim_matches(' ').to_string()
 }
 
 /// The vault and item IDs of a reference whose vault and item are both IDs (exactly 26 lowercase letters or digits,
@@ -571,8 +561,13 @@ mod tests {
 
     #[test]
     fn shown_replaces_control_and_direction_characters() {
-        assert_eq!(shown(" op://a/b\tc\u{2067}d "), "op://a/b c d");
+        assert_eq!(shown(" op://a/b\tc\u{2067}d "), "op://a/b c<U+2067>d");
         assert_eq!(shown("op://a\u{0085}b"), "op://a b", "C1 controls too");
+        assert_eq!(
+            shown("op://v/i\u{200B}/f\u{2028}"),
+            "op://v/i<U+200B>/f",
+            "a zero-width space shows; a separator is a space, trimmed at the end"
+        );
     }
 
     #[test]

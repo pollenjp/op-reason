@@ -161,9 +161,14 @@
       "expect": { "list": [], "from": [] }
     },
     {
-      "name": "control characters and direction marks become spaces",
+      "name": "control characters become spaces; direction marks and zero-width spaces show their code points",
       "args": ["read", "op://v/i/f\u0007\u202eevil"],
-      "expect": { "list": ["op://v/i/f  evil"], "from": [{ "kind": "args" }] }
+      "expect": { "list": ["op://v/i/f <U+202E>evil"], "from": [{ "kind": "args" }] }
+    },
+    {
+      "name": "a zero-width space and a tag inside a reference show their code points",
+      "args": ["read", "op://v/i\u200b/f\udb40\udc41"],
+      "expect": { "list": ["op://v/i<U+200B>/f<U+E0041>"], "from": [{ "kind": "args" }] }
     }
   ],
   "links": [

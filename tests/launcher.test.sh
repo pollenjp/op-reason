@@ -297,6 +297,25 @@ ${#toast1} == $((8 + 100 + 1)) && $(status_field '.ui.toast[2]') == "Human · op
 else
   ng "English labels, human caller, footer, and the toast reason cut at 100 characters" "$(status_field '.ui')"
 fi
+# Facts that hold characters which are not drawn as themselves (an entry of an older release sends them as they are):
+# U+202E (right-to-left override), U+200B (zero-width space), U+2028 (line separator), as UTF-8 bytes
+rlo=$(printf '\xe2\x80\xae')
+zwsp=$(printf '\xe2\x80\x8b')
+lsep=$(printf '\xe2\x80\xa8')
+hidden_facts=$(jq -c --arg rlo "${rlo}" --arg zw "${zwsp}" --arg ls "${lsep}" '
+  .reason = ("deploy " + $rlo + "gnp.exe" + $ls + "now") | .command = ("op read op://v/i/" + $rlo + "txt.exe")
+  | .place = {repo: ("o/r" + $zw), branch: ("main" + $rlo), cwd: ("~/" + $rlo + "w")}
+  | .caller.detail = ("bash" + $zw + " <- fish")
+  | .herdr = {workspace: "w1", label: ("de" + $rlo + "ploy"), pane: "w1:p2"}' <<<"${human_facts}")
+LANG_CODE=en FACTS=${hidden_facts} run hidden "$(LANG_CODE=en FACTS=${hidden_facts} payload desktop "${fake_op}" item get x)"
+detail="$(status_field '.ui')"
+check "invisible characters show their code points in the window's lines" test \
+  "$(status_field '[.ui.lines[1:6][][1]] | join(" | ")')" == \
+  'Human (terminal) · bash<U+200B> <- fish | workspace "de<U+202E>ploy" · pane w1:p2 | o/r<U+200B> (main<U+202E>) · ~/<U+202E>w | deploy <U+202E>gnp.exe now | op read op://v/i/<U+202E>txt.exe'
+check "and in the toast" test "$(status_field '.ui.toast[1:] | join(" | ")')" == \
+  'Reason: deploy <U+202E>gnp.exe now | Human · de<U+202E>ploy · op read op://v/i/<U+202E>txt.exe'
+check "nothing of them is left as it was" test "$(status_field '.ui' | grep -c "${rlo}\|${zwsp}\|${lsep}")" == 0
+unset detail
 run notify-en "$(notify_payload en end false)"
 title=$(status_field '.ui.toast[0]')
 body=$(status_field '.ui.toast[1]')

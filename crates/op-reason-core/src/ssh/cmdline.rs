@@ -1,7 +1,7 @@
 //! Command lines as the relay shows and records them: a Windows command line split into arguments, masked with the
 //! rules of `op` calls (`name=value` → `name=***`; design §9), and ssh's destination read from them.
 
-use crate::args;
+use crate::{args, invisible};
 
 /// Splits a Windows command line into arguments the way `CommandLineToArgvW` and the C runtime do: the program up to
 /// the first space or tab (or between the first pair of quotes), then arguments separated by spaces and tabs, where
@@ -108,7 +108,9 @@ fn mask_word(a: &str) -> String {
 
 /// The program's file name, then the arguments: as they are when they hold only `[A-Za-z0-9_./:=@%+,*?\\-]` (a
 /// Windows path stays as it was typed), otherwise in double quotes with `"` escaped as on a Windows command line;
-/// control characters as spaces.
+/// control characters (and U+2028, U+2029) as spaces, and the characters that change the direction of text or are not
+/// drawn as their code points, `<U+202E>` ([`crate::invisible::line`]): the window, its full text and the records show
+/// what the line holds, never a line that reads as another.
 pub fn display(args: &[String]) -> String {
     let Some((program, rest)) = args.split_first() else {
         return String::new();
@@ -124,10 +126,7 @@ pub fn display(args: &[String]) -> String {
 
 /// One argument as [`display`] shows it.
 fn word(arg: &str) -> String {
-    let a: String = arg
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let a = invisible::line(arg);
     let plain = !a.is_empty()
         && a.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_./:=@%+,*?-\\".contains(&b));

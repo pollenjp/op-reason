@@ -16,7 +16,7 @@ use op_reason_core::log::Caller;
 use op_reason_core::ssh::call::{self, Proc, WslCall};
 use op_reason_core::ssh::cmdline;
 use op_reason_core::ssh::roots::{self, Os, Rule};
-use op_reason_core::{messages, place};
+use op_reason_core::{invisible, messages, place};
 
 use crate::procfs::{self, Link};
 use crate::{launch, wrapper};
@@ -127,10 +127,7 @@ fn herdr() -> Option<Herdr> {
     }
     let workspace = std::env::var("HERDR_WORKSPACE_ID").unwrap_or_default();
     let label = if !workspace.is_empty() && launch::which("herdr").is_some() {
-        wrapper::herdr_workspace_label(&workspace, HERDR_LIMIT)
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect()
+        invisible::line(&wrapper::herdr_workspace_label(&workspace, HERDR_LIMIT))
     } else {
         String::new()
     };

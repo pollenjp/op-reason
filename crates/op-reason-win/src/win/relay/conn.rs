@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use op_reason_core::args;
 use op_reason_core::contract::{Herdr, Place};
 use op_reason_core::log::{self, Caller as LogCaller};
 use op_reason_core::place;
@@ -26,6 +25,7 @@ use op_reason_core::ssh::record::{
 use op_reason_core::ssh::roots::{self, Node, Os, Rule};
 use op_reason_core::ssh::wire::{self, Purpose, SessionBind, SignRequest};
 use op_reason_core::time;
+use op_reason_core::{args, invisible};
 
 use super::ask::{self, Outcome, Shown, Ticket};
 use super::{Shared, peer, pipe};
@@ -782,14 +782,11 @@ fn unknown(why: Unknown) -> Who {
     }
 }
 
-/// A value from another process for the window and the records: control characters as spaces, at most [`VALUE_MAX`]
+/// A value from another process for the window and the records: control characters as spaces, the characters that
+/// change the direction of text or are not drawn as their code points ([`invisible::line`]), at most [`VALUE_MAX`]
 /// characters.
 fn tidy(text: &str) -> String {
-    let flat: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    args::clip(&flat, VALUE_MAX, "…")
+    args::clip(&invisible::line(text), VALUE_MAX, "…")
 }
 
 fn tidy_purpose(p: Purpose) -> Purpose {

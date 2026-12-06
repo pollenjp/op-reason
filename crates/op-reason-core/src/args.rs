@@ -6,6 +6,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
+use crate::invisible;
+
 /// How the executable was invoked (the file name of `argv[0]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Invocation {
@@ -101,18 +103,22 @@ pub fn parse(args: &[OsString]) -> Parsed {
     parsed
 }
 
-/// Turns control characters (newline and tab too) into spaces, folds runs of spaces into one and trims spaces at both
-/// ends.
+/// Turns control characters (newline and tab too, and C1 controls) and the line and paragraph separators (U+2028,
+/// U+2029) into spaces, folds runs of spaces into one and trims spaces at both ends. The characters that change the
+/// direction of text or are not drawn ([`crate::invisible`]) become their code points, `<U+202E>`, so that a reason
+/// cannot read as something else in a window, a toast or the log.
 pub fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last_space = true;
     for c in text.chars() {
-        let c = if c.is_ascii_control() { ' ' } else { c };
-        if c == ' ' {
+        if c == ' ' || invisible::is_break(c) {
             if !last_space {
                 out.push(' ');
             }
             last_space = true;
+        } else if invisible::is_invisible(c) {
+            out.push_str(&invisible::mark(c));
+            last_space = false;
         } else {
             out.push(c);
             last_space = false;
@@ -208,8 +214,10 @@ fn is_bare_flag(a: &str) -> bool {
 }
 
 /// The command as shown: `op` and the masked arguments; arguments made only of `[A-Za-z0-9_./:=@%+,*?-]` as they are,
-/// others in double quotes with `\` and `"` escaped. Control characters (newline, tab, escape, …) become spaces, so
-/// that an argument cannot move the cursor or rewrite a terminal, the window or the toast.
+/// others in double quotes with `\` and `"` escaped. Control characters (newline, tab, escape, …) and U+2028, U+2029
+/// become spaces, so that an argument cannot move the cursor or rewrite a terminal, the window or the toast; the
+/// characters that change the direction of text or are not drawn become their code points, `<U+202E>`
+/// ([`crate::invisible::line`]), so that it cannot read as another command.
 pub fn display(masked: &[String]) -> String {
     let mut out = String::from("op");
     for a in masked {
@@ -220,12 +228,9 @@ pub fn display(masked: &[String]) -> String {
 }
 
 /// One argument as [`display`] shows it: as it is when it is made only of `[A-Za-z0-9_./:=@%+,*?-]`, otherwise in
-/// double quotes with `\` and `"` escaped; control characters become spaces.
+/// double quotes with `\` and `"` escaped; control characters become spaces, invisible characters `<U+202E>`.
 pub fn word(arg: &str) -> String {
-    let a: String = arg
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let a = invisible::line(arg);
     if !a.is_empty()
         && a.bytes().all(|b| {
             b.is_ascii_alphanumeric()
@@ -476,6 +481,24 @@ mod tests {
         );
         assert_eq!(normalize(" \t "), "");
         assert_eq!(normalize("a\u{7f}b"), "a b");
+        // C1 controls and the separators break lines too
+        assert_eq!(normalize("a\u{85}b\u{2028}c\u{2029} d"), "a b c d");
+        // what changes the direction of text, or is not drawn, shows its code point
+        assert_eq!(
+            normalize("deploy \u{202E}gnp.exe\u{202C} now"),
+            "deploy <U+202E>gnp.exe<U+202C> now"
+        );
+        assert_eq!(normalize("\u{200B} x \u{200B}"), "<U+200B> x <U+200B>");
+    }
+
+    #[test]
+    fn the_command_shows_invisible_characters() {
+        assert_eq!(
+            display(&mask(&["read".into(), "op://v/i/\u{202E}txt.exe".into()])),
+            "op read \"op://v/i/<U+202E>txt.exe\""
+        );
+        assert_eq!(word("a\u{2066}b\nc"), "\"a<U+2066>b c\"");
+        assert_eq!(word("plain"), "plain");
     }
 
     #[test]

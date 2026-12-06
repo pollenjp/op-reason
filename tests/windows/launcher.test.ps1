@@ -211,6 +211,25 @@ Check 'desktop runs whoami after op and signout --all when signed in' ($seq -ceq
 $both = [System.IO.File]::ReadAllText($r.out) + [System.IO.File]::ReadAllText($r.err)
 Check "whoami and signout write nothing to the launcher's stdout or stderr" (-not $both.Contains('SIGNOUT')) $both
 
+Write-Host '== The characters that are not drawn as themselves'
+# U+202E (right-to-left override), U+200B (zero-width space), U+E0041 (a tag), U+2028 (line separator): as an entry of an
+# older release sends them
+Reset-Fake
+$env:FAKE_NO_STDIN = '1'
+$rlo = [string][char]0x202E
+$zw = [string][char]0x200B
+$tag = [char]::ConvertFromUtf32(0xE0041)
+$hidden = New-Facts 'human' ('deploy ' + $rlo + 'gnp.exe' + [char]0x2028 + 'now') ('op read op://v/i/' + $rlo + 'txt.exe') ([ordered]@{ workspace = 'w1'; label = ('de' + $rlo + 'ploy'); pane = 'w1:p2' })
+$hidden.place = [ordered]@{ repo = ('o/r' + $zw); branch = ('main' + $tag); cwd = ('~\' + $rlo + 'w') }
+$r = Invoke-Launcher (New-Payload 'desktop' @('item', 'get', 'x') 'en' 'held' 90 'inherit' $hidden) 'hidden'
+$st = Get-Status
+$shown = (@($st.ui.lines | ForEach-Object { [string]$_[1] }) + @($st.ui.toast)) -join ' | '
+Check 'the window and the toast show their code points (Windows PowerShell 5.1)' (
+  $shown.Contains('workspace "de<U+202E>ploy" · pane w1:p2') -and $shown.Contains('o/r<U+200B> (main<U+E0041>) · ~\<U+202E>w') -and
+  $shown.Contains('deploy <U+202E>gnp.exe now') -and $shown.Contains('op read op://v/i/<U+202E>txt.exe') -and
+  $shown.Contains('Reason: deploy <U+202E>gnp.exe now') -and -not $shown.Contains($rlo) -and -not $shown.Contains($zw) -and
+  -not $shown.Contains($tag)) $shown
+
 Write-Host '== The named mutex'
 Reset-Fake
 $env:FAKE_NO_STDIN = '1'

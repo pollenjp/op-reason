@@ -266,18 +266,22 @@ fn cell(v: &str) -> String {
     }
 }
 
-/// Control characters (newline, tab, escape, ...) as visible escapes, so that a logged value cannot move the cursor,
-/// rewrite the screen or break the table.
+/// Control characters (newline, tab, escape, ...) and U+2028, U+2029 as visible escapes, so that a logged value
+/// cannot move the cursor, rewrite the screen or break the table; the characters that change the direction of text or
+/// are not drawn as their code points, `<U+202E>` ([`crate::invisible`]), as the windows show them, so that a value
+/// cannot read as another (a record of an older op-reason may hold them as they were).
 pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() {
+        if crate::invisible::is_break(c) {
             let u = c as u32;
             if u < 0x100 {
                 out.push_str(&format!("\\x{u:02x}"));
             } else {
                 out.push_str(&format!("\\u{{{u:x}}}"));
             }
+        } else if crate::invisible::is_invisible(c) {
+            out.push_str(&crate::invisible::mark(c));
         } else {
             out.push(c);
         }
@@ -635,8 +639,9 @@ pub fn run(
         return 0;
     }
     if json {
+        // the records as they are, with what a terminal would not show as itself escaped (the same values)
         for r in &rows {
-            let _ = writeln!(out, "{r}");
+            let _ = writeln!(out, "{}", crate::invisible::json(&r.to_string()));
         }
         return 0;
     }
@@ -694,6 +699,12 @@ mod tests {
     fn control_characters_are_made_visible() {
         assert_eq!(visible("a\u{1b}[2Jb\tc\nd"), "a\\x1b[2Jb\\x09c\\x0ad");
         assert_eq!(visible("日本\u{85}"), "日本\\x85");
+        assert_eq!(visible("a\u{2028}b"), "a\\u{2028}b");
+        assert_eq!(
+            visible("fix\u{202E}gnp.exe \u{200B}x"),
+            "fix<U+202E>gnp.exe <U+200B>x",
+            "what changes the direction of text, or is not drawn, as the windows show it"
+        );
     }
 
     #[test]
