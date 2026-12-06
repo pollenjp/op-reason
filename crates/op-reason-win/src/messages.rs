@@ -33,6 +33,9 @@ Wrapper options (first argument only)
                         --since 1d, --all, --json
   op-reason --settings  op-reason's settings: list, get, set, check
                         (op-reason --settings help)
+  op-reason --hook claude
+                        a PreToolUse hook for Claude Code: a reason for each
+                        SSH call, from the description of its tool calls
 
 AI agents: run op-reason --skill once to learn how to call op here.
 
@@ -74,6 +77,9 @@ wrapper の option (最初の引数のときだけ)
                         (--since 1d・--all・--json)
   op-reason --settings  op-reason の設定: list・get・set・check
                         (op-reason --settings help)
+  op-reason --hook claude
+                        Claude Code の PreToolUse の hook: SSH の呼び出しごとに、
+                        tool の呼び出しの説明から理由を渡す
 
 AI エージェントは、最初に op-reason --skill を打って呼び方を読んでください。
 
@@ -245,11 +251,12 @@ mod tests {
         }
     }
 
-    /// The usage names the settings.
+    /// The usage names the settings and the hook.
     #[test]
     fn usage_names_the_settings() {
         for lang in [Lang::En, Lang::Ja] {
             assert!(usage_full(lang, "9.8.7").contains("op-reason --settings"));
+            assert!(usage_full(lang, "9.8.7").contains("op-reason --hook claude"));
         }
     }
 

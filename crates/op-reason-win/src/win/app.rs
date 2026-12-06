@@ -166,6 +166,7 @@ pub fn run() -> i32 {
         }
         Plan::Log(rest) => return log_viewer(&rest, lang),
         Plan::Settings(rest) => return super::settings::run(&rest, lang),
+        Plan::Hook(rest) => return hook(&rest, lang),
         Plan::Refuse(refusal) => {
             let line = match refusal {
                 Refusal::EmptyReason => messages::empty_reason(lang),
@@ -181,6 +182,21 @@ pub fn run() -> i32 {
         Plan::Run { mode, kind } => (mode, kind),
     };
     run_call(&Ctx::collect(lang, &parsed), &parsed, mode, kind)
+}
+
+/// `op-reason.exe --hook claude`: Claude Code's call on stdin, the answer on stdout (design
+/// `2026-12-06-ssh-reason-hook-design.md`), with `%LOCALAPPDATA%\op-reason\hook.json`.
+fn hook(args: &[OsString], lang: Lang) -> i32 {
+    let env = |key: &str| std::env::var(key).ok();
+    let path = op_reason_core::hook::config::default_path(&env);
+    op_reason_core::hook::run(
+        args,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr().lock(),
+        path.as_deref(),
+        lang,
+    )
 }
 
 /// The log viewer (`op-reason --log`, or the exe named `op-reason-log.exe`), reading `%LOCALAPPDATA%\op-reason`.

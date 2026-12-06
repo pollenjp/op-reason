@@ -12,10 +12,12 @@
 //! - [`stdin`]: what `op.exe` gets on stdin (`NUL` when op would read an empty item template)
 //! - [`ssh`]: the SSH relay's portable parts (the agent protocol, the roots of calls, decisions, records);
 //!   [`sha256`]: the digest of its key fingerprints
+//! - [`hook`]: `op-reason --hook claude`, the reason of each SSH call from Claude Code's tool calls
 
 pub mod args;
 pub mod base64;
 pub mod contract;
+pub mod hook;
 pub mod invisible;
 pub mod json;
 pub mod lang;

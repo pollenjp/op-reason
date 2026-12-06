@@ -51,6 +51,7 @@ fn call_table() {
             Plan::UsageError(_) => "error",
             Plan::Log(_) => "log",
             Plan::Settings(_) => "settings",
+            Plan::Hook(_) => "hook",
             Plan::Refuse(_) => "refuse",
             Plan::Run { .. } => "run",
         };

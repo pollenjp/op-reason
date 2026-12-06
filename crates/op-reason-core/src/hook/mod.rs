@@ -1,0 +1,423 @@
+//! `op-reason --hook claude`: a `PreToolUse` hook for Claude Code (design `2026-12-06-ssh-reason-hook-design.md`).
+//! Before each call of the Bash and PowerShell tools it
+//!
+//! 1. fills `OPREASON_SSH_REASON` from the call's description when the command does not mention it ([`rewrite`]),
+//! 2. denies a command that visibly runs ssh without mentioning it ([`detect`]),
+//! 3. passes the reason through the tools that run a command on another machine (`forward` in [`config`]).
+//!
+//! It never approves a call (no `permissionDecision: "allow"`), never exits 2, and prints nothing when it has nothing
+//! to say. The lexers ([`sh`], [`ps`]) know just enough of each shell for that.
+
+pub mod config;
+pub mod detect;
+pub mod ps;
+pub mod rewrite;
+pub mod sh;
+
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::json;
+use crate::lang::Lang;
+
+/// The deepest nesting the lexers and the detection follow (substitutions, `-c` strings, wrappers).
+pub const DEPTH_MAX: usize = 64;
+
+/// The longest call read from stdin; a longer one is left as it is.
+pub const INPUT_MAX: u64 = 4 * 1024 * 1024;
+
+/// Permission modes in which the hook leaves every call as it is: in them nobody can approve a call that a changed
+/// command or a denial would make ask (`plan` runs read-only commands only, `dontAsk` denies what is not allowed).
+pub const QUIET_MODES: [&str; 2] = ["plan", "dontAsk"];
+
+/// The variable of the reason (as the relay reads it).
+pub const ENV_REASON: &str = crate::ssh::call::ENV_REASON;
+/// Where the reason came from: unset (given as such), [`SOURCE_BASH`] or [`SOURCE_POWERSHELL`].
+pub const ENV_SOURCE: &str = crate::ssh::call::ENV_REASON_SOURCE;
+/// The description of a call of Claude Code's Bash tool.
+pub const SOURCE_BASH: &str = crate::ssh::call::SOURCE_BASH;
+/// The description of a call of Claude Code's PowerShell tool.
+pub const SOURCE_POWERSHELL: &str = crate::ssh::call::SOURCE_POWERSHELL;
+
+/// A word of a simple command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    /// The word with its quotes and escapes taken off (an expansion leaves nothing).
+    pub value: String,
+    /// No expansion in it: `value` is what the program gets.
+    pub literal: bool,
+    /// The word as written.
+    pub raw: String,
+    /// Bash: the length of `NAME=` (or `NAME+=`) when the word starts with an assignment.
+    pub assign: Option<usize>,
+    /// Its bytes in the command, when the hook may write right after it (not inside a string parsed as a command of
+    /// its own, nor inside backquotes).
+    pub span: Option<(usize, usize)>,
+}
+
+/// A simple command: its words, redirections taken out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Simple {
+    pub words: Vec<Word>,
+}
+
+/// The shell of a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    /// The Bash tool (bash or zsh; Git Bash on Windows).
+    Sh,
+    /// The PowerShell tool.
+    Ps,
+}
+
+impl Dialect {
+    /// The simple commands of `command` in this shell (`None`: the lexer cannot follow it).
+    pub fn parse(self, command: &str) -> Option<Vec<Simple>> {
+        match self {
+            Dialect::Sh => sh::parse(command),
+            Dialect::Ps => ps::parse(command),
+        }
+    }
+
+    /// The value of `OPREASON_SSH_REASON_SOURCE` for a description of this tool.
+    pub fn source(self) -> &'static str {
+        match self {
+            Dialect::Sh => SOURCE_BASH,
+            Dialect::Ps => SOURCE_POWERSHELL,
+        }
+    }
+}
+
+/// Runs the hook: `args` after `--hook`, the call on `input`, the answer on `out`. Returns the exit code: 0, or 1 for
+/// a wrong option (never 2, which would block the call).
+pub fn run(
+    args: &[OsString],
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    config_path: Option<&Path>,
+    lang: Lang,
+) -> i32 {
+    if args.len() != 1 || args[0] != "claude" {
+        let _ = err.write_all(usage(lang).as_bytes());
+        return 1;
+    }
+    let mut text = String::new();
+    let mut limited = input.take(INPUT_MAX + 1);
+    if limited.read_to_string(&mut text).is_err() || text.len() as u64 > INPUT_MAX {
+        return 0;
+    }
+    let (cfg, warning) = config::load(config_path);
+    if let Some(w) = warning {
+        let _ = writeln!(err, "{}{w}", crate::messages::PREFIX);
+    }
+    if let Some(answer) = answer(&text, &cfg, lang) {
+        let _ = out.write_all(answer.as_bytes());
+        let _ = out.write_all(b"\n");
+        let _ = out.flush();
+    }
+    0
+}
+
+/// The answer to one call (Claude Code's `PreToolUse` input as JSON), `None` to leave it as it is.
+pub fn answer(input: &str, cfg: &config::Config, lang: Lang) -> Option<String> {
+    let call: Value = serde_json::from_str(input).ok()?;
+    if let Some(event) = call.get("hook_event_name")
+        && event != "PreToolUse"
+    {
+        return None;
+    }
+    if call
+        .get("permission_mode")
+        .and_then(Value::as_str)
+        .is_some_and(|m| QUIET_MODES.contains(&m))
+    {
+        return None;
+    }
+    let dialect = match call.get("tool_name")?.as_str()? {
+        "Bash" => Dialect::Sh,
+        "PowerShell" => Dialect::Ps,
+        _ => return None,
+    };
+    let tool_input = call.get("tool_input")?.as_object()?;
+    let command = tool_input.get("command")?.as_str()?;
+    let description = tool_input
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let output = match rewrite::rewrite(dialect, command, description, cfg) {
+        rewrite::Outcome::Pass => return None,
+        rewrite::Outcome::Deny { seen } => json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": deny_message(lang, dialect, &seen, !cfg.forward.is_empty()),
+            }
+        }),
+        rewrite::Outcome::Rewrite(new) => {
+            let mut updated = tool_input.clone();
+            updated.insert("command".to_owned(), Value::String(new));
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "updatedInput": updated,
+                }
+            })
+        }
+    };
+    Some(json::to_ascii(&output.to_string()))
+}
+
+/// `--hook` with other words.
+pub fn usage(lang: Lang) -> String {
+    match lang {
+        Lang::En => "Usage: op-reason --hook claude\n  A PreToolUse hook for Claude Code's Bash and PowerShell tools: \
+                     it reads the call on stdin and gives the reason of\n  SSH calls (OPREASON_SSH_REASON). See the \
+                     README (Claude Code: the reason of each SSH call).\n"
+            .to_owned(),
+        Lang::Ja => "使い方: op-reason --hook claude\n  Claude Code の Bash と PowerShell の tool の PreToolUse の hook \
+                     です。呼び出しを stdin から読み、SSH の呼び出しの\n  理由 (OPREASON_SSH_REASON) を渡します。README \
+                     の「Claude Code: SSH の呼び出しごとの理由」を見てください。\n"
+            .to_owned(),
+    }
+}
+
+/// The reason of a denial: what was seen, how to give a reason in this shell, and where to read more.
+pub fn deny_message(lang: Lang, dialect: Dialect, seen: &str, forward: bool) -> String {
+    let example = match (lang, dialect) {
+        (Lang::En, Dialect::Sh) => {
+            format!("export {ENV_REASON}='push the login fix to origin on github.com'; {seen} …")
+        }
+        (Lang::En, Dialect::Ps) => {
+            format!("$env:{ENV_REASON} = 'push the login fix to origin on github.com'; {seen} …")
+        }
+        (Lang::Ja, Dialect::Sh) => {
+            format!(
+                "export {ENV_REASON}='ログインの修正を github.com の origin に push する'; {seen} …"
+            )
+        }
+        (Lang::Ja, Dialect::Ps) => format!(
+            "$env:{ENV_REASON} = 'ログインの修正を github.com の origin に push する'; {seen} …"
+        ),
+    };
+    match lang {
+        Lang::En => {
+            let mut m = format!(
+                "op-reason: this command uses an SSH key ({seen}) but gives no reason. The user approves each use of \
+                 the key in op-reason's window, which shows the reason. Run it again with the reason in {ENV_REASON}: \
+                 one sentence on what for and where to (the host or the repository). For example:\n{example}\n"
+            );
+            if forward {
+                m.push_str(
+                    "A command for another machine (such as hc exec) takes it the same way: op-reason passes it on.\n",
+                );
+            }
+            m.push_str("More: op-reason --skill");
+            m
+        }
+        Lang::Ja => {
+            let mut m = format!(
+                "op-reason: このコマンドは SSH の鍵を使います ({seen}) が、理由がありません。ユーザーは鍵を使うたびに、\
+                 理由の出る op-reason のウィンドウで承認します。{ENV_REASON} に理由を入れて打ち直してください。\
+                 何のために・どこへ (ホストか repository) を 1 文で書きます。例:\n{example}\n"
+            );
+            if forward {
+                m.push_str(
+                    "別のマシンへ送るコマンド (hc exec など) も同じ書き方で、op-reason が先へ渡します。\n",
+                );
+            }
+            m.push_str("詳しくは op-reason --skill");
+            m
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(tool: &str, command: &str, description: &str) -> String {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PreToolUse",
+            "permission_mode": "default",
+            "tool_name": tool,
+            "tool_input": {
+                "command": command,
+                "description": description,
+                "timeout": 120000,
+                "run_in_background": false,
+                "dangerouslyDisableSandbox": true,
+            },
+            "tool_use_id": "t",
+        })
+        .to_string()
+    }
+
+    fn parsed(answer: &str) -> Value {
+        assert!(answer.is_ascii(), "{answer}");
+        serde_json::from_str(answer).unwrap()
+    }
+
+    #[test]
+    fn a_rewrite_keeps_every_other_field_and_decides_nothing() {
+        let a = answer(
+            &call("Bash", "make", "Build it"),
+            &config::Config::default(),
+            Lang::En,
+        )
+        .unwrap();
+        let v = parsed(&a);
+        let out = &v["hookSpecificOutput"];
+        assert_eq!(out["hookEventName"], "PreToolUse");
+        assert!(out.get("permissionDecision").is_none(), "{a}");
+        let input = &out["updatedInput"];
+        assert_eq!(
+            input["command"],
+            "export OPREASON_SSH_REASON='Build it' OPREASON_SSH_REASON_SOURCE=bash-description; make"
+        );
+        assert_eq!(input["description"], "Build it");
+        assert_eq!(input["timeout"], 120000);
+        assert_eq!(input["run_in_background"], false);
+        assert_eq!(
+            input["dangerouslyDisableSandbox"], true,
+            "fields the hook does not know stay"
+        );
+    }
+
+    #[test]
+    fn a_denial_says_what_and_how() {
+        let a = answer(
+            &call("Bash", "git push", "Push"),
+            &config::Config::default(),
+            Lang::En,
+        )
+        .unwrap();
+        let out = &parsed(&a)["hookSpecificOutput"];
+        assert_eq!(out["permissionDecision"], "deny");
+        let why = out["permissionDecisionReason"].as_str().unwrap();
+        assert!(
+            why.contains("(git push)") && why.contains("export OPREASON_SSH_REASON='"),
+            "{why}"
+        );
+        assert!(
+            why.contains("op-reason --skill") && !why.contains("hc exec"),
+            "{why}"
+        );
+        let a = answer(
+            &call("PowerShell", "ssh web1", "Check"),
+            &config::Config::default(),
+            Lang::Ja,
+        )
+        .unwrap();
+        let why = parsed(&a)["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            why.contains("$env:OPREASON_SSH_REASON = '") && why.contains("(ssh)"),
+            "{why}"
+        );
+        let forward = config::Config {
+            forward: vec![config::Forward {
+                command: vec!["hc".into(), "exec".into()],
+                env: vec!["--env".into(), "{name}={value}".into()],
+            }],
+            ..config::Config::default()
+        };
+        assert!(deny_message(Lang::En, Dialect::Sh, "ssh", true).contains("hc exec"));
+        assert!(
+            answer(&call("Bash", "git fetch", "Fetch"), &forward, Lang::En)
+                .unwrap()
+                .contains("hc exec")
+        );
+    }
+
+    #[test]
+    fn other_tools_events_modes_and_garbage_are_left_alone() {
+        let cfg = config::Config::default();
+        assert_eq!(answer(&call("Read", "make", "x"), &cfg, Lang::En), None);
+        let post = call("Bash", "make", "x").replace("PreToolUse", "PostToolUse");
+        assert_eq!(answer(&post, &cfg, Lang::En), None);
+        for mode in QUIET_MODES {
+            let quiet =
+                call("Bash", "git push", "x").replace("\"default\"", &format!("\"{mode}\""));
+            assert_eq!(answer(&quiet, &cfg, Lang::En), None, "{mode}");
+        }
+        let bypass = call("Bash", "make", "x").replace("\"default\"", "\"bypassPermissions\"");
+        assert!(answer(&bypass, &cfg, Lang::En).is_some());
+        assert_eq!(answer("not json", &cfg, Lang::En), None);
+        assert_eq!(answer("{}", &cfg, Lang::En), None);
+        assert_eq!(
+            answer(
+                r#"{"tool_name":"Bash","tool_input":{"command":5}}"#,
+                &cfg,
+                Lang::En
+            ),
+            None
+        );
+        // no event name: still a PreToolUse call
+        assert!(
+            answer(
+                r#"{"tool_name":"Bash","tool_input":{"command":"ls","description":"List"}}"#,
+                &cfg,
+                Lang::En
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn run_exits_0_or_1_and_never_2() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let input = call("Bash", "make", "Build");
+        let code = run(
+            &[OsString::from("claude")],
+            &mut input.as_bytes(),
+            &mut out,
+            &mut err,
+            None,
+            Lang::En,
+        );
+        assert_eq!(code, 0);
+        assert!(String::from_utf8(out).unwrap().ends_with("}\n"));
+        for args in [vec![], vec!["codex"], vec!["claude", "x"]] {
+            let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            assert_eq!(
+                run(
+                    &args,
+                    &mut "".as_bytes(),
+                    &mut out,
+                    &mut err,
+                    None,
+                    Lang::Ja
+                ),
+                1
+            );
+            assert!(out.is_empty());
+            assert!(
+                String::from_utf8(err)
+                    .unwrap()
+                    .contains("op-reason --hook claude")
+            );
+        }
+        let big = "x".repeat(INPUT_MAX as usize + 10);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[OsString::from("claude")],
+            &mut big.as_bytes(),
+            &mut out,
+            &mut err,
+            None,
+            Lang::En,
+        );
+        assert_eq!((code, out.is_empty()), (0, true));
+    }
+}

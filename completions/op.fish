@@ -112,6 +112,7 @@ complete -c __OPREASON_CMD__ -n 'test (count (commandline -xpc)) -eq 1' -l skill
 complete -c __OPREASON_CMD__ -n 'test (count (commandline -xpc)) -eq 1' -l log -d 'Show who called op and why (op-reason)'
 complete -c __OPREASON_CMD__ -n 'test (count (commandline -xpc)) -eq 1' -l completion -x -a fish -d 'Print the fish completion (op-reason)'
 complete -c __OPREASON_CMD__ -n 'test (count (commandline -xpc)) -eq 1' -l settings -d "op-reason's settings: list, get, set, check (op-reason)"
+complete -c __OPREASON_CMD__ -n 'test (count (commandline -xpc)) -eq 1' -l hook -x -a claude -d "A hook for Claude Code: a reason for each SSH call (op-reason)"
 
 # --- op-reason --settings: its words and the settings (never op's commands)
 

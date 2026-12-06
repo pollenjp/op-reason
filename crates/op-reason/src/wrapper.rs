@@ -253,6 +253,7 @@ pub fn run(name: Name, argv: Vec<OsString>) -> i32 {
         }
         Plan::Log(rest) => return log_viewer(&rest),
         Plan::Settings(rest) => return crate::settings::run(&rest, lang),
+        Plan::Hook(rest) => return hook(&rest, lang),
         Plan::Refuse(_) | Plan::Run { .. } => match plan {
             Plan::Run { mode, kind } => (Some(mode), Some(kind)),
             _ => (None, None),
@@ -270,6 +271,21 @@ pub fn run(name: Name, argv: Vec<OsString>) -> i32 {
         return call.refuse(refusal.why(), args::EXIT_NO_REASON, true, &[line]);
     };
     run_call(call, &parsed, mode, kind)
+}
+
+/// `op-reason --hook claude`: Claude Code's call on stdin, the answer on stdout (design
+/// `2026-12-06-ssh-reason-hook-design.md`), with `${XDG_CONFIG_HOME:-~/.config}/op-reason/hook.json`.
+fn hook(args: &[OsString], lang: Lang) -> i32 {
+    let env = |key: &str| std::env::var(key).ok();
+    let path = op_reason_core::hook::config::default_path(&env);
+    op_reason_core::hook::run(
+        args,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr().lock(),
+        path.as_deref(),
+        lang,
+    )
 }
 
 /// The log viewer (`op-reason-log`, `op-reason --log`).
