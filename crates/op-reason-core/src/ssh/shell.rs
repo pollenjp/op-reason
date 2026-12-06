@@ -49,15 +49,46 @@ fn has_blank(s: &str) -> bool {
     s.contains(is_blank)
 }
 
-/// The words of `text`, and where the word whose quote does not close starts (`None` when every quote closes).
+/// The characters that end a word outside quotes and make words of their own (`;`, `&&`, `||`, `|`, `(`, `)`).
+fn is_operator(c: char) -> bool {
+    matches!(c, ';' | '&' | '|' | '(' | ')')
+}
+
+/// The words of `text`, and where the word whose quote does not close starts (`None` when every quote closes). An
+/// operator outside quotes is a word of its own: a run of `;`, `&` and `|`, or one `(` or `)`.
 fn words(text: &str) -> (Vec<Word>, Option<usize>) {
     let mut out = Vec::new();
     let mut it = text.char_indices().peekable();
     loop {
         while it.next_if(|&(_, c)| is_blank(c)).is_some() {}
-        let Some(&(start, _)) = it.peek() else {
+        let Some(&(start, first)) = it.peek() else {
             return (out, None);
         };
+        if is_operator(first) {
+            it.next();
+            let mut end = start + first.len_utf8();
+            if !matches!(first, '(' | ')') {
+                while let Some((j, c)) = it.next_if(|&(_, c)| matches!(c, ';' | '&' | '|')) {
+                    end = j + c.len_utf8();
+                }
+            }
+            let value = text[start..end].to_owned();
+            let at = value
+                .char_indices()
+                .map(|(k, c)| At {
+                    value: k,
+                    text: start + k,
+                    len: c.len_utf8(),
+                    quote: Quote::Out,
+                })
+                .collect();
+            out.push(Word {
+                span: start..end,
+                value,
+                at,
+            });
+            continue;
+        }
         let mut value = String::new();
         let mut at = Vec::new();
         let mut push = |c: char, i: usize, quote: Quote| {
@@ -72,7 +103,7 @@ fn words(text: &str) -> (Vec<Word>, Option<usize>) {
         let mut quote = Quote::Out;
         let mut end = text.len();
         while let Some(&(i, c)) = it.peek() {
-            if quote == Quote::Out && is_blank(c) {
+            if quote == Quote::Out && (is_blank(c) || is_operator(c)) {
                 end = i;
                 break;
             }
@@ -505,6 +536,12 @@ mod tests {
         assert_eq!(values(r"eval 'it'\''s'"), v(&["eval", "it's"]));
         assert_eq!(values("a\\\nb"), v(&["ab"]), "a line continuation");
         assert_eq!(values("x=\"1 2\"y"), v(&["x=1 2y"]));
+        assert_eq!(
+            values("a;b&&c||d|e (f) 'g;h' i\\;j"),
+            v(&[
+                "a", ";", "b", "&&", "c", "||", "d", "|", "e", "(", "f", ")", "g;h", "i;j"
+            ])
+        );
         let (w, open) = words("a 'b c");
         assert_eq!((w.len(), open), (1, Some(2)), "a quote that does not close");
         assert_eq!(words("").0.len(), 0);
@@ -536,6 +573,11 @@ mod tests {
         assert_eq!(
             bash("op signin --raw | op read --session"),
             "op signin --raw | op read --session"
+        );
+        assert_eq!(
+            bash("true --session k1; X=k2&& (op read --session k3)"),
+            "true --session ***; X=***&& (op read --session ***)",
+            "an operator ends a value"
         );
         assert_eq!(
             bash("git push origin main"),

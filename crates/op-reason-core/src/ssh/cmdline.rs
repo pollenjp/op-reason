@@ -80,7 +80,7 @@ pub fn mask(args: &[String]) -> Vec<String> {
 /// The program's file name, then the arguments: as they are when they hold only `[A-Za-z0-9_./:=@%+,*?\\-]` (a
 /// Windows path stays as it was typed), otherwise in double quotes with `"` escaped as on a Windows command line;
 /// control characters (and U+2028, U+2029) as spaces, and the characters that change the direction of text or are not
-/// drawn as their code points, `<U+202E>` ([`crate::invisible::line`]): the window, its full text and the records show
+/// drawn as their code points, `<U+202E>` ([`crate::invisible::line`]): the window and the records show
 /// what the line holds, never a line that reads as another.
 pub fn display(args: &[String]) -> String {
     let Some((program, rest)) = args.split_first() else {
