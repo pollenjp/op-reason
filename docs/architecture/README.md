@@ -204,7 +204,8 @@ no GPU, no swap chain, no wait for the display's refresh); the windows of `op` c
    of `tests/cases/roots.json`: a `claude.exe` ancestor's child; else an interactive shell's child (a shell whose
    arguments run no command and no script; this rule also gives the shell, for the terminal answer); else the client's
    parent. The facts that `op-reason-ssh` puts first on `ssh.exe`'s command line (`-o#OPREASON_SSH_CALL=<base64>`,
-   which OpenSSH skips as a comment) are taken off the client's arguments before anything reads or shows them. A client
+   which OpenSSH skips as a comment) are taken off the arguments of the client and of the processes above it before
+   anything reads or shows them. A client
    whose parent is `wsl.exe`, `wslhost.exe` or `C:\Windows\System32\bash.exe` is a WSL call: its root, caller, place and
    reason come from those facts, else from `OPREASON_SSH_CALL` in its environment (an older `op-reason-ssh`), or it has
    none (each signature a call of its own). Windows clients give their reason in `OPREASON_SSH_REASON`. A root or shell
@@ -290,10 +291,12 @@ the record with that answer.
 
 Command lines are masked with the rules of `op` calls, without the rule for what follows `--`, and inside every argument
 that holds blanks (a shell's `-c` string, `eval`'s words, a remote command, `cmd /c`, `pwsh -Command`) word by word as a
-POSIX shell splits it, however deep the lines are wrapped (`ssh::shell`). Only the values change; a value whose
-characters the quoting splits puts its word in single quotes again; a line whose quote does not close is masked from
-the first word that could hold a value to its end; an assignment that holds blanks is masked whole unless it stands in a
-command line (after a shell's `-c`, `eval`, ssh's destination, `cmd /c`, `pwsh -Command`)
+POSIX shell splits it, however deep the lines are wrapped (`ssh::shell`); text that is not known to be a command line is
+split at spaces only. Only the values change, and a value covers the words glued to it; a value whose characters the
+quoting splits puts its word in single quotes again; a line whose quote does not close is masked from the first word
+that could hold a value to its end; an assignment that holds blanks is masked whole unless it stands in a command line
+(after a shell's `-c`, `eval`, ssh's destination, `cmd /c`, `pwsh -Command`). What the earlier masking (each piece
+between spaces) hid is masked as well
 ([design](../superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) §3).
 
 The window, its toasts and notifications, and the records show the characters that change the direction of text or are

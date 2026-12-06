@@ -31,7 +31,7 @@
   remote command the value stayed, and a quoted `name="a b"` came out half. They are now read word by word as a shell
   splits them (in the window, its full text and the records), however deep the lines are wrapped; a line whose quote
   does not close is masked from the first word that could hold a value, and an assignment that holds blanks is masked
-  whole unless it stands in a command line.
+  whole unless it stands in a command line. What the earlier masking hid stays masked.
 - **`op-reason-ssh` no longer puts the facts of a call in `ssh.exe`'s environment.** With `SendEnv` and a pattern such
   as `*` in the ssh configuration, `ssh.exe` sent `OPREASON_SSH_CALL` (the root's masked command line, the directory,
   the repository and branch, the reason) to the server, and `SendEnv -<pattern>` cannot take a name out of a pattern.

@@ -69,19 +69,27 @@
 `ssh::shell` splits a command line as a POSIX shell does: blanks (space, tab, newline) between words; single quotes take
 everything up to the next single quote; double quotes take everything up to the next unescaped double quote, a
 backslash escaping `\`, `"`, `$` and backquote in them; outside quotes a backslash takes the next character, and a
-backslash before a newline joins the lines. An operator outside quotes is a word of its own (a run of `;`, `&` and `|`,
-or one parenthesis). `$(…)`, backquotes and redirections are characters of a word.
+backslash before a newline joins the lines (a word made of nothing else is no word). An operator outside quotes is a
+word of its own (a run of `;`, `&` and `|`, or one parenthesis). `$(…)`, backquotes and redirections are characters of a
+word.
+
+Text that is not known to be a command line (§3.3; an argument of another program, such as an ssh option
+`SetEnv NAME=a&b`) is split at spaces only, as op-reason split it before: a tab, a newline or an operator is a character
+of a value there. Its quotes and escapes are read the same way.
 
 ### 3.2 Rules, word by word
 
 - `--session` or `--secret-key`: the next word is masked, also when it comes after the end of an inner command line
-  (`sh -c 'op read --session' X`).
+  (`sh -c 'op read --session' X`). A second `--session` in that place stays, and the word after it is masked.
 - `--session=…` or `--secret-key=…`: what follows `=`.
-- A word that starts with `-` or `op://` stays, unless it holds blanks: then the words inside it
-  (`--command=op read --session X`).
-- `name=value` (no blank before the first `=`): what follows `=` to the end of the word, closing the quote the `=` was
-  in (`'a=***'`). A `name=value` word that holds blanks is masked whole, unless it stands where a command line stands
-  (§3.3): there it is an assignment in front of a command (`GIT_SSH_COMMAND=*** git push`).
+- A word written with `-` or `op://` at its start stays, unless it holds blanks: then the words inside it
+  (`--command=op read --session X`). Written with a quote or a backslash in front (`'--password=x'`), it is a word like
+  another, as op-reason read it before.
+- `name=value` (no blank before the first `=`): what follows `=`, closing the quote the `=` was in (`'a=***'`). A
+  `name=value` word that holds blanks is masked whole, unless it stands where a command line stands (§3.3): there it is
+  an assignment in front of a command (`GIT_SSH_COMMAND=*** git push`).
+- A masked value covers the words glued to it (no blank between them), but not the operators at their end: `a&3` is one
+  value, `k;` keeps its `;`. An operator ends a command: a `--session` right before it has no value.
 - Any other word that holds blanks: the words inside it, recursively, at most 8 levels deep (a deeper word that holds
   blanks is masked whole).
 
@@ -90,8 +98,9 @@ or one parenthesis). `$(…)`, backquotes and redirections are characters of a w
 The words after a shell's `-c` (alone or in a group such as `-lc`; `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `ash`,
 `yash`, `fish` with `--command` too, `su`, `script`; also when another command runs them, as `sudo bash -c` or
 `env A=1 sh -c`), after `eval`, after ssh's destination (its options read as `cmdline::destination` reads them), after
-`cmd /c` or `/k`, and after `-Command` or `-c` of `pwsh` and `powershell`. An operator starts over. Only how a
-`name=value` word that holds blanks is read depends on it, so a place it does not know only masks more.
+`cmd /c` or `/k`, and after `-Command` or `-c` of `pwsh` and `powershell`; a whole line given to `ssh::shell::mask_line`.
+An operator starts over. It decides how the text inside a word is split (§3.1) and how a `name=value` word that holds
+blanks is read; a place it does not know only masks more.
 
 ### 3.4 Editing the line
 
@@ -107,7 +116,15 @@ between blanks, quotes as plain characters: from the first word that could hold 
 value of a `name=value`) to the end of the line becomes `***`. A line where nothing could hold a value stays as written
 (`git commit -m it's done`).
 
-### 3.6 Where it is used
+### 3.6 What op-reason masked before stays masked
+
+For an argument that holds blanks, the earlier masking (each piece between spaces by op's rules: what follows the
+first `=` of a piece that does not start with `-` or `op://`) is made as well, and its edits merge with the new ones
+(one inside another goes; two that overlap become one `***`). Nothing it hid shows now, whatever the words read
+otherwise: a comparison with the earlier masking over 500,000 random argument lists found none. The cost is what it
+cost before: `X=a&&b` shows `X=***`, without its `&&`.
+
+### 3.7 Where it is used
 
 `cmdline::shown`, which knows the program: the relay's window (the root's line and the ssh command), its records, and
 the root's line that `op-reason-ssh` sends. `cmdline::mask` does the same without the program. `args::mask`, for `op`'s
@@ -141,7 +158,9 @@ own arguments, is unchanged: after `--` it already masks all but the command's n
 ### 4.3 The relay
 
 - It takes the argument off the client's arguments when it comes right after the program (anywhere else such a text is
-  the caller's word), before the command is shown, recorded, or read by the rules of roots and destinations.
+  the caller's word), before the command is shown, recorded, or read by the rules of roots and destinations; and off
+  the processes above the client too (an `ssh.exe` that starts another for ProxyJump would be the root of that one, its
+  line full of base64).
 - The facts of a WSL call come from the argument; without one, from `OPREASON_SSH_CALL` in the client's environment
   (an older `op-reason-ssh`). They are taken on trust as before (§10 of the relay design): a program of the user's can
   forge either.
@@ -167,6 +186,10 @@ own arguments, is unchanged: after `--` it already masks all but the command's n
 | The reason's breaks | C1 controls, U+2028 and U+2029 fold into spaces too | They broke lines in the window |
 | A `name=value` that holds blanks | Masked whole, unless it stands in a command line | Always reading it as words shows half a value (`docker -e "PASSWORD=a b"`); always masking it whole hides the root command of `GIT_SSH_COMMAND=op-reason-ssh git push` |
 | A quote that does not close | From the first word that could hold a value to the end of the line | Masking the whole line hides commit messages with an apostrophe; masking only the open word could leave a value |
+| Text that is not known to be a command line | Split at spaces only, quotes read | A tab, `&` or `;` in a value of another program's argument (`SetEnv DB_PASSWORD=Tr0ub4dor&3`) is part of the value, as op-reason read it before |
+| A value glued to more words | It covers them, but not the operators at their end | `a&3` is one value outside a shell's reading too; `k;` keeps its `;` on the line shown |
+| The earlier masking | Made as well, as a floor (§3.6) | Whatever the words read otherwise, nothing it hid shows; a review before the pull request found two such cases (a line continuation, operators in another program's argument), a comparison of random lists more |
+| An option in quotes (`'--password=x'`) | A word like another, its value masked | As op-reason read it before; an option as written still stays (`--format=%H`) |
 | Depth | 8 levels | Real command lines go two or three deep (Claude Code's `bash -c` and `eval`) |
 | How the facts travel | The argument (§4.2) | `SendEnv -…` cannot work (§4.1); `ssh -G` first would start another `ssh.exe` for every call and run `Match exec` twice; a file named in the environment needs cleaning up and a read over WSL's file server; another Windows process between would change the chain the relay reads |
 | What the argument shows locally | Accepted: other users of the same Linux system can read a process's arguments (`ps`), not its environment | The facts hold no secrets (command lines are masked); a local user is a narrower audience than every server |
@@ -176,8 +199,10 @@ own arguments, is unchanged: after `--` it already masks all but the command's n
 
 - Core: the table and how characters are shown and escaped (`invisible`), the reason and the command, the references,
   the log table, the facts made visible, the decoded facts of a WSL call; the shell's words, the rules inside command
-  lines, wrapped lines, quotes that do not close, assignments with blanks, random lines that never panic; the argument
-  of the facts (both ways, only right after the program, the room left).
+  lines, wrapped lines, line continuations, values glued to operators, quoted options, quotes that do not close,
+  assignments with blanks, 8000 values in one long word, random lines that never panic, and random argument lists where
+  nothing the earlier masking hid shows; the argument of the facts (both ways, only right after the program, the room
+  left).
 - The call table and the reference table (Rust and the PowerShell entry), new cases for the reason, the command and
   references with invisible characters.
 - `crates/op-reason-win`: the window and the toast of an `op` call, the relay's windows and toasts in every phase and

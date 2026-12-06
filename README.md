@@ -519,8 +519,8 @@ when that answer, or the click, covered one ssh or the terminal.
 The window and the records mask command lines with the rules of `op` calls (the values of `--session` and
 `--secret-key`, and of `name=value`), also inside the command lines that an argument holds (`bash -c "…"`, `eval '…'`, a
 remote command), word by word as a shell splits them; a line whose quote does not close is masked from the first word
-that could hold a value to its end. Other values (`--password abc`, a token as a plain argument) are shown: keep secrets
-off command lines.
+that could hold a value to its end, and what the earlier rule (each piece between spaces) masked stays masked. Other
+values (`--password abc`, a token as a plain argument) are shown: keep secrets off command lines.
 
 ### What it does not stop
 
