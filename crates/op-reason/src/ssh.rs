@@ -54,7 +54,8 @@ pub fn run(args: Vec<OsString>) -> i32 {
     }
     cmd.args(&args)
         .env_remove(call::ENV_CALL)
-        .env_remove(call::ENV_REASON);
+        .env_remove(call::ENV_REASON)
+        .env_remove(call::ENV_REASON_SOURCE);
     if std::env::var_os("WSLENV").is_some() {
         cmd.env("WSLENV", launch::wslenv_without_opreason());
     }
@@ -91,6 +92,11 @@ fn collect() -> Option<WslCall> {
     };
     let cwd = wrapper::current_dir_text();
     let info = place::detect(Path::new(&cwd));
+    let reason = args::normalize(
+        &std::env::var_os(call::ENV_REASON)
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    );
     let call = WslCall {
         v: 1,
         distro: env_nonempty("WSL_DISTRO_NAME").unwrap_or_default(),
@@ -110,10 +116,12 @@ fn collect() -> Option<WslCall> {
             branch: info.branch,
         },
         session: env_nonempty("CLAUDE_CODE_SESSION_ID"),
-        reason: args::normalize(
-            &std::env::var_os(call::ENV_REASON)
-                .map(|r| r.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+        reason: reason.clone(),
+        reason_source: call::source_of(
+            &reason,
+            std::env::var_os(call::ENV_REASON_SOURCE)
+                .map(|s| s.to_string_lossy().into_owned())
+                .as_deref(),
         ),
     };
     Some(call)

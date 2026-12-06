@@ -144,6 +144,8 @@ struct Who {
     herdr: Option<Herdr>,
     place: Option<Place>,
     reason: String,
+    /// Where the reason came from (`OPREASON_SSH_REASON_SOURCE`), with a reason only.
+    reason_source: Option<String>,
     client: ClientRec,
     command: String,
     destination: Option<String>,
@@ -399,6 +401,11 @@ impl<'a> Conn<'a> {
                 String::new()
             } else {
                 who.reason.clone()
+            },
+            reason_source: if is_forwarded {
+                None
+            } else {
+                who.reason_source.clone()
             },
             command: who.command.clone(),
             destination: who.destination.as_deref().map(tidy),
@@ -739,6 +746,11 @@ impl<'a> Conn<'a> {
                     who.reason.clone()
                 }
             }),
+            reason_source: if full && !forwarded {
+                who.reason_source.clone()
+            } else {
+                None
+            },
             client: who.client.clone(),
             key,
             purpose,
@@ -771,6 +783,7 @@ fn unknown(why: Unknown) -> Who {
         herdr: None,
         place: None,
         reason: String::new(),
+        reason_source: None,
         client: ClientRec::default(),
         command: String::new(),
         destination: None,
@@ -980,6 +993,7 @@ fn identify(pid: Option<u32>) -> Who {
         place::detect(Path::new(&cwd))
     };
     let shown_cwd = place::tilde(&cwd, env_nonempty("USERPROFILE").as_deref());
+    let reason = reason_of(inside.var(call::ENV_REASON).unwrap_or(""));
     Who {
         root: id_of(found.root),
         shell: terminal.and_then(id_of),
@@ -1013,7 +1027,8 @@ fn identify(pid: Option<u32>) -> Who {
             branch: info.branch,
             cwd: shown_cwd,
         }),
-        reason: reason_of(inside.var(call::ENV_REASON).unwrap_or("")),
+        reason_source: call::source_of(&reason, inside.var(call::ENV_REASON_SOURCE)),
+        reason,
         tree: Some(tree),
         ..base
     }
@@ -1091,6 +1106,7 @@ fn from_wsl(base: Who, c: call::WslCall, client: TreeProc) -> Who {
             branch: c.caller.branch.clone(),
             cwd: c.caller.cwd.clone(),
         }),
+        reason_source: call::source_of(&c.reason, c.reason_source.as_deref()),
         reason: reason_of(&c.reason),
         tree: Some(Tree {
             head,

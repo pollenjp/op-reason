@@ -26,6 +26,14 @@ pub const ARG_PREFIX: &str = "-o#OPREASON_SSH_CALL=";
 pub const LINE_MAX: usize = 32_000;
 /// The reason a caller gives (read by `op-reason-ssh` on WSL, and by the relay from a Windows client).
 pub const ENV_REASON: &str = "OPREASON_SSH_REASON";
+/// Where the reason came from (design `2026-12-06-ssh-reason-hook-design.md` §4.3): unset when it was given as such,
+/// `bash-description` or `powershell-description` when op-reason's hook took it from a Claude Code tool call's
+/// description.
+pub const ENV_REASON_SOURCE: &str = "OPREASON_SSH_REASON_SOURCE";
+/// The source of a reason taken from the description of a call of Claude Code's Bash tool.
+pub const SOURCE_BASH: &str = "bash-description";
+/// The same for Claude Code's PowerShell tool.
+pub const SOURCE_POWERSHELL: &str = "powershell-description";
 /// The `ssh.exe` that `op-reason-ssh` runs (else `ssh.exe` in `PATH`).
 pub const ENV_SSH_EXE: &str = "OPREASON_SSH_EXE";
 /// The longest call, in characters (the JSON is ASCII): what its base64 leaves within a command line of [`LINE_MAX`],
@@ -39,6 +47,8 @@ pub const CMD_MAX: usize = 1_000;
 /// The longest command line the relay holds for the full text of its window (design
 /// `2026-12-06-relay-full-command-design.md` §3.3).
 pub const FULL_MAX: usize = 32_000;
+/// The longest source of a reason kept.
+pub const SOURCE_MAX: usize = 50;
 
 /// A process on Linux: its PID, its start time (clock ticks since boot, `/proc/<pid>/stat` field 22), its `comm` and
 /// its masked command line.
@@ -77,6 +87,19 @@ pub struct WslCall {
     /// The normalized reason (`OPREASON_SSH_REASON`), empty when none was given.
     #[serde(default)]
     pub reason: String,
+    /// Where the reason came from (`OPREASON_SSH_REASON_SOURCE`), with a reason only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_source: Option<String>,
+}
+
+/// The source of a reason as it is kept: `None` without a reason or a source, else the normalized source, at most
+/// [`SOURCE_MAX`] characters.
+pub fn source_of(reason: &str, source: Option<&str>) -> Option<String> {
+    if reason.is_empty() {
+        return None;
+    }
+    let s = crate::args::normalize(source?);
+    (!s.is_empty()).then(|| clip(&s, SOURCE_MAX, "…"))
 }
 
 /// The ASCII JSON of `call`, within [`CALL_MAX`]: the root's command line whole when it fits (the full text of the
@@ -155,6 +178,7 @@ pub fn encode_within(call: &WslCall, max: usize) -> String {
         },
         session: None,
         reason: cut(&call.reason, 50),
+        reason_source: call.reason_source.clone(),
     };
     to_json(&c)
 }
@@ -293,6 +317,7 @@ impl WslCall {
             caller,
             session,
             reason,
+            reason_source,
         } = self;
         WslCall {
             v: *v,
@@ -303,6 +328,7 @@ impl WslCall {
             caller: caller.shown(),
             session: session.as_deref().map(line),
             reason: line(reason),
+            reason_source: reason_source.as_deref().map(line),
         }
     }
 }
@@ -345,6 +371,7 @@ mod tests {
             },
             session: None,
             reason: "staging の DB を入れ替える".into(),
+            reason_source: Some("bash-description".into()),
         }
     }
 
@@ -436,6 +463,32 @@ mod tests {
         assert!(back.reason.chars().count() <= REASON_MAX + 1);
         assert_eq!(back.root.pid, 4242, "the root survives");
         assert_eq!(back.shell.map(|s| s.pid), Some(4000));
+        assert_eq!(back.reason_source.as_deref(), Some("bash-description"));
+    }
+
+    #[test]
+    fn a_call_without_a_source_is_read_as_before() {
+        let mut c = call();
+        c.reason_source = None;
+        let text = encode(&c);
+        assert!(!text.contains("reason_source"), "{text}");
+        let old = text.clone();
+        assert_eq!(decode(&old).unwrap().reason_source, None);
+    }
+
+    #[test]
+    fn sources_are_kept_with_a_reason_only() {
+        assert_eq!(source_of("", Some("bash-description")), None);
+        assert_eq!(source_of("r", None), None);
+        assert_eq!(source_of("r", Some(" \t")), None);
+        assert_eq!(
+            source_of("r", Some("bash-description")).as_deref(),
+            Some("bash-description")
+        );
+        assert_eq!(
+            source_of("r", Some(&"x".repeat(80))).map(|s| s.chars().count()),
+            Some(SOURCE_MAX + 1)
+        );
     }
 
     #[test]
@@ -469,6 +522,11 @@ mod tests {
         let mut want = call();
         want.root.cmd_chars = Some(want.root.cmd.chars().count());
         assert_eq!(from_arg(&value), Some(want));
+        assert_eq!(
+            from_arg(&value).and_then(|c| c.reason_source).as_deref(),
+            Some("bash-description"),
+            "where the reason came from goes with it"
+        );
         // only right after the program: elsewhere it is the caller's word
         let mut other = vec![
             "ssh.exe".to_owned(),
@@ -566,6 +624,7 @@ mod tests {
             },
             session: Some(format!("s{rlo}")),
             reason: format!("deploy{rlo}"),
+            reason_source: Some(format!("bash-description{rlo}")),
             ..WslCall::default()
         };
         let back = decode(&to_json(&sent)).unwrap();
@@ -576,6 +635,10 @@ mod tests {
         assert_eq!(back.distro, "Ubuntu<U+202E>");
         assert_eq!(back.session.as_deref(), Some("s<U+202E>"));
         assert_eq!(back.reason, "deploy<U+202E>");
+        assert_eq!(
+            back.reason_source.as_deref(),
+            Some("bash-description<U+202E>")
+        );
         assert_eq!(back.root.pid, 1);
         // each of the two takes 7 characters more: the line still counts as cut, and a line sent whole stays whole
         assert_eq!(back.root.cmd_chars, Some(114));

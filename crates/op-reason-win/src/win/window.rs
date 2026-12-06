@@ -3211,6 +3211,7 @@ mod tests {
             distro: None,
             place: None,
             reason: "write the runner's settings".into(),
+            reason_source: None,
             command: args::clip(&command, COMMAND_SHOWN, "…"),
             destination: Some("host".into()),
             host_key: None,
