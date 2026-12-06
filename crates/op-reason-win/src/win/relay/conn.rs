@@ -835,6 +835,9 @@ fn identify(pid: Option<u32>) -> Who {
                 .unwrap_or_default(),
         })
         .collect();
+    // the facts that op-reason-ssh puts first on ssh.exe's command line (an option OpenSSH skips as a comment): not part
+    // of the command that the window and the records show, nor of what the rules read
+    let facts_arg = call::take_arg(&mut nodes[0].args);
     // C:\Windows\System32\bash.exe starts WSL: it is an interop host, not a shell
     if let Some(parent) = chain.get(1)
         && parent.name.eq_ignore_ascii_case("bash.exe")
@@ -877,7 +880,12 @@ fn identify(pid: Option<u32>) -> Who {
         pid: Some(l.pid),
     };
     if found.rule == Rule::Wsl {
-        return match inside.var(call::ENV_CALL).and_then(call::decode) {
+        // on the command line (op-reason-ssh of this release), else in the environment (of an older one)
+        let facts = match facts_arg.as_deref() {
+            Some(value) => call::from_arg(value),
+            None => inside.var(call::ENV_CALL).and_then(call::decode),
+        };
+        return match facts {
             Some(c) => from_wsl(base, c, tree_proc(first)),
             None => Who {
                 caller: Caller::Unknown(Unknown::WslDirect),

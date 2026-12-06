@@ -1,8 +1,10 @@
 //! `op-reason-ssh` (design `2026-11-17-ssh-relay-design.md` §7): runs Windows `ssh.exe` with the arguments and the
-//! standard streams unchanged, and with the facts of the call in `OPREASON_SSH_CALL` (added to `WSLENV`) for the SSH
-//! relay of `op-reason.exe`, which cannot see Linux processes. It never makes an ssh call fail for want of facts: when
-//! it cannot collect them, `ssh.exe` runs without them. The release build aborts on a panic, so nothing here may
-//! panic.
+//! standard streams unchanged, and with the facts of the call for the SSH relay of `op-reason.exe`, which cannot see
+//! Linux processes: first on its command line, as an option that OpenSSH reads as a comment (`call::ARG_PREFIX`), not
+//! in its environment, where `SendEnv` could send them to the server (design
+//! `2026-12-06-shown-text-and-ssh-facts-design.md` §4). Nothing of op-reason's reaches `ssh.exe` through the
+//! environment. It never makes an ssh call fail for want of facts: when it cannot collect them, or they do not fit in
+//! the command line, `ssh.exe` runs without them. The release build aborts on a panic, so nothing here may panic.
 
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
@@ -41,10 +43,20 @@ pub fn run(args: Vec<OsString>) -> i32 {
         return 127;
     };
     let mut cmd = Command::new(&ssh);
-    cmd.args(&args);
-    if let Some(text) = collect() {
-        cmd.env(call::ENV_CALL, text)
-            .env("WSLENV", launch::wslenv_plus(&[call::ENV_CALL]));
+    let text: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    // the facts before the caller's arguments: an option is read wherever it is before the destination, and scp and sftp
+    // put `--` in front of theirs
+    if let Some(facts) = collect().and_then(|c| call::arg(&c, &ssh.to_string_lossy(), &text)) {
+        cmd.arg(facts);
+    }
+    cmd.args(&args)
+        .env_remove(call::ENV_CALL)
+        .env_remove(call::ENV_REASON);
+    if std::env::var_os("WSLENV").is_some() {
+        cmd.env("WSLENV", launch::wslenv_without_opreason());
     }
     let err = cmd.exec();
     say(&messages::cannot_start(
@@ -55,8 +67,8 @@ pub fn run(args: Vec<OsString>) -> i32 {
     126
 }
 
-/// The facts of the call as `OPREASON_SSH_CALL`, or `None` when the chain of processes cannot be read.
-fn collect() -> Option<String> {
+/// The facts of the call, or `None` when the chain of processes cannot be read.
+fn collect() -> Option<WslCall> {
     let proc_root = env_nonempty("OPREASON_PROC_ROOT").unwrap_or_else(|| "/proc".to_owned());
     let start = env_nonempty("OPREASON_PROC_START")
         .and_then(|v| v.parse().ok())
@@ -104,11 +116,12 @@ fn collect() -> Option<String> {
                 .unwrap_or_default(),
         ),
     };
-    Some(call::encode(&call))
+    Some(call)
 }
 
 /// A process of the chain as the call names it: its command line masked, whole up to [`call::FULL_MAX`] characters (the
-/// full text of the relay's window; `call::encode` cuts it to fit), and the masked line's length.
+/// full text of the relay's window; `call::arg` cuts it to the room on `ssh.exe`'s command line), and the masked line's
+/// length.
 fn proc_of(l: &Link) -> Proc {
     let line = cmdline::masked(&l.node.args);
     Proc {
