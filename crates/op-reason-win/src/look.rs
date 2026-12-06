@@ -151,6 +151,89 @@ pub struct Tree {
     pub frames: Vec<Frame>,
 }
 
+/// Under which part of the window a [`Whole`]'s row goes (design `2026-12-06-relay-full-command-design.md` §3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Under {
+    /// The box (and, under it, the rest of the root's line).
+    Box,
+    /// The ssh command's small line: under the client's row, or the root's when the root is the client; among the facts
+    /// in a window without the tree.
+    Small,
+}
+
+/// A command line that the window shows in part, and its full text (design `2026-12-06-relay-full-command-design.md` §3,
+/// §5): the row under it with the count and the button, and the texts of the full-text window. The window holds the
+/// line and never lays it out; [`Whole::text`] builds the full-text window's text when the button is pressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Whole {
+    pub under: Under,
+    /// The window shows less than the whole line: the row is drawn. Otherwise a row under the box is drawn only when the
+    /// window cuts the box to fit its screen.
+    pub cut: bool,
+    /// The count (`1,234 chars`), and the button's label.
+    pub count: String,
+    pub button: String,
+    /// The full-text window's caption, and the line above its text.
+    pub title: String,
+    pub header: String,
+    /// The line as the relay holds it (masked, at most 32,000 characters), ending with `…` when it holds it cut.
+    pub line: String,
+    /// The root's line: the label of the whole line, after the command that a wrapper holds when one comes off.
+    pub label: Option<String>,
+}
+
+impl Whole {
+    /// The full-text window's text, built when the button is pressed: for the root's line, when a wrapper comes off it
+    /// ([`root_command`] on the line in full), the command it holds, a blank line, the label and the line; otherwise
+    /// the line. Lines end with CR LF, as the edit control has them.
+    pub fn text(&self) -> String {
+        let inner = self
+            .label
+            .as_deref()
+            .and_then(|label| root_command(&self.line).map(|u| (label, u.command)));
+        match inner {
+            Some((label, command)) => format!("{command}\r\n\r\n{label}\r\n{}", self.line),
+            None => self.line.clone(),
+        }
+    }
+}
+
+/// Where the full-text window opens (design `2026-12-06-relay-full-command-design.md` §5.2), in pixels, `k` pixels to the
+/// DIP: to the left of its owner (the approval window, `owner`), its top at the owner's top, 8 DIPs apart, inside the
+/// work area `work` (16 DIPs from its edges); as wide as the room there, 640 DIPs at most; as tall as the owner, 360 DIPs
+/// at least, the work area at most. With less than 320 DIPs of room to the left, in the middle of the work area.
+pub fn whole_place(owner: Rect, work: Rect, k: f32) -> Rect {
+    let (margin, gap) = (16.0 * k, 8.0 * k);
+    let (max_w, min_w, min_h) = (640.0 * k, 320.0 * k, 360.0 * k);
+    let h = (owner.bottom - owner.top)
+        .max(min_h)
+        .min(work.bottom - work.top - 2.0 * margin)
+        .max(1.0);
+    let room = owner.left - gap - (work.left + margin);
+    if room >= min_w {
+        let w = room.min(max_w);
+        let top = owner
+            .top
+            .min(work.bottom - margin - h)
+            .max(work.top + margin);
+        return Rect {
+            left: owner.left - gap - w,
+            top,
+            right: owner.left - gap,
+            bottom: top + h,
+        };
+    }
+    let w = max_w.min(work.right - work.left - 2.0 * margin).max(1.0);
+    let left = work.left + (work.right - work.left - w) / 2.0;
+    let top = work.top + (work.bottom - work.top - h) / 2.0;
+    Rect {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
 /// The most processes between the root and the client that a tree shows one per row (design
 /// `2026-11-27-relay-process-tree-design.md` §3.3).
 pub const BETWEEN_SHOWN: usize = 4;
@@ -194,6 +277,9 @@ pub struct View {
     /// screen (design `2026-11-27-relay-process-tree-design.md` §3.6); `None` when there are fewer than two.
     pub tree_short: Option<Tree>,
     pub facts: Vec<Fact>,
+    /// The relay: the command lines that the window may show in part, the root's first (design
+    /// `2026-12-06-relay-full-command-design.md` §3).
+    pub wholes: Vec<Whole>,
     /// The notes (`shared-cleared`, `lock-skipped`), each with a mark.
     pub notes: Vec<String>,
     /// The relay's window that asks: the seconds left to answer, `{0}` for the number.
@@ -1349,6 +1435,98 @@ mod tests {
         }
         let jp = r#"bash -c "source /c/Users/太郎/.claude/shell-snapshots/snapshot-bash-1-x.sh 2>/dev/null || true && eval 'git push'""#;
         assert_eq!(unwrap(jp).0, "git push", "a home that is not ASCII");
+    }
+
+    fn whole(line: &str, label: Option<&str>) -> Whole {
+        Whole {
+            under: Under::Box,
+            cut: true,
+            count: String::new(),
+            button: String::new(),
+            title: String::new(),
+            header: String::new(),
+            line: line.to_owned(),
+            label: label.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_full_text_puts_the_command_a_wrapper_holds_first() {
+        let command = format!("ssh host sudo tee /etc/app.env {}", "-v ".repeat(400));
+        let line = claude_now(&command);
+        let label = "The root's whole command line:";
+        assert_eq!(
+            whole(&line, Some(label)).text(),
+            format!("{command}\r\n\r\n{label}\r\n{line}"),
+            "the command whole, then the line as it runs"
+        );
+        assert_eq!(
+            whole(&line, None).text(),
+            line,
+            "a line that is not the root's: as it is"
+        );
+        let plain = format!("ssh.exe -T git@github.com {}", "-o X=*** ".repeat(50));
+        assert_eq!(
+            whole(&plain, Some(label)).text(),
+            plain,
+            "nothing comes off: the line alone"
+        );
+        // a line the relay holds cut (…) inside the eval: the command up to the cut, then the line
+        let mut cut = line.clone();
+        cut.truncate(cut.find("-v -v -v").unwrap() + "-v -v".len());
+        cut.push('…');
+        let text = whole(&cut, Some(label)).text();
+        assert!(
+            text.starts_with("ssh host sudo tee /etc/app.env -v -v…\r\n\r\n"),
+            "{text}"
+        );
+        assert!(text.ends_with(&format!("{label}\r\n{cut}")), "{text}");
+    }
+
+    #[test]
+    fn the_full_text_window_opens_left_of_the_approval_window() {
+        let r = |left: f32, top: f32, right: f32, bottom: f32| Rect {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // 1920 × 1040 at 100 %: the approval window at the top right, 520 wide, 700 tall
+        let work = r(0.0, 0.0, 1920.0, 1040.0);
+        let owner = r(1384.0, 16.0, 1904.0, 716.0);
+        assert_eq!(
+            whole_place(owner, work, 1.0),
+            r(736.0, 16.0, 1376.0, 716.0),
+            "640 wide, 8 apart, as tall as the approval window"
+        );
+        // a short approval window: 360 at least
+        let short = r(1384.0, 16.0, 1904.0, 216.0);
+        assert_eq!(whole_place(short, work, 1.0).bottom, 376.0);
+        // 150 %: the same in DIPs
+        let p = whole_place(
+            r(2076.0, 24.0, 2856.0, 1074.0),
+            r(0.0, 0.0, 2880.0, 1560.0),
+            1.5,
+        );
+        assert_eq!((p.left, p.right, p.top), (1104.0, 2064.0, 24.0));
+        // the room to the left only: narrower than 640
+        let p = whole_place(
+            r(600.0, 16.0, 1120.0, 600.0),
+            r(0.0, 0.0, 1136.0, 760.0),
+            1.0,
+        );
+        assert_eq!((p.left, p.right), (16.0, 592.0));
+        // less than 320 of room: in the middle of the work area, never taller than it
+        let p = whole_place(
+            r(264.0, 16.0, 784.0, 1500.0),
+            r(0.0, 0.0, 800.0, 512.0),
+            1.0,
+        );
+        assert_eq!(
+            p,
+            r(80.0, 16.0, 720.0, 496.0),
+            "640 wide, as tall as the work area less its margins"
+        );
     }
 
     #[test]

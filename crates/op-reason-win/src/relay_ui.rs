@@ -19,11 +19,13 @@
 use op_reason_core::args;
 use op_reason_core::contract::{Herdr, Place};
 use op_reason_core::lang::Lang;
+use op_reason_core::ssh::call::{CMD_MAX, FULL_MAX};
 use op_reason_core::ssh::decide::Answer;
 use op_reason_core::ssh::wire::Purpose;
 
 use crate::look::{
-    self, Band, Chip, ChipKind, Fact, FactKind, Frame, Icon, Reason, Row, RowTone, Sketch, View,
+    self, Band, Chip, ChipKind, Fact, FactKind, Frame, Icon, Reason, Row, RowTone, Sketch, Under,
+    View, Whole,
 };
 use crate::relay_opts::Mode;
 use crate::ui::{self, Both, Button, Texts};
@@ -111,6 +113,85 @@ pub struct Tree {
 
 /// How much of a root's command line the window shows when it shows the line itself.
 const ROOT_SHOWN: usize = 200;
+/// How much of the client's command line the window shows ([`Facts::command`]).
+pub const COMMAND_SHOWN: usize = 300;
+
+/// A command line in full, as the relay holds it for its window's full text (design
+/// `2026-12-06-relay-full-command-design.md` §4): masked, at most [`FULL_MAX`] characters of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    /// The masked line, ending with `…` when the relay holds it cut.
+    pub text: String,
+    /// How many characters of the line the relay holds (that `…` not counted).
+    pub held: usize,
+    /// The line's length in characters; `None` when it is not known (a WSL root's line that an older `op-reason-ssh`
+    /// cut at 1000 characters).
+    pub chars: Option<usize>,
+}
+
+impl Line {
+    /// The line of a process the relay reads on Windows, from its masked line whole ([`cmdline::masked`]).
+    ///
+    /// [`cmdline::masked`]: op_reason_core::ssh::cmdline::masked
+    pub fn whole(masked: &str) -> Line {
+        let chars = masked.chars().count();
+        Line {
+            text: args::clip(masked, FULL_MAX, "…"),
+            held: chars.min(FULL_MAX),
+            chars: Some(chars),
+        }
+    }
+
+    /// A WSL root's line as `op-reason-ssh` sent it: `cmd`, cut with `…` when it did not fit, and `cmd_chars`, its
+    /// length. Without the length (an older `op-reason-ssh`), a line that ends with `…` was cut, its length not known
+    /// (design §4.3).
+    pub fn sent(cmd: &str, cmd_chars: Option<usize>) -> Line {
+        let given = cmd.chars().count();
+        if given > FULL_MAX {
+            return Line {
+                text: args::clip(cmd, FULL_MAX, "…"),
+                held: FULL_MAX,
+                chars: Some(cmd_chars.unwrap_or(given).max(given)),
+            };
+        }
+        let marked = usize::from(cmd.ends_with('…'));
+        match cmd_chars {
+            Some(n) if n > given => Line {
+                text: cmd.to_owned(),
+                held: given - marked,
+                chars: Some(n),
+            },
+            Some(_) => Line {
+                text: cmd.to_owned(),
+                held: given,
+                chars: Some(given),
+            },
+            None => Line {
+                text: cmd.to_owned(),
+                held: given - marked,
+                chars: (marked == 0).then_some(given),
+            },
+        }
+    }
+
+    /// The window shows no more than `shown` characters of the line, and the line is longer (or of unknown length).
+    fn longer_than(&self, shown: usize) -> bool {
+        self.chars.is_none_or(|n| n > shown)
+    }
+}
+
+/// A number with its thousands apart: `1,234`.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
 
 impl Root {
     /// The command line as the window shows it when nothing comes off it: at most 200 characters.
@@ -160,6 +241,10 @@ pub struct Facts {
     /// A call of Claude Code's PowerShell tool in per-call mode that can be tied to its call: the window asks for this
     /// ssh, and offers this call too (design `2026-11-27-relay-process-tree-design.md` §4).
     pub per_ssh: bool,
+    /// The root's and the client's command lines in full, for the window's full text (design
+    /// `2026-12-06-relay-full-command-design.md` §4).
+    pub root_line: Option<Line>,
+    pub command_line: Option<Line>,
 }
 
 /// Which window.
@@ -256,6 +341,19 @@ struct Table {
     pass_call: &'static str,
     pass_ssh: &'static str,
     pass_terminal: &'static str,
+    /// A command line that the window shows in part (design `2026-12-06-relay-full-command-design.md` §6): the count
+    /// (`{0}`: the characters), when its length is not known (`{0}`: the characters held), the button; the full-text
+    /// window's caption for the root's line (`{0}`: the root process) and the client's; the line above its text when the
+    /// relay holds the line cut (`{0}`: the line's characters, `{1}`: those held) or does not know its length; the label
+    /// of the root's whole line.
+    whole_count: &'static str,
+    whole_over: &'static str,
+    whole_button: &'static str,
+    whole_title_root: &'static str,
+    whole_title_command: &'static str,
+    whole_part: &'static str,
+    whole_unknown: &'static str,
+    whole_label: &'static str,
 }
 
 const EN: Table = Table {
@@ -325,6 +423,14 @@ const EN: Table = Table {
     pass_call: "allowed for this call",
     pass_ssh: "allowed for this ssh",
     pass_terminal: "allowed for this terminal",
+    whole_count: "{0} chars",
+    whole_over: "over {0} chars",
+    whole_button: "Show full text",
+    whole_title_root: "Root command in full · {0}",
+    whole_title_command: "ssh command in full",
+    whole_part: "The first {1} of {0} chars",
+    whole_unknown: "The first {1} chars (op-reason-ssh in WSL sent no more)",
+    whole_label: "The root's whole command line:",
 };
 
 const JA: Table = Table {
@@ -394,6 +500,14 @@ const JA: Table = Table {
     pass_call: "この呼び出しの許可",
     pass_ssh: "この ssh の許可",
     pass_terminal: "ターミナルの許可",
+    whole_count: "全 {0} 字",
+    whole_over: "{0} 字より長い",
+    whole_button: "全文を表示",
+    whole_title_root: "起点のコマンドの全文 · {0}",
+    whole_title_command: "ssh のコマンドの全文",
+    whole_part: "全 {0} 字のうち先頭 {1} 字",
+    whole_unknown: "先頭 {1} 字 (WSL の op-reason-ssh はこれより先を送っていません)",
+    whole_label: "起点のコマンド行の全体:",
 };
 
 fn table(lang: Lang) -> &'static Table {
@@ -633,11 +747,76 @@ fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
         tree,
         tree_short,
         facts,
+        wholes: wholes(t, f, powershell),
         notes: Vec::new(),
         countdown,
         status,
         band,
         footer,
+    }
+}
+
+/// The rows of the command lines that the window shows in part, the root's first (design
+/// `2026-12-06-relay-full-command-design.md` §3): where each goes and whether the window cuts it. When the root is the
+/// client itself (`ssh` typed in a terminal) the two are one line, with one row under its small line.
+fn wholes(t: &Table, f: &Facts, powershell: bool) -> Vec<Whole> {
+    let one = f.tree.as_ref().is_some_and(|tr| tr.client.is_none());
+    let mut out = Vec::new();
+    let mut root_shown = false;
+    if let (Some(root), Some(line)) = (&f.root, &f.root_line)
+        && !powershell
+    {
+        // what the box (with the note), or the small line of one line, shows of it
+        let (under, shown) = if one {
+            (Under::Small, COMMAND_SHOWN)
+        } else if look::root_command(&root.cmd).is_some() {
+            (Under::Box, CMD_MAX)
+        } else {
+            (Under::Box, ROOT_SHOWN)
+        };
+        out.push(whole(t, line, under, line.longer_than(shown), Some(root)));
+        root_shown = one;
+    }
+    if let Some(line) = f.command_line.as_ref().filter(|_| !root_shown) {
+        // the box shows the ssh command for the PowerShell tool and a request without a root
+        let under = if f.root.is_none() || powershell {
+            Under::Box
+        } else {
+            Under::Small
+        };
+        out.push(whole(t, line, under, line.longer_than(COMMAND_SHOWN), None));
+    }
+    out
+}
+
+/// One row and its full-text window's texts: the root's line with its process (`root`), or the client's.
+fn whole(t: &Table, line: &Line, under: Under, cut: bool, root: Option<&Root>) -> Whole {
+    let held = grouped(line.held);
+    let count = match line.chars {
+        Some(n) => fill(t.whole_count, &grouped(n)),
+        None => fill(t.whole_over, &held),
+    };
+    // the line above the full text: how much of the line it holds, when not all of it
+    let header = match line.chars {
+        Some(n) if n <= line.held => count.clone(),
+        Some(n) => t
+            .whole_part
+            .replace("{0}", &grouped(n))
+            .replace("{1}", &held),
+        None => t.whole_unknown.replace("{1}", &held),
+    };
+    Whole {
+        under,
+        cut,
+        count,
+        button: t.whole_button.to_owned(),
+        title: match root {
+            Some(r) => fill(t.whole_title_root, &r.process()),
+            None => t.whole_title_command.to_owned(),
+        },
+        header,
+        line: line.text.clone(),
+        label: root.map(|_| t.whole_label.to_owned()),
     }
 }
 
@@ -1078,6 +1257,8 @@ mod tests {
             single: false,
             tree: None,
             per_ssh: false,
+            root_line: None,
+            command_line: None,
         }
     }
 
@@ -1687,6 +1868,338 @@ mod tests {
             v.status,
             "Allowing covers this git pull until it ends (at most 60 minutes)"
         );
+    }
+
+    /// `f` whose root's line is `root` and whose client's line is `command` (both masked already), with what the relay
+    /// makes of them: the record's line and the 300 characters of the ssh command, and the lines in full.
+    fn with_lines(f: Facts, root: Option<&str>, command: &str) -> Facts {
+        Facts {
+            root: match (f.root, root) {
+                (Some(r), Some(line)) => Some(Root {
+                    cmd: args::clip(line, CMD_MAX, "…"),
+                    ..r
+                }),
+                (r, _) => r,
+            },
+            root_line: root.map(Line::whole),
+            command: args::clip(command, COMMAND_SHOWN, "…"),
+            command_line: Some(Line::whole(command)),
+            ..f
+        }
+    }
+
+    fn rows(v: &View) -> Vec<(Under, bool)> {
+        v.wholes.iter().map(|w| (w.under, w.cut)).collect()
+    }
+
+    #[test]
+    fn a_long_root_line_and_a_long_ssh_command_have_their_rows() {
+        let root = format!("someprog --sync {}", "x".repeat(400));
+        let command = format!("ssh.exe -T git@github.com {}", "-o SendEnv=*** ".repeat(30));
+        let f = with_lines(
+            Facts {
+                root: Some(Root {
+                    name: "someprog.exe".into(),
+                    pid: 700,
+                    cmd: String::new(),
+                    claude_powershell: false,
+                }),
+                ..bash_call()
+            },
+            Some(&root),
+            &command,
+        );
+        let v = view(&f, Phase::Ask, Lang::En);
+        assert_eq!(rows(&v), [(Under::Box, true), (Under::Small, true)]);
+        let (r, c) = (&v.wholes[0], &v.wholes[1]);
+        assert_eq!(
+            (r.count.as_str(), r.button.as_str()),
+            ("416 chars", "Show full text")
+        );
+        assert_eq!(r.title, "Root command in full · someprog.exe (pid 700)");
+        assert_eq!(r.header, "416 chars");
+        assert_eq!(r.line, root, "the line in full");
+        assert_eq!(r.text(), root, "nothing comes off it: the line alone");
+        assert_eq!(c.count, "476 chars");
+        assert_eq!(c.title, "ssh command in full");
+        assert_eq!(
+            (c.line.as_str(), c.label.as_deref()),
+            (command.as_str(), None)
+        );
+        assert_eq!(c.text(), command);
+        let ja = view(&f, Phase::Ask, Lang::Ja);
+        assert_eq!(
+            (ja.wholes[0].count.as_str(), ja.wholes[0].button.as_str()),
+            ("全 416 字", "全文を表示")
+        );
+        assert_eq!(
+            ja.wholes[0].title,
+            "起点のコマンドの全文 · someprog.exe (pid 700)"
+        );
+        assert_eq!(ja.wholes[1].title, "ssh のコマンドの全文");
+        assert_eq!(ja.wholes[1].header, "全 476 字");
+        assert_eq!(
+            view(&f, Phase::Asking, Lang::En).wholes,
+            v.wholes,
+            "the same rows while 1Password asks"
+        );
+        // the window shows only the cut parts: 200 characters of the root's line in its box, 300 of the ssh command
+        assert_eq!(v.code.chars().count(), 201);
+        assert_eq!(v.tree.unwrap().small.unwrap().1.chars().count(), 301);
+    }
+
+    #[test]
+    fn short_lines_have_rows_that_the_window_draws_only_when_it_cuts_the_box() {
+        let f = facts();
+        let root = f.root.clone().unwrap().cmd;
+        let command = f.command.clone();
+        let v = view(&with_lines(f, Some(&root), &command), Phase::Ask, Lang::En);
+        assert_eq!(rows(&v), [(Under::Box, false), (Under::Small, false)]);
+        assert!(
+            view(&facts(), Phase::Ask, Lang::En).wholes.is_empty(),
+            "no lines, no rows"
+        );
+    }
+
+    #[test]
+    fn a_wrappers_line_counts_from_the_records_1000_characters() {
+        let line = |eval: &str| {
+            format!(
+                r#"bash -c "source /home/u/.claude/shell-snapshots/snapshot-bash-1-x.sh 2>/dev/null || true && eval '{eval}' && pwd -P >| /tmp/claude-f37c-cwd""#
+            )
+        };
+        let eval = format!("ssh host sudo tee /etc/app.env {}", "-v ".repeat(400));
+        let long = line(&eval);
+        assert!(long.chars().count() > CMD_MAX);
+        let f = with_lines(facts(), Some(&long), &facts().command);
+        let v = view(&f, Phase::Ask, Lang::En);
+        assert!(
+            v.code.ends_with('…'),
+            "the box: the command up to the record's cut: {}",
+            v.code
+        );
+        assert_eq!(rows(&v), [(Under::Box, true), (Under::Small, false)]);
+        assert_eq!(
+            v.wholes[0].text(),
+            format!("{eval}\r\n\r\nThe root's whole command line:\r\n{long}"),
+            "the command whole first, then the line"
+        );
+        assert!(
+            view(&f, Phase::Ask, Lang::Ja).wholes[0]
+                .text()
+                .contains("\r\n\r\n起点のコマンド行の全体:\r\n")
+        );
+        // longer than the box's 200 characters, but the box and the note show all of the record's line
+        let mid = line(&format!("git push {}", "-v ".repeat(150)));
+        assert!((ROOT_SHOWN..CMD_MAX).contains(&mid.chars().count()));
+        let v = view(
+            &with_lines(facts(), Some(&mid), &facts().command),
+            Phase::Ask,
+            Lang::En,
+        );
+        assert_eq!(rows(&v)[0], (Under::Box, false));
+    }
+
+    #[test]
+    fn the_powershell_tool_and_a_request_without_a_root_have_the_ssh_commands_row_under_the_box() {
+        let command = format!("ssh.exe -T git@github.com {}", "x".repeat(400));
+        let f = Facts {
+            root_line: Some(Line::whole(&powershell_root().cmd)),
+            ..with_lines(powershell_call(), None, &command)
+        };
+        let v = view(&f, Phase::Ask, Lang::En);
+        assert_eq!(rows(&v), [(Under::Box, true)], "no row for the launcher");
+        assert_eq!(v.wholes[0].title, "ssh command in full");
+        let forwarded = with_lines(
+            Facts {
+                caller: Caller::Unknown(Unknown::Forwarded),
+                root: None,
+                tree: None,
+                ..facts()
+            },
+            None,
+            &command,
+        );
+        assert_eq!(
+            rows(&view(&forwarded, Phase::Ask, Lang::En)),
+            [(Under::Box, true)]
+        );
+    }
+
+    #[test]
+    fn when_the_root_is_the_client_its_one_line_has_one_row_under_the_small_line() {
+        let person = |line: &str| {
+            with_lines(
+                Facts {
+                    caller: Caller::Person {
+                        shell: "pwsh.exe".into(),
+                    },
+                    root: Some(Root {
+                        name: "ssh.exe".into(),
+                        pid: 6100,
+                        cmd: String::new(),
+                        claude_powershell: false,
+                    }),
+                    tree: Some(Tree {
+                        head: Some(pid("pwsh.exe", 5120)),
+                        between: Vec::new(),
+                        unseen: false,
+                        client: None,
+                    }),
+                    terminal: true,
+                    ..facts()
+                },
+                Some(line),
+                line,
+            )
+        };
+        let long = format!("ssh.exe -T git@github.com {}", "-o SendEnv=X ".repeat(30));
+        let v = view(&person(&long), Phase::Ask, Lang::En);
+        assert_eq!(rows(&v), [(Under::Small, true)], "one line, one row");
+        assert_eq!(
+            v.wholes[0].title,
+            "Root command in full · ssh.exe (pid 6100)"
+        );
+        // the box shows 200 characters, the small line 300: a line of 260 needs no row
+        let mid = format!("ssh.exe -T git@github.com {}", "-o SendEnv=X ".repeat(18));
+        assert_eq!(
+            rows(&view(&person(&mid), Phase::Ask, Lang::En)),
+            [(Under::Small, false)]
+        );
+    }
+
+    #[test]
+    fn a_line_of_unknown_length_and_a_line_held_cut() {
+        // an older op-reason-ssh: the root's line cut at 1000 characters, no length
+        let sent = format!("bash -c \"{}…", "y".repeat(991));
+        let f = Facts {
+            root_line: Some(Line::sent(&sent, None)),
+            ..with_lines(facts(), Some(&sent), &facts().command)
+        };
+        let v = view(&f, Phase::Ask, Lang::En);
+        assert_eq!(rows(&v)[0], (Under::Box, true));
+        assert_eq!(v.wholes[0].count, "over 1,000 chars");
+        assert_eq!(
+            v.wholes[0].header,
+            "The first 1,000 chars (op-reason-ssh in WSL sent no more)"
+        );
+        let ja = view(&f, Phase::Ask, Lang::Ja);
+        assert_eq!(ja.wholes[0].count, "1,000 字より長い");
+        assert_eq!(
+            ja.wholes[0].header,
+            "先頭 1,000 字 (WSL の op-reason-ssh はこれより先を送っていません)"
+        );
+        // a line longer than the relay holds
+        let huge = format!("someprog {}", "z".repeat(40_000));
+        let f = with_lines(facts(), Some(&huge), &facts().command);
+        let w = &view(&f, Phase::Ask, Lang::En).wholes[0];
+        assert_eq!(
+            (w.count.as_str(), w.header.as_str()),
+            ("40,009 chars", "The first 32,000 of 40,009 chars")
+        );
+        assert_eq!(w.line.chars().count(), FULL_MAX + 1, "32,000 and …");
+        assert!(w.line.ends_with('…'));
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::Ja).wholes[0].header,
+            "全 40,009 字のうち先頭 32,000 字"
+        );
+    }
+
+    #[test]
+    fn the_line_a_wsl_call_sends() {
+        let line = |cmd: &str, chars| {
+            let l = Line::sent(cmd, chars);
+            (l.text, l.held, l.chars)
+        };
+        assert_eq!(line("abc", Some(3)), ("abc".into(), 3, Some(3)));
+        assert_eq!(
+            line("ab…", Some(10)),
+            ("ab…".into(), 2, Some(10)),
+            "cut to fit"
+        );
+        assert_eq!(
+            line("ab…", Some(3)),
+            ("ab…".into(), 3, Some(3)),
+            "a line that ends with … itself"
+        );
+        assert_eq!(
+            line("ab…", None),
+            ("ab…".into(), 2, None),
+            "an older op-reason-ssh"
+        );
+        assert_eq!(line("abc", None), ("abc".into(), 3, Some(3)));
+        assert_eq!(
+            line("", Some(50)),
+            (String::new(), 0, Some(50)),
+            "no room for it"
+        );
+        let huge = "q".repeat(40_000);
+        let (text, held, chars) = line(&huge, Some(40_000));
+        assert_eq!((held, chars), (FULL_MAX, Some(40_000)));
+        assert!(text.ends_with('…'));
+    }
+
+    #[test]
+    fn the_counts_are_grouped_by_thousands() {
+        for (n, s) in [
+            (0, "0"),
+            (7, "7"),
+            (999, "999"),
+            (1_000, "1,000"),
+            (12_345, "12,345"),
+            (1_234_567, "1,234,567"),
+        ] {
+            assert_eq!(grouped(n), s);
+        }
+    }
+
+    #[test]
+    fn the_full_text_is_masked_as_the_box_is() {
+        use op_reason_core::ssh::cmdline;
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut root = words(&[
+            "ansible-playbook",
+            "--session",
+            "s3cret",
+            "-e",
+            "db_password=pw1",
+            "site.yml",
+        ]);
+        root.extend(std::iter::repeat_n("-v".to_owned(), 100));
+        let client = words(&[
+            r"C:\Windows\System32\OpenSSH\ssh.exe",
+            "-o",
+            "SetEnv=TOKEN=abc",
+            "host",
+            &format!("env KEY=k3y deploy {}", "x".repeat(400)),
+        ]);
+        let f = with_lines(
+            Facts {
+                root: Some(Root {
+                    name: "ansible-playboo".into(),
+                    pid: 9,
+                    cmd: String::new(),
+                    claude_powershell: false,
+                }),
+                ..bash_call()
+            },
+            Some(&cmdline::masked(&root)),
+            &cmdline::masked(&client),
+        );
+        for lang in [Lang::En, Lang::Ja] {
+            let v = view(&f, Phase::Ask, lang).wholes;
+            let texts: Vec<String> = v.iter().map(Whole::text).collect();
+            assert_eq!(texts.len(), 2);
+            for t in &texts {
+                for secret in ["s3cret", "pw1", "abc", "k3y"] {
+                    assert!(!t.contains(secret), "{secret} in {t}");
+                }
+            }
+            assert!(
+                texts[0].starts_with("ansible-playbook --session *** -e db_password=*** site.yml")
+            );
+            assert!(texts[1].starts_with(r#"ssh.exe -o SetEnv=*** host "env KEY=*** deploy xxx"#));
+        }
     }
 
     #[test]

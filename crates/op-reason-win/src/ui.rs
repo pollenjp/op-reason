@@ -458,6 +458,7 @@ fn view(f: &Facts, lang: Lang) -> View {
         tree: None,
         tree_short: None,
         facts: Vec::new(),
+        wholes: Vec::new(),
         notes,
         countdown: None,
         status: String::new(),
