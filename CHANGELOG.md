@@ -72,6 +72,16 @@
   refuses it. Each call keeps its own `start` and `end` records, with `batch` (`id`, `n`, `of`, the batch's reason);
   a call not run is `refused` with why `batch-stopped`, and `op-reason-log` says "(batch n/N)". The guide for agents
   (`op-reason --skill`) says when a batch fits: every call fixed before the approval.
+- **Calls approved ahead: `op-reason --pre-approve <file>`**, for calls where the next depends on the output of the one
+  before. The first call runs at once, with a window that lists every call; then, for up to `minutes` (1 to 10,
+  default 5), an ordinary `op` call that is exactly a declared one, from the same caller in the same directory, runs
+  once without a window or a prompt. A holder process (`op-reason.exe --hold`) keeps the approval and starts every
+  `op.exe` of the pre-approval, and shows a window with the calls left, the time left and **End now**. It ends, and
+  signs out, when every call is used, at the time, with **End now** or `op-reason --pre-approve end`, and at any other
+  desktop op call. Only data commands (`read`, `item`, `document`, `vault`, `user`, `group`, `account`, `whoami`) with
+  one account can be approved ahead. Records: `end.hold` and the result `passed`, and `pre-approval` records of the
+  start and the end; desktop payloads from WSL now say who calls (`who`). The guide for agents tells a batch from a
+  pre-approval.
 
 ## 0.9.1 — 2026-12-04
 

@@ -5,7 +5,7 @@ English: [manual-verification.md](manual-verification.md)
 CI は偽の `op-reason.exe`・`powershell.exe`・`op.exe` でしか op-reason を流せません (1Password のデスクトップアプリは CI で
 動かず、CI の Windows の runner では WSL2 も動きません)。ここの確認には、人と、1Password のアプリと 1Password CLI の入った
 Windows と、WSL が要ります。WSL の確認 (1〜14 と R) で 30 分ほどかかり、承認の画面が 15 回ほど出ます。
-参照の一覧の確認 (F) は 10 分ほど、まとめた呼び出しの確認 (B) は 10 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、見た目の確認 (V) は
+参照の一覧の確認 (F) は 10 分ほど、まとめた呼び出しの確認 (B) は 10 分ほど、前もって許す呼び出しの確認 (H) は 15 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、見た目の確認 (V) は
 15 分ほど足します。
 
 ## 確かめる間の決まり
@@ -148,6 +148,26 @@ printf '%s' '{"reason":"check B1: three calls with one approval","calls":[{"args
 | B4 | B1 (WSL) か B3 (Windows) の承認の画面が出ている間に Ctrl+C を押す | ウィンドウが消える。承認の画面が残れば拒否する。記録では最初の呼び出しが `interrupted`、残りが `refused (… interrupted …)`。`op.exe whoami` は sign in していないと答える |
 | B5 | R8 と同じように使い捨ての secure note を作り、`item get <その ID> --vault <vault> --fields label=title`・`item edit <その ID> --vault <vault> notesPlain=check-B5`・`item delete <その ID> --vault <vault>` を (それぞれの理由を付けて) まとめて打ち、許可する | ウィンドウは edit に **書き換え**、delete に **削除** の印を付ける。承認の画面は 1 回。終了コード 0。note は消える (ゴミ箱へ) |
 | B6 | WSL: `OPREASON_RUNNER=launcher op --batch /tmp/b1.json` | すぐに終了コード 127 で「A batch needs op-reason.exe …」。ウィンドウも承認の画面も出ない。`op-reason-log` に `refused (no op-reason.exe)` が 3 行 |
+
+## 前もって許す呼び出しを確かめること (H1〜H7)
+
+前もって許すと、承認を holder の process が数分のあいだ預かります
+([2026-12-06-batch-approval-design.md](superpowers/specs/2026-12-06-batch-approval-design.md) §4)。15 分ほどかかり、承認の
+画面は 5 回ほど出ます。先にファイルを書いておきます (WSL。Windows では同じ JSON を `h1.json` に):
+
+```sh
+printf '%s' '{"reason":"check H1: approve ahead","minutes":2,"calls":[{"args":["vault","list"]},{"args":["item","template","get","Login"]},{"args":["whoami"]}]}' >/tmp/h1.json
+```
+
+| # | すること | 期待すること |
+| --- | --- | --- |
+| H1 | WSL: `op --pre-approve /tmp/h1.json >/dev/null`、許可する | ウィンドウが 1 つ出て 3 件の呼び出しを並べ (最初の 1 件に実行中の印)、いつまでかを言う。承認の画面は **1 回**。終了コード 0。2〜3 件目をいつまで打てるかの行が出る。続けて右上に「前もって許した呼び出し」のウィンドウが残り、残りの呼び出し・残り時間の帯・今すぐ終えるを出す。`op-reason-log` に最初の呼び出しの `approved (pre-approved 1/3)` と `pre-approved (3 calls)` |
+| H2 | 同じ shell で: `op --reason "check H2" item template get Login >/dev/null` | ウィンドウも **承認の画面も出ない**。終了コード 0。「ran without a window: call 2 of 3 …」の行。残るウィンドウで 2 件目が済になる。`op-reason-log`: `passed (pre-approved 2/3)` |
+| H3 | H2 をもう一度打つ | もう使ったので、残るウィンドウが閉じ、呼び出しのウィンドウと承認の画面が出る (拒否する)。`op-reason-log`: `pre-approval ended (a call not declared)` |
+| H4 | H1 をもう一度打って許可し、**別の** 端末のタブから `op --reason "check H4" item template get Login >/dev/null` | その呼び出しはウィンドウと承認の画面を出す (拒否する)。前もって許したものは終わる (`a call of another caller`) |
+| H5 | H1 をもう一度打って許可し、残るウィンドウの今すぐ終えるを押す | 閉じる。`op.exe whoami` は sign in していないと答える。`op-reason-log`: `pre-approval ended (ended)`。続けて H2 を打つとウィンドウと承認の画面が出る (拒否する) |
+| H6 | H1 をもう一度打って許可し、2 分待つ | 時刻に残るウィンドウが閉じる。`pre-approval ended (time over)`。`op.exe whoami` は sign in していない |
+| H7 | H1 をもう一度打って許可し、タスク マネージャーで `--hold` の `op-reason.exe` を終わらせてから H2 を打つ | H2 は holder が残したものを sign out してから、ウィンドウと承認の画面を出す (拒否する)。終わらせたときに 1Password が確認したかを書き留める |
 
 ## Windows で確かめること: PowerShell の入口 (回避経路)
 

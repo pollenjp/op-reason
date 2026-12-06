@@ -5,7 +5,7 @@
 CI runs op-reason with fake `op-reason.exe`, `powershell.exe` and `op.exe` only: the 1Password desktop app cannot run
 there, and the Windows runners have no WSL2. These checks need a person, a Windows machine with the 1Password app and
 the 1Password CLI, and WSL. The WSL checks (1–14 and R) take about 30 minutes and show about fifteen approval prompts.
-The checks of the references (F) add about ten minutes, the checks of a batch (B) about ten minutes, the checks of the SSH relay (S) about an hour, the checks of
+The checks of the references (F) add about ten minutes, the checks of a batch (B) about ten minutes, the checks of calls approved ahead (H) about fifteen minutes, the checks of the SSH relay (S) about an hour, the checks of
 the settings (G) about twenty minutes, the checks of the look (V) about fifteen minutes.
 
 ## Rules while checking
@@ -149,6 +149,26 @@ printf '%s' '{"reason":"check B1: three calls with one approval","calls":[{"args
 | B4 | Press Ctrl+C while the prompt of B1 (WSL) or B3 (Windows) is open | The window disappears; deny the prompt if it stays. The log shows the first call `interrupted` and the others `refused (… interrupted …)`; `op.exe whoami` says that it is not signed in |
 | B5 | Create a throwaway secure note as in R8, then a batch of `item get <its ID> --vault <vault> --fields label=title`, `item edit <its ID> --vault <vault> notesPlain=check-B5` and `item delete <its ID> --vault <vault>` (each with its own reason), approve | The window marks the edit **changes** and the delete **deletes**; one prompt; exit 0; the note is gone (in the trash) |
 | B6 | WSL: `OPREASON_RUNNER=launcher op --batch /tmp/b1.json` | Exit 127 at once, "A batch needs op-reason.exe …", no window, no prompt; `op-reason-log` shows three `refused (no op-reason.exe)` |
+
+## Checks of calls approved ahead (H1–H7)
+
+A pre-approval keeps the approval in a holder process for a few minutes
+([2026-12-06-batch-approval-design.md](superpowers/specs/2026-12-06-batch-approval-design.md) §4). These take about
+fifteen minutes and show about five prompts. Write the file first (WSL; on Windows the same JSON in `h1.json`):
+
+```sh
+printf '%s' '{"reason":"check H1: approve ahead","minutes":2,"calls":[{"args":["vault","list"]},{"args":["item","template","get","Login"]},{"args":["whoami"]}]}' >/tmp/h1.json
+```
+
+| # | Do | Expect |
+| --- | --- | --- |
+| H1 | WSL: `op --pre-approve /tmp/h1.json >/dev/null`, approve | One window lists the three calls (the first running) and says until when; **one** prompt; exit 0; a line says calls 2–3 may run until … Then a window "Calls approved ahead" stays at the top right with the calls left, a bar of the time left and End now. `op-reason-log` shows the first call `approved (pre-approved 1/3)` and `pre-approved (3 calls)` |
+| H2 | In the same shell: `op --reason "check H2" item template get Login >/dev/null` | No window, **no prompt**, exit 0, a line "ran without a window: call 2 of 3 …"; the window that stays marks call 2 done. `op-reason-log`: `passed (pre-approved 2/3)` |
+| H3 | Run H2 again | It is used now: the window that stays closes, then a call window and a prompt (deny it). `op-reason-log`: `pre-approval ended (a call not declared)` |
+| H4 | Run H1 again and approve; then, from **another** terminal tab, `op --reason "check H4" item template get Login >/dev/null` | That call shows its window and a prompt (deny it); the pre-approval ends (`a call of another caller`) |
+| H5 | Run H1 again and approve; press End now in the window that stays | It closes; `op.exe whoami` says that it is not signed in; `op-reason-log`: `pre-approval ended (ended)`. Then run H2: window and prompt (deny) |
+| H6 | Run H1 again and approve; wait two minutes | The window that stays closes at the time; `pre-approval ended (time over)`; `op.exe whoami` is not signed in |
+| H7 | Run H1 again and approve; end `op-reason.exe` of `--hold` in Task Manager; then run H2 | H2 signs out what the holder left, shows its window and a prompt (deny it). Note whether 1Password asked during the kill |
 
 ## Checks on Windows: the PowerShell entry (fallback)
 

@@ -17,7 +17,9 @@ Every call
 
 It was written for AI coding agents (such as Claude Code) that run `op` on your behalf: you see what each request is
 for before you approve it, one approval never covers later requests, and you can review every call afterwards. An agent
-that knows the calls it will make next can list them and ask once ([A batch](#a-batch-several-calls-one-approval)).
+that knows the calls it will make next can list them and ask once ([A batch](#a-batch-several-calls-one-approval)),
+or approve them ahead and run each later, after reading the output of the one before
+([Calls approved ahead](#calls-approved-ahead---pre-approve)).
 
 op-reason can stand in front of the 1Password SSH agent too, so that every use of an SSH key says who asks and why:
 see [SSH keys: the relay](#ssh-keys-the-relay).
@@ -227,6 +229,7 @@ is (`txt.exe` drawn as `exe.txt`) or hide words ([design](docs/superpowers/specs
 | `op-reason --settings …` | op-reason's settings: `list`, `get`, `set`, `check`, the SSH relay; without more words, the settings window ([Settings](#settings)) |
 | `op-reason --hook claude\|codex\|agy` | a hook for Claude Code, Codex CLI and Antigravity CLI that gives each SSH call a reason ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call)) |
 | `op-reason --batch <file>` | up to 10 op calls with one approval ([A batch](#a-batch-several-calls-one-approval)) |
+| `op-reason --pre-approve <file>`, `op-reason --pre-approve end` | run the first call now and allow the others for a few minutes; end that now ([Calls approved ahead](#calls-approved-ahead---pre-approve)) |
 
 ### The log
 
@@ -315,6 +318,45 @@ op-reason --batch calls.json        # or the file on stdin: op-reason --batch - 
 
 Design: [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md).
 
+### Calls approved ahead: `--pre-approve`
+
+When the next call depends on what an earlier one prints (read an item, then delete it or another one), a batch cannot
+hold it. Approve the calls ahead instead: the first runs now, and the others may then run as ordinary `op` calls,
+without a window and without a prompt, for a few minutes.
+
+```sh
+op-reason --pre-approve ahead.json
+```
+
+```json
+{
+  "reason": "find which of the two deploy tokens is the old one and delete it",
+  "minutes": 5,
+  "calls": [
+    {"args": ["item", "get", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private", "--fields", "notesPlain"]},
+    {"args": ["item", "delete", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private"], "reason": "delete the first copy"},
+    {"args": ["item", "delete", "h4b2d7nq3x5mzr8wt6ycpk9eau", "--vault", "Private"], "reason": "delete the second copy"}
+  ]
+}
+```
+
+- The first call runs at once, with a window that lists every call and says until when the others may run; 1Password
+  asks once, for it. Then `op --reason "delete the first copy" item delete kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private`
+  runs without a window, once, if it is exactly as written in the file, from the same caller (the same Claude Code
+  session, or the same shell) in the same directory, before the time ends. A line on stderr says it ran so.
+- A process of op-reason's, the holder (`op-reason.exe --hold`), keeps the approval and starts every `op.exe` of the
+  pre-approval, so the approval reaches nothing else. While it lasts, a window at the top right shows the calls left
+  and the time left, with **End now**.
+- It ends, and the holder signs out, when every call is used, at the time (`minutes`: 1 to 10, default 5), with **End
+  now** or `op-reason --pre-approve end`, when the first call is denied, and at **any other** desktop op call (from
+  anyone: that call then shows its window and asks as usual).
+- Only `read`, `item`, `document`, `vault`, `user`, `group`, `account` and `whoami` can be approved ahead, all with the
+  same `--account` (or none); later calls get no stdin. The first call must be one that 1Password approves.
+- Records: the first call and each later one have `pre-approved n/N` in `op-reason-log`, a later one `passed`; the
+  start and the end of the pre-approval (why it ended, how many calls were left) are records of their own.
+- What it does not stop: a program of your own account could pass as the caller and run a declared call first; it gets
+  what you allowed the agent to read. See the design for the reasoning.
+
 ### AI agents
 
 Agents that have not seen op-reason before should run `op-reason --skill` once: it explains how to call `op` with a
@@ -338,7 +380,7 @@ next call does).
 
 | Code | Meaning |
 | --- | --- |
-| `op`'s code | the call ran (a batch: the code of the call that failed, 0 when every call ran) |
+| `op`'s code | the call ran (a batch: the code of the call that failed, 0 when every call ran; a pre-approval: its first call's) |
 | 2 | no reason, an empty reason, arguments too long for Windows, or a wrong wrapper option |
 | 75 | another call (WSL or Windows) is still waiting for its approval (the lock wait timed out) |
 | 127 | `op.exe`, `op-reason.exe` (and its fallback), `launcher.ps1`, `powershell.exe` or `wslpath` was not found, or could not be started, or `wslpath -w` could not convert a path |
