@@ -35,6 +35,11 @@
 # of this ssh and of this call, and three buttons (docs/superpowers/specs/2026-11-27-relay-process-tree-design.md), in
 # Japanese and, in the light mode, in English.
 #
+# A WSL call of Claude Code whose root command and ssh command are longer than the window shows: the rows with their
+# lengths and buttons under the box and the ssh command, then the full-text window that a click on the first button
+# opens next to the window (the button found by the hand pointer over it), in Japanese and, in the light mode, in
+# English (docs/superpowers/specs/2026-12-06-relay-full-command-design.md).
+#
 # Every scene runs in Windows' dark app mode (AppsUseLightTheme 0, which op-reason's windows and toasts follow); the
 # window of an op call with references, the relay's windows and its toasts again in the light mode, named `<scene>-light`
 # (docs/superpowers/specs/2026-11-26-modern-window-design.md). The value is put back at the end.
@@ -80,8 +85,11 @@ public static class OpReasonShots {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr LoadCursorW(IntPtr inst, IntPtr name);
+  [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO info);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT ptScreenPos; }
 }
 '@
 [void][OpReasonShots]::SetProcessDPIAware()
@@ -604,6 +612,105 @@ if ($FakeSsh) {
   Show-PowerShellCall '22-relay-claude-powershell-ja' 'ja' $askSshJa
   Set-AppTheme light
   Show-PowerShellCall '22-relay-claude-powershell-en-light' 'en' 'SSH key: allow this ssh?'
+  Set-AppTheme dark
+
+  # The first point of a column of the window ($FromRight DIPs inside its client area's right edge) where the pointer
+  # becomes the hand, from the top: the button of the first row under a command shown in part (screen pixels).
+  function Find-HandPoint([IntPtr] $Handle, [double] $FromRight) {
+    $hand = [OpReasonShots]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
+    $rc = [OpReasonShots+RECT]::new()
+    [void][OpReasonShots]::GetClientRect($Handle, [ref]$rc)
+    $k = [math]::Max(96, [OpReasonShots]::GetDpiForWindow($Handle)) / 96.0
+    $step = [math]::Max(1, [int][math]::Round(3 * $k))
+    $start = $null
+    for ($y = 0; $y -lt $rc.Bottom; $y += $step) {
+      $pt = [OpReasonShots+POINT]::new()
+      $pt.X = $rc.Right - [int][math]::Round($FromRight * $k)
+      $pt.Y = $y
+      [void][OpReasonShots]::ClientToScreen($Handle, [ref]$pt)
+      [void][OpReasonShots]::SetCursorPos($pt.X, $pt.Y)
+      [Threading.Thread]::Sleep(30)
+      $info = [OpReasonShots+CURSORINFO]::new()
+      $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)
+      $on = [OpReasonShots]::GetCursorInfo([ref]$info) -and $info.hCursor -eq $hand
+      if ($on -and $null -eq $start) { $start = $pt }
+      if (-not $on -and $null -ne $start) {
+        $mid = [OpReasonShots+POINT]::new()
+        $mid.X = $start.X
+        $mid.Y = [int](($start.Y + $pt.Y) / 2)
+        return $mid
+      }
+    }
+    return $null
+  }
+
+  # A WSL call of Claude Code with a long command: the window with its rows, then the full-text window of its first row.
+  # The client is ssh.exe (a copy of fake-ssh) started through the fake wsl.exe with a long ssh command line.
+  function Show-FullText([string] $Name, [string] $Lang, [string] $Title) {
+    $relay = Start-Proc $Exe @('--ssh-agent', '--mode', 'per-call', '--pipe', $pipe, '--upstream', $up, '--answer-wait', '30s') `
+      @{ LOCALAPPDATA = $relayLad; OPREASON_LANG = $Lang }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    do {
+      Start-Sleep -Milliseconds 100
+      & $Exe --ssh-agent --status --pipe $pipe *> $null
+    } while ($LASTEXITCODE -ne 0 -and $sw.ElapsedMilliseconds -lt 10000)
+    $sshDir = Join-Path $work 'full-text'
+    New-Item -ItemType Directory -Force -Path $sshDir | Out-Null
+    Copy-Item -LiteralPath $FakeSsh -Destination (Join-Path $sshDir 'ssh.exe') -Force
+    # what op-reason-ssh sends: Claude Code's wrapper around a command of some 1300 characters (made-up hosts, values
+    # masked), whole, with its length
+    $q = "'\''"
+    $hosts = 11..22 | ForEach-Object { "ssh deploy@203.0.113.$_ ${q}sudo systemctl restart actions-runner.service${q} && " }
+    $eval = "ssh deploy@203.0.113.10 ${q}sudo tee /etc/actions-runner/runner.env >/dev/null${q} <<${q}EOF${q} " +
+      'RUNNER_URL=*** RUNNER_TOKEN=*** RUNNER_LABELS=*** EOF && ' + ($hosts -join '') +
+      "ssh deploy@203.0.113.10 ${q}sudo nixos-rebuild switch --flake /etc/nixos#runner${q}"
+    $rootCmd = 'bash -c "source /home/u/.claude/shell-snapshots/snapshot-bash-1-x.sh 2>/dev/null || true && ' +
+      '\builtin shopt -u extglob 2>/dev/null || true && eval ' + "'" + $eval + "'" +
+      ' \< /dev/null && pwd -P >| /tmp/claude-1a2b-cwd"'
+    $call = [ordered]@{
+      v = 1; distro = 'Ubuntu'; rule = 'claude'
+      root = [ordered]@{ pid = 31337; start = 1; name = 'bash'; cmd = $rootCmd; cmd_chars = $rootCmd.Length }
+      caller = [ordered]@{ type = 'claude'; claude_pid = 4242; herdr = $null; cwd = '~/src/infra'; repo = 'me/infra'; branch = 'main' }
+      session = 'demo'; reason = (& $u '\u30e9\u30f3\u30ca\u30fc\u306e\u8a2d\u5b9a\u3092\u66f8\u3044\u3066\u53cd\u6620\u3059\u308b')
+    }
+    $json = $call | ConvertTo-Json -Compress -Depth 6 -EscapeHandling EscapeNonAscii
+    $remote = 'sudo install -d -m 0750 /etc/actions-runner && sudo tee /etc/actions-runner/runner.env >/dev/null && ' +
+      'sudo systemctl daemon-reload && sudo systemctl restart actions-runner.service && ' +
+      'sudo systemctl --no-pager status actions-runner.service && sudo journalctl -u actions-runner.service -n 20 --no-pager'
+    $client = Start-Proc (Join-Path $wslDir 'wsl.exe') @('spawn', (Join-Path $sshDir 'ssh.exe'), '-o', 'ControlMaster=auto',
+      '-o', 'ServerAliveInterval=30', 'deploy@203.0.113.10', $remote) @{
+      OPREASON_SSH_CALL = $json
+      FAKE_SSH_PIPE = $pipe
+      FAKE_SSH_STEPS = 'list bind sign'
+    }
+    $h = Wait-Window $Title
+    if ($h -eq [IntPtr]::Zero) { Write-Warning "no window for scene $Name" } else {
+      [Threading.Thread]::Sleep(800)
+      Save-Window $h (Join-Path $Out "$Name.png")
+      # the rows' buttons end 14 DIPs (the tree's boxes) or 0 inside the text area, 14 DIPs inside the client area
+      $at = Find-HandPoint $h 48
+      if ($null -eq $at) { Write-Warning "no button of a row for scene $Name" } else {
+        [void][OpReasonShots]::SetCursorPos($at.X, $at.Y)
+        [Threading.Thread]::Sleep(100)
+        [OpReasonShots]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+        [Threading.Thread]::Sleep(60)
+        [OpReasonShots]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+        # out of the way of the screenshots
+        [void][OpReasonShots]::SetCursorPos(400, 600)
+        $full = Wait-ClassWindow 'op-reason-full-text' 5000
+        if ($full -eq [IntPtr]::Zero) { Write-Warning "no full-text window for scene $Name" } else {
+          [Threading.Thread]::Sleep(500)
+          Save-Window $full (Join-Path $Out "$Name-full.png")
+          Save-Screen (Join-Path $Out "$Name-screen.png")
+        }
+      }
+    }
+    foreach ($p in @($client, $relay)) { if (-not $p.HasExited) { $p.Kill() }; $p.WaitForExit() }
+  }
+  Show-FullText '23-relay-full-text-ja' 'ja' `
+    (& $u 'SSH \u306e\u9375: \u3053\u306e\u547c\u3073\u51fa\u3057\u3092\u8a31\u53ef\u3057\u307e\u3059\u304b')
+  Set-AppTheme light
+  Show-FullText '23-relay-full-text-en-light' 'en' 'SSH key: allow this call?'
   Set-AppTheme dark
 
   # three fetches of other repositories first: the two later calls push two of them out (+2 under the third card)
