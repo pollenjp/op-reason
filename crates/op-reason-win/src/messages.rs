@@ -36,6 +36,10 @@ Wrapper options (first argument only)
   op-reason --hook claude|codex|agy
                         a hook for Claude Code, Codex CLI and Antigravity CLI:
                         a reason for each SSH call
+  op-reason --batch <file>
+                        up to 10 op calls with one approval: they run in
+                        order and stop at the first that fails (the file's
+                        format: op-reason --skill)
 
 AI agents: run op-reason --skill once to learn how to call op here.
 
@@ -80,6 +84,9 @@ wrapper の option (最初の引数のときだけ)
   op-reason --hook claude|codex|agy
                         Claude Code・Codex CLI・Antigravity CLI の hook:
                         SSH の呼び出しごとに理由を渡す
+  op-reason --batch <ファイル>
+                        10 件までの op を 1 回の承認で順に打つ (失敗したら
+                        そこで止める。書き方は op-reason --skill)
 
 AI エージェントは、最初に op-reason --skill を打って呼び方を読んでください。
 

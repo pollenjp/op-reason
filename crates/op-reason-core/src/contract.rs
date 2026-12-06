@@ -34,7 +34,7 @@ pub const EXIT_MISSING: i32 = 127;
 pub struct Payload {
     /// Contract version, [`CONTRACT_VERSION`].
     pub v: u32,
-    /// `desktop`, `help`, `service` or `notify`.
+    /// `desktop`, `help`, `service`, `notify` or `batch`.
     pub mode: String,
     /// Windows path of `op.exe` (not used by `notify`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,9 +63,12 @@ pub struct Payload {
     /// `2026-12-04-op-stdin-design.md`). Missing: `inherit`.
     #[serde(default = "default_stdin")]
     pub stdin: String,
-    /// What the window shows (desktop mode).
+    /// What the window shows (desktop and batch mode; for a batch, the batch's reason and its first command).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<Facts>,
+    /// The calls of a batch, in the order they run (batch mode; design `2026-12-06-batch-approval-design.md` §3.4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<BatchCall>,
     /// What the toast tells (notify mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<Notify>,
@@ -85,6 +88,20 @@ fn default_stderr() -> String {
 }
 fn default_stdin() -> String {
     crate::stdin::INHERIT.to_string()
+}
+
+/// One call of a batch in the payload.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BatchCall {
+    /// op's arguments, each UTF-8 then base64 (as `args64` of one call).
+    pub args64: Vec<String>,
+    /// The call's reason (its own, else the batch's), up to 200 characters.
+    pub reason: String,
+    /// Whether the call gave its own reason (the window shows only those).
+    #[serde(default)]
+    pub own: bool,
+    /// The masked command, up to 300 characters.
+    pub command: String,
 }
 
 /// Facts the launcher builds the window and toast texts from.
@@ -341,6 +358,29 @@ pub struct Status {
     /// not tell) or is neither text nor null. Use [`Status::chosen`].
     #[serde(default, rename = "chosenLang", deserialize_with = "present")]
     pub chosen_lang: Option<Option<String>>,
+    /// Batch mode: what each call did so far, in order (written after every call). Missing before the first call
+    /// starts, and from a runner that does not know batches.
+    #[serde(default)]
+    pub calls: Option<Vec<CallStatus>>,
+}
+
+/// What one call of a batch did (the status's `calls`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CallStatus {
+    /// Whether `op.exe` was started.
+    #[serde(default)]
+    pub started: bool,
+    /// `op.exe`'s exit code, once it has ended.
+    #[serde(default)]
+    pub exit: Option<i64>,
+    /// When it started and ended (UNIX seconds).
+    #[serde(default)]
+    pub start: Option<i64>,
+    #[serde(default)]
+    pub end: Option<i64>,
+    /// `denied`, `timeout` or null: what op's stderr said.
+    #[serde(default, rename = "stderrMatch")]
+    pub stderr_match: Option<String>,
 }
 
 /// `chosenLang`: null → `Some(None)`, text → `Some(Some(text))`, anything else → `None` (a malformed field must not
@@ -569,6 +609,7 @@ mod tests {
                     account: Some("my".into()),
                 }),
             }),
+            calls: Vec::new(),
             notify: None,
         };
         let json = payload_json(&p);
@@ -579,6 +620,57 @@ mod tests {
         assert!(json.contains(r#""from":[{"kind":"args"},{"kind":"file","name":"#));
         let back: Payload = serde_json::from_str(&json).unwrap();
         assert_eq!(back, p);
+    }
+
+    #[test]
+    fn a_batch_payload_and_its_status_round_trip() {
+        let p = Payload {
+            v: CONTRACT_VERSION,
+            mode: "batch".into(),
+            op: Some(r"C:\op.exe".into()),
+            stdin: "null".into(),
+            stderr: "scan".into(),
+            calls: vec![
+                BatchCall {
+                    args64: vec!["aXRlbQ==".into(), "Z2V0".into()],
+                    reason: "片付ける".into(),
+                    own: false,
+                    command: "op item get".into(),
+                },
+                BatchCall {
+                    args64: vec!["aXRlbQ==".into()],
+                    reason: "古い方を消す".into(),
+                    own: true,
+                    command: "op item delete x".into(),
+                },
+            ],
+            ..Payload::default()
+        };
+        let json = payload_json(&p);
+        assert!(json.is_ascii());
+        assert!(
+            json.contains(r#""calls":[{"args64":["aXRlbQ==","Z2V0"],"reason":"#),
+            "{json}"
+        );
+        let back: Payload = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p);
+        let one = payload_json(&Payload {
+            mode: "desktop".into(),
+            ..Payload::default()
+        });
+        assert!(!one.contains("calls"), "{one}");
+        let st = Status::parse(
+            r#"{"started":true,"exit":1,"calls":[{"started":true,"exit":0,"start":10,"end":12,"stderrMatch":null},{"started":true,"exit":1,"start":12,"end":13,"stderrMatch":"denied"}]}"#,
+        )
+        .unwrap();
+        let calls = st.calls.unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            (calls[0].exit, calls[0].start, calls[0].end),
+            (Some(0), Some(10), Some(12))
+        );
+        assert_eq!(calls[1].stderr_match.as_deref(), Some("denied"));
+        assert_eq!(Status::parse(r#"{"started":false}"#).unwrap().calls, None);
     }
 
     #[test]

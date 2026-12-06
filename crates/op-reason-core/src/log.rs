@@ -77,6 +77,22 @@ pub struct Start<'a> {
     /// The `op://` references the call reads, when there are any (design `2026-11-17-refs-in-window-design.md` §3.3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refs: Option<&'a Refs>,
+    /// A call of a batch: its place in the batch (design `2026-12-06-batch-approval-design.md` §3.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<&'a BatchMark>,
+}
+
+/// `batch` in `start` and `refused`: which batch a call belongs to, its place in it, and the batch's reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BatchMark {
+    /// The batch's id (each call has an id of its own, `<batch id>-<n>`).
+    pub id: String,
+    /// The call's place, from 1.
+    pub n: usize,
+    /// How many calls the batch has.
+    pub of: usize,
+    /// The batch's reason, up to 500 characters.
+    pub reason: String,
 }
 
 /// The watchdog results in an `end` record.
@@ -134,6 +150,9 @@ pub struct Refused<'a> {
     pub caller: &'a Caller,
     pub reason: &'a str,
     pub args: &'a [String],
+    /// A call of a batch that did not run (design `2026-12-06-batch-approval-design.md` §3.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<&'a BatchMark>,
 }
 
 /// A `shared-approval` record.
@@ -303,6 +322,7 @@ mod tests {
             reason: "r",
             args: &args,
             refs: None,
+            batch: None,
         });
         assert_eq!(
             s,
@@ -331,6 +351,7 @@ mod tests {
             reason: "r",
             args: &args,
             refs: Some(&refs),
+            batch: None,
         });
         assert!(
             with.ends_with(r#""args":["item","get"],"refs":{"total":2,"from":[{"kind":"stdin"}],"list":["op://v/i/a","op://v/i/b"]}}"#),
@@ -405,10 +426,57 @@ mod tests {
             },
             reason: "",
             args: &args,
+            batch: None,
         });
         assert_eq!(
             r,
             r#"{"v":1,"id":"i","event":"refused","time":"t","epoch":7,"session":null,"why":"no-reason","caller":{"type":"human","claude_pid":null,"herdr":null,"cwd":"/w","repo":null,"branch":null},"reason":"","args":["item","get"]}"#
+        );
+        let mark = BatchMark {
+            id: "b".into(),
+            n: 2,
+            of: 3,
+            reason: "片付ける".into(),
+        };
+        let in_batch = line(&Start {
+            v: 1,
+            id: "b-2",
+            event: "start",
+            time: "t",
+            epoch: 5,
+            session: None,
+            mode: "desktop",
+            kind: "desktop",
+            lock: "held",
+            caller: &c,
+            reason: "r",
+            args: &args,
+            refs: None,
+            batch: Some(&mark),
+        });
+        assert!(
+            in_batch.ends_with(
+                r#""args":["item","get"],"batch":{"id":"b","n":2,"of":3,"reason":"片付ける"}}"#
+            ),
+            "{in_batch}"
+        );
+        let stopped = line(&Refused {
+            v: 1,
+            id: "b-3",
+            event: "refused",
+            time: "t",
+            epoch: 7,
+            session: None,
+            why: "batch-stopped",
+            caller: &c,
+            reason: "r",
+            args: &args,
+            batch: Some(&mark),
+        });
+        assert!(stopped.contains(r#""why":"batch-stopped""#), "{stopped}");
+        assert!(
+            stopped.ends_with(r#""batch":{"id":"b","n":2,"of":3,"reason":"片付ける"}}"#),
+            "{stopped}"
         );
         let sh = line(&Shared {
             v: 1,

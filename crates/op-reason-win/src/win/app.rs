@@ -326,6 +326,7 @@ impl Ctx {
             caller: &self.caller,
             reason: &args::clip(&self.reason, 500, "…"),
             args: &self.masked,
+            batch: None,
         }));
         if usage {
             let _ = std::io::stderr()
@@ -507,6 +508,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         reason: &args::clip(&ctx.reason, 500, "…"),
         args: &ctx.masked,
         refs: log_refs.as_ref(),
+        batch: None,
     }));
 
     // Closing the console ends the process a few seconds after the handler: the hook writes `end` (timed then) and

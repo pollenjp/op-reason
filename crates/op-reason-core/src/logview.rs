@@ -210,6 +210,8 @@ fn why_label(lang: Lang, why: &str) -> String {
         (Lang::En, "no-launcher") => "no launcher",
         (Lang::En, "too-long") => "arguments too long",
         (Lang::En, "interrupted") => "interrupted before the start",
+        (Lang::En, "batch-stopped") => "not run: an earlier call failed",
+        (Lang::En, "bad-batch") => "bad batch",
         (Lang::Ja, "no-reason") => "理由なし",
         (Lang::Ja, "lock-timeout") => "承認待ちが終わらない",
         (Lang::Ja, "no-op-exe") => "op.exe が無い",
@@ -219,6 +221,8 @@ fn why_label(lang: Lang, why: &str) -> String {
         (Lang::Ja, "no-launcher") => "launcher が無い",
         (Lang::Ja, "too-long") => "引数が長すぎる",
         (Lang::Ja, "interrupted") => "始める前に止められた",
+        (Lang::Ja, "batch-stopped") => "打たず (前の呼び出しが失敗)",
+        (Lang::Ja, "bad-batch") => "まとめた呼び出しの形が違う",
         _ => return why.to_string(),
     };
     label.to_string()
@@ -293,6 +297,18 @@ pub fn visible(text: &str) -> String {
         }
     }
     out
+}
+
+/// " (batch n/N)" for a call of a batch (design `2026-12-06-batch-approval-design.md` §3.5), else nothing.
+fn batch_suffix(lang: Lang, rec: &Value) -> String {
+    let b = &rec["batch"];
+    match (b["n"].as_u64(), b["of"].as_u64()) {
+        (Some(n), Some(of)) => match lang {
+            Lang::En => format!(" (batch {n}/{of})"),
+            Lang::Ja => format!(" (まとめて {n}/{of})"),
+        },
+        _ => String::new(),
+    }
 }
 
 fn who(lang: Lang, rec: &Value) -> String {
@@ -445,6 +461,7 @@ fn row(lang: Lang, rec: &Value, today: &str, decisions: &HashMap<String, Value>)
             if rec["lock"] == "skipped" {
                 result.push_str(l.lock_skipped);
             }
+            result.push_str(&batch_suffix(lang, rec));
             [
                 when,
                 result,
@@ -488,7 +505,12 @@ fn row(lang: Lang, rec: &Value, today: &str, decisions: &HashMap<String, Value>)
         }
         "refused" => [
             when,
-            format!("{} ({})", l.refused, why_label(lang, &text(&rec["why"]))),
+            format!(
+                "{} ({}){}",
+                l.refused,
+                why_label(lang, &text(&rec["why"])),
+                batch_suffix(lang, rec)
+            ),
             "-".into(),
             who(lang, rec),
             reason,
@@ -750,6 +772,48 @@ mod tests {
             row(Lang::En, &refused, "", &HashMap::new())[1],
             "refused (no op-reason.exe)"
         );
+    }
+
+    #[test]
+    fn calls_of_a_batch_say_their_place() {
+        let rec = |extra: &str| {
+            serde_json::from_str::<Value>(&format!(
+                r#"{{"event":"start","epoch":0,"kind":"desktop","reason":"r","args":["item","delete","x"],"caller":{{"type":"claude"}},
+                "end":{{"result":"approved","seconds":1,"window":"shown"}}{extra}}}"#
+            ))
+            .unwrap()
+        };
+        let b = r#","batch":{"id":"b","n":2,"of":3,"reason":"片付ける"}"#;
+        let today = String::new();
+        let none = HashMap::new();
+        assert_eq!(
+            row(Lang::En, &rec(b), &today, &none)[1],
+            "approved (batch 2/3)"
+        );
+        assert_eq!(
+            row(Lang::Ja, &rec(b), &today, &none)[1],
+            "許可 (まとめて 2/3)"
+        );
+        assert_eq!(row(Lang::En, &rec(""), &today, &none)[1], "approved");
+        let stopped: Value = serde_json::from_str(
+            r#"{"event":"refused","epoch":0,"why":"batch-stopped","reason":"r","args":["item","delete","y"],"caller":{"type":"claude"},"batch":{"id":"b","n":3,"of":3,"reason":"r"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            row(Lang::En, &stopped, &today, &none)[1],
+            "refused (not run: an earlier call failed) (batch 3/3)"
+        );
+        assert_eq!(
+            row(Lang::Ja, &stopped, &today, &none)[1],
+            "断った (打たず (前の呼び出しが失敗)) (まとめて 3/3)"
+        );
+        let bad: Value = serde_json::from_str(
+            r#"{"event":"refused","epoch":0,"why":"bad-batch","reason":"","args":["--batch","calls.json"],"caller":{"type":"human"}}"#,
+        )
+        .unwrap();
+        let r = row(Lang::En, &bad, &today, &none);
+        assert_eq!(r[1], "refused (bad batch)");
+        assert_eq!(r[5], "op --batch calls.json");
     }
 
     #[test]

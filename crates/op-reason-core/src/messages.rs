@@ -1,6 +1,7 @@
 //! Texts printed by the wrapper, in English and Japanese. The window and toast texts live in the launcher (and in
 //! `op-reason.exe`'s copy of its table).
 
+use crate::batch::{MAX_CALLS, Problem, Ran};
 use crate::lang::Lang;
 
 /// The prefix of every stderr line.
@@ -41,6 +42,9 @@ Wrapper options (first argument only)
   op-reason --hook claude|codex|agy      a hook for Claude Code, Codex CLI and
                                          Antigravity CLI: a reason for each SSH call
                                          (README)
+  op-reason --batch <file>               up to 10 op calls with one approval: they run
+                                         in order and stop at the first that fails
+                                         (the file's format: op-reason --skill)
 
 AI agents: run `op-reason --skill` once to learn how to call op here.
 
@@ -78,6 +82,8 @@ wrapper の option (最初の引数のときだけ)
                                          list・get・set・check (--settings help)
   op-reason --hook claude|codex|agy      Claude Code・Codex CLI・Antigravity CLI の
                                          hook: SSH の呼び出しごとに理由を渡す (README)
+  op-reason --batch <ファイル>           10 件までの op を 1 回の承認で順に打つ
+                                         (失敗したらそこで止める。書き方は op-reason --skill)
 
 AI エージェントは、最初に `op-reason --skill` を打って呼び方を読んでください。
 
@@ -419,6 +425,124 @@ pub fn caller_short(lang: Lang, is_claude: bool, herdr_label: &str) -> String {
         base.to_string()
     } else {
         format!("{base} · {herdr_label}")
+    }
+}
+
+/// `--batch` without exactly one file after it.
+pub fn batch_usage(lang: Lang) -> String {
+    match lang {
+        Lang::En => "--batch takes one file (or - for stdin): op-reason --batch <file>. AI agents: run `op-reason --skill` for its format.".into(),
+        Lang::Ja => "--batch にはファイルを 1 つ渡します (標準入力なら -): op-reason --batch <ファイル>。書き方は `op-reason --skill` にあります。".into(),
+    }
+}
+
+/// Why a batch file is refused, and where its format is described.
+pub fn batch_problem(lang: Lang, file: &str, problem: &Problem) -> Vec<String> {
+    let max = MAX_CALLS;
+    let line = match (lang, problem) {
+        (Lang::En, Problem::Unreadable(e)) => format!("Cannot read the batch file {file}: {e}"),
+        (Lang::En, Problem::TooBig) => format!("The batch file {file} is larger than 1 MiB."),
+        (Lang::En, Problem::NotJson(e)) => format!("The batch file {file} is not a batch: {e}"),
+        (Lang::En, Problem::NoReason) => {
+            "The batch has no reason: give \"reason\", one sentence on what the calls are for together.".into()
+        }
+        (Lang::En, Problem::NoCalls) => {
+            format!("The batch has no calls: give \"calls\", a list of 1 to {max} calls.")
+        }
+        (Lang::En, Problem::TooMany(n)) => format!(
+            "The batch has {n} calls; at most {max} run with one approval. Split it into batches of {max}."
+        ),
+        (Lang::En, Problem::NoArgs(n)) => {
+            format!("Call {n} has no arguments: give \"args\", op's arguments as a list of strings.")
+        }
+        (Lang::En, Problem::EmptyReason(n)) => {
+            format!("Call {n} has an empty reason: leave \"reason\" out to use the batch's.")
+        }
+        (Lang::En, Problem::ReasonInArgs(n)) => {
+            format!("Call {n} has --reason among its arguments: put the reason in \"reason\".")
+        }
+        (Lang::En, Problem::InjectStdin(n)) => format!(
+            "Call {n} is op inject without -i: a batch gives op no stdin, so give the template with -i <file>."
+        ),
+        (Lang::Ja, Problem::Unreadable(e)) => {
+            format!("まとめる呼び出しのファイル {file} を読めません: {e}")
+        }
+        (Lang::Ja, Problem::TooBig) => {
+            format!("まとめる呼び出しのファイル {file} が 1 MiB より大きいです。")
+        }
+        (Lang::Ja, Problem::NotJson(e)) => {
+            format!("まとめる呼び出しのファイル {file} の形が違います: {e}")
+        }
+        (Lang::Ja, Problem::NoReason) => {
+            "理由がありません: \"reason\" に、まとめた呼び出しが何のためかを 1 文で書いてください。".into()
+        }
+        (Lang::Ja, Problem::NoCalls) => {
+            format!("呼び出しがありません: \"calls\" に 1〜{max} 件の呼び出しを並べてください。")
+        }
+        (Lang::Ja, Problem::TooMany(n)) => format!(
+            "呼び出しが {n} 件あります。1 回の承認で打てるのは {max} 件までです。{max} 件ずつに分けてください。"
+        ),
+        (Lang::Ja, Problem::NoArgs(n)) => format!(
+            "{n} 件目に引数がありません: \"args\" に op の引数を文字列の並びで書いてください。"
+        ),
+        (Lang::Ja, Problem::EmptyReason(n)) => format!(
+            "{n} 件目の理由が空です: まとめた理由を使うなら \"reason\" を書かないでください。"
+        ),
+        (Lang::Ja, Problem::ReasonInArgs(n)) => format!(
+            "{n} 件目の引数に --reason があります: 理由は \"reason\" に書いてください。"
+        ),
+        (Lang::Ja, Problem::InjectStdin(n)) => format!(
+            "{n} 件目が -i の無い op inject です: まとめた呼び出しは op に標準入力を渡さないので、雛形は -i <ファイル> で渡してください。"
+        ),
+    };
+    let hint = match lang {
+        Lang::En => "AI agents: run `op-reason --skill` for the format of a batch.",
+        Lang::Ja => "AI エージェントは `op-reason --skill` で書き方を読んでください。",
+    };
+    vec![line, hint.into()]
+}
+
+/// A batch with a service account or Connect token in the environment.
+pub fn batch_service(lang: Lang) -> String {
+    match lang {
+        Lang::En => "A batch is for calls that the 1Password app approves: with OP_SERVICE_ACCOUNT_TOKEN or a Connect token set, run the calls one by one.".into(),
+        Lang::Ja => "まとめた呼び出しは 1Password のアプリが承認する呼び出しのためのものです。OP_SERVICE_ACCOUNT_TOKEN か Connect の token があるときは、1 件ずつ打ってください。".into(),
+    }
+}
+
+/// A batch from WSL without `op-reason.exe` to run it (the launcher runs one call at a time).
+pub fn batch_no_exe(lang: Lang) -> String {
+    match lang {
+        Lang::En => "A batch needs op-reason.exe: the PowerShell launcher (launcher.ps1) runs one call at a time. Run the calls one by one, or let op-reason.exe run (OPREASON_RUNNER).".into(),
+        Lang::Ja => "まとめた呼び出しには op-reason.exe が要ります。PowerShell の launcher (launcher.ps1) は 1 件ずつしか打てません。1 件ずつ打つか、op-reason.exe を使えるようにしてください (OPREASON_RUNNER)。".into(),
+    }
+}
+
+/// The line after a batch: what ran.
+pub fn batch_ran(lang: Lang, ran: Ran) -> String {
+    match (lang, ran) {
+        (Lang::En, Ran::All { of }) => format!("the batch ran all {of} calls."),
+        (Lang::En, Ran::Failed { n, of, exit }) if n == of => {
+            format!("call {n} of {of} failed (exit {exit}).")
+        }
+        (Lang::En, Ran::Failed { n, of, exit }) => {
+            format!("call {n} of {of} failed (exit {exit}); the calls after it were not run.")
+        }
+        (Lang::En, Ran::Interrupted { n, of }) => {
+            format!("the batch was stopped at call {n} of {of}; the calls after it were not run.")
+        }
+        (Lang::Ja, Ran::All { of }) => {
+            format!("まとめた {of} 件の呼び出しをすべて打ちました。")
+        }
+        (Lang::Ja, Ran::Failed { n, of, exit }) if n == of => {
+            format!("{of} 件中 {n} 件目が失敗しました (exit {exit})。")
+        }
+        (Lang::Ja, Ran::Failed { n, of, exit }) => format!(
+            "{of} 件中 {n} 件目が失敗しました (exit {exit})。その後の呼び出しは打っていません。"
+        ),
+        (Lang::Ja, Ran::Interrupted { n, of }) => {
+            format!("{of} 件中 {n} 件目で止められました。その後の呼び出しは打っていません。")
+        }
     }
 }
 
