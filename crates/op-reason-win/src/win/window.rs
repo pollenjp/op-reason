@@ -3173,17 +3173,16 @@ mod tests {
         self, COMMAND_SHOWN, Caller, Facts, Line, Phase, Request, Root, Tree, TreeProc,
     };
 
-    /// A call of Claude Code's Bash tool whose root's line (a wrapper around a long command) and ssh command are longer
-    /// than the window shows.
-    fn facts(long: bool) -> Facts {
-        let n = if long { 400 } else { 2 };
+    /// A call of Claude Code's Bash tool: its root's line a wrapper around a command with `verbose` words `-v`, its ssh
+    /// command with `options` options.
+    fn facts(verbose: usize, options: usize) -> Facts {
         let root = format!(
             r#"bash -c "source /home/u/.claude/shell-snapshots/snapshot-bash-1-x.sh 2>/dev/null || true && eval 'ssh host sudo tee /etc/app.env {}' && pwd -P >| /tmp/claude-1-cwd""#,
-            "-v ".repeat(n)
+            "-v ".repeat(verbose)
         );
         let command = format!(
             "ssh.exe -T git@github.com {}",
-            "-o SendEnv=*** ".repeat(n / 10)
+            "-o SendEnv=*** ".repeat(options)
         );
         let proc = |name: &str, pid: u32| TreeProc {
             name: name.into(),
@@ -3304,7 +3303,7 @@ mod tests {
 
     #[test]
     fn a_rows_button_opens_the_full_text_in_a_window_of_its_own() {
-        let f = facts(true);
+        let f = facts(400, 40);
         let view = relay_ui::both(&f, Phase::Ask).en.view;
         let w = window(&f);
         let rows = wholes(&w);
@@ -3349,7 +3348,7 @@ mod tests {
 
     #[test]
     fn after_the_full_text_closes_the_buttons_take_no_press_for_a_moment() {
-        let w = window(&facts(true));
+        let w = window(&facts(400, 40));
         click(&w, wholes(&w)[0]);
         let (h, _) = popup(&w).expect("the full-text window");
         // SAFETY: a message to a window of this thread.
@@ -3373,14 +3372,14 @@ mod tests {
 
     #[test]
     fn an_answer_or_the_end_of_the_approval_window_closes_it() {
-        let w = window(&facts(true));
+        let w = window(&facts(400, 40));
         click(&w, wholes(&w)[1]);
         let (h, _) = popup(&w).expect("the full-text window");
         let deny = *buttons(&w).last().expect("Deny");
         click(&w, deny);
         assert_eq!(w.answer(), Some(Button::Deny));
         assert!(!alive(h), "the answer closed it");
-        let w = window(&facts(true));
+        let w = window(&facts(400, 40));
         click(&w, wholes(&w)[0]);
         let (h, _) = popup(&w).expect("the full-text window");
         drop(w);
@@ -3389,7 +3388,7 @@ mod tests {
 
     #[test]
     fn ctrl_a_selects_all_and_esc_closes_it() {
-        let w = window(&facts(true));
+        let w = window(&facts(400, 40));
         click(&w, wholes(&w)[0]);
         let (h, _) = popup(&w).expect("the full-text window");
         let edit = edit_of(h);
@@ -3426,8 +3425,10 @@ mod tests {
     }
 
     #[test]
-    fn a_short_command_has_a_row_only_when_the_box_is_cut() {
-        let f = facts(false);
+    fn a_box_cut_to_fit_a_short_screen_gets_the_row_of_its_line() {
+        // the root's line some 800 characters long, its command wrapping onto many lines of the box: under the record's
+        // 1000, so the view shows all of it; the ssh command short
+        let f = facts(200, 2);
         let both = relay_ui::both(&f, Phase::Ask);
         assert!(
             both.en.view.wholes.iter().all(|w| !w.cut),
@@ -3442,6 +3443,11 @@ mod tests {
         let width = 490.0;
         let tall = lay_out(&fonts, &both.en, Lang::En, width, false, 10_000.0).expect("layout");
         assert!(tall.wholes.is_empty(), "nothing cut, no row");
+        assert!(
+            tall.code_h > 6.0 * CODE_SIZE,
+            "the box has lines to cut: {}",
+            tall.code_h
+        );
         let short = lay_out(&fonts, &both.en, Lang::En, width, false, 300.0).expect("layout");
         assert_eq!(
             short.wholes.iter().map(|x| x.index).collect::<Vec<_>>(),
