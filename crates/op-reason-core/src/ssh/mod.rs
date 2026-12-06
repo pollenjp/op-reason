@@ -3,6 +3,7 @@
 //!
 //! - [`wire`]: the SSH agent protocol's framing and the messages the relay reads
 //! - [`cmdline`]: Windows command lines, masked as the records show them, and ssh's destination
+//! - [`shell`]: the masking inside command lines that an argument holds (`bash -c "…"`, `eval '…'`, a remote command)
 //! - [`roots`]: the root of a call, up the chain of the process that asks (`tests/cases/roots.json`)
 //! - [`call`]: `OPREASON_SSH_CALL`, the facts of a call from WSL
 //! - [`decide`]: what per-call mode remembers of the answers, and the order of the windows
@@ -13,4 +14,5 @@ pub mod cmdline;
 pub mod decide;
 pub mod record;
 pub mod roots;
+pub mod shell;
 pub mod wire;
