@@ -836,8 +836,12 @@ fn identify(pid: Option<u32>) -> Who {
         })
         .collect();
     // the facts that op-reason-ssh puts first on ssh.exe's command line (an option OpenSSH skips as a comment): not part
-    // of the command that the window and the records show, nor of what the rules read
+    // of the command that the window and the records show, nor of what the rules read; the client's are the call's, and
+    // an ssh.exe above it (one that started it for ProxyJump) loses its own too
     let facts_arg = call::take_arg(&mut nodes[0].args);
+    for node in nodes.iter_mut().skip(1) {
+        call::take_arg(&mut node.args);
+    }
     // C:\Windows\System32\bash.exe starts WSL: it is an interop host, not a shell
     if let Some(parent) = chain.get(1)
         && parent.name.eq_ignore_ascii_case("bash.exe")
