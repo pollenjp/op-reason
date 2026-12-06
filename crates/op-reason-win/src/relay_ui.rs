@@ -392,6 +392,8 @@ struct Table {
     reason_bash: &'static str,
     /// The same for the PowerShell tool.
     reason_powershell: &'static str,
+    /// The same for the summary of a command of Antigravity CLI.
+    reason_agy: &'static str,
     no_reason: &'static str,
     command: &'static str,
     destination: &'static str,
@@ -488,6 +490,7 @@ const EN: Table = Table {
     reason: "Reason",
     reason_bash: "Reason (from the Bash tool's description)",
     reason_powershell: "Reason (from the PowerShell tool's description)",
+    reason_agy: "Reason (from Antigravity's summary of the command)",
     no_reason: "no reason given",
     command: "Command",
     destination: "Destination",
@@ -567,6 +570,7 @@ const JA: Table = Table {
     reason: "理由",
     reason_bash: "理由 (Bash の説明から)",
     reason_powershell: "理由 (PowerShell の説明から)",
+    reason_agy: "理由 (Antigravity のコマンドの要約から)",
     no_reason: "理由なし",
     command: "コマンド",
     destination: "接続先",
@@ -982,6 +986,7 @@ fn reason_label<'t>(t: &'t Table, f: &Facts) -> &'t str {
         _ if f.reason.is_empty() => t.reason,
         Some(call::SOURCE_BASH) => t.reason_bash,
         Some(call::SOURCE_POWERSHELL) => t.reason_powershell,
+        Some(call::SOURCE_AGY) => t.reason_agy,
         _ => t.reason,
     }
 }
@@ -2102,6 +2107,15 @@ mod tests {
         assert_eq!(
             view(&f, Phase::Ask, Lang::Ja).reason_label,
             "理由 (PowerShell の説明から)"
+        );
+        f.reason_source = Some("agy-summary".into());
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::En).reason_label,
+            "Reason (from Antigravity's summary of the command)"
+        );
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::Ja).reason_label,
+            "理由 (Antigravity のコマンドの要約から)"
         );
         f.reason_source = Some("something else".into());
         assert_eq!(view(&f, Phase::Ask, Lang::En).reason_label, "Reason");

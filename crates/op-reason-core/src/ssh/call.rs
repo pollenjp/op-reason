@@ -28,12 +28,14 @@ pub const LINE_MAX: usize = 32_000;
 pub const ENV_REASON: &str = "OPREASON_SSH_REASON";
 /// Where the reason came from (design `2026-12-06-ssh-reason-hook-design.md` §4.3): unset when it was given as such,
 /// `bash-description` or `powershell-description` when op-reason's hook took it from a Claude Code tool call's
-/// description.
+/// description, `agy-summary` when it took it from Antigravity's summary of a command.
 pub const ENV_REASON_SOURCE: &str = "OPREASON_SSH_REASON_SOURCE";
 /// The source of a reason taken from the description of a call of Claude Code's Bash tool.
 pub const SOURCE_BASH: &str = "bash-description";
 /// The same for Claude Code's PowerShell tool.
 pub const SOURCE_POWERSHELL: &str = "powershell-description";
+/// The source of a reason taken from the summary (`toolSummary`) of a call of Antigravity CLI's `run_command`.
+pub const SOURCE_AGY: &str = "agy-summary";
 /// The `ssh.exe` that `op-reason-ssh` runs (else `ssh.exe` in `PATH`).
 pub const ENV_SSH_EXE: &str = "OPREASON_SSH_EXE";
 /// The longest call, in characters (the JSON is ASCII): what its base64 leaves within a command line of [`LINE_MAX`],

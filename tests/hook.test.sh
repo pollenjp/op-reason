@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# Black-box test of `op-reason --hook claude` (design docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md):
-# Claude Code's PreToolUse calls on stdin, the answers on stdout, and the rewritten commands run in bash and pwsh.
+# Black-box test of `op-reason --hook claude|codex|agy` (design docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md):
+# the agents' PreToolUse calls on stdin, the answers on stdout, and the rewritten commands run in bash and pwsh.
 #
 #   bash tests/hook.test.sh [<op-reason binary>]
 #
@@ -24,7 +24,12 @@
 #     passed on too
 #   - Commands whose shape the lexer once misjudged (a subshell inside $( … ), a here-document ended by `$EOF`): run by
 #     bash, a description that holds command substitutions runs nothing
-#   - A wrong option: exit 1 with the usage on stderr (never 2, which would block the call); no answer ever allows
+#   - Codex CLI (--hook codex): nothing to fill (no description); a command that runs ssh is denied; a reason given in
+#     front of hc exec is passed on, with permissionDecision allow and the command alone in updatedInput
+#   - Antigravity CLI (--hook agy): the summary (toolSummary) is filled as agy-summary through overwrite.CommandLine;
+#     a command that runs ssh is denied with decision deny; every other answer is {"decision":"allow"}
+#   - A wrong option: exit 1 with the usage on stderr (never 2, which would block the call); no answer of Claude Code's
+#     hook ever allows
 
 # No -e: a failed check must not stop the checks after it.
 set -u -o pipefail
@@ -56,6 +61,9 @@ cat >"${work}/hook.json" <<'EOF'
 {"forward": [{"command": ["hc", "exec"], "env": ["--env", "{name}={value}"]}]}
 EOF
 
+# The agent of the hook (--hook <agent>)
+agent=claude
+
 # call <tool> <command> <description>: Claude Code's PreToolUse input
 call() {
   jq -cn --arg t "$1" --arg c "$2" --arg d "$3" \
@@ -70,9 +78,12 @@ hook() {
     cfg=(OPREASON_HOOK_CONFIG="$1")
   fi
   env -u OPREASON_HOOK_CONFIG HOME="${work}/home" XDG_CONFIG_HOME="${work}/home/.config" OPREASON_LANG=en \
-    "${cfg[@]}" "${bin}" --hook claude <"${work}/in" >"${work}/out" 2>"${work}/err"
+    "${cfg[@]}" "${bin}" --hook "${agent}" <"${work}/in" >"${work}/out" 2>"${work}/err"
   rc=$?
-  cat "${work}/out" >>"${work}/answers"
+  # Codex and agy rewrite with an allow that approves nothing there; Claude Code's answers must never allow
+  if [[ ${agent} == claude ]]; then
+    cat "${work}/out" >>"${work}/answers"
+  fi
 }
 
 # answer <tool> <command> <description> [<config>]
@@ -87,7 +98,7 @@ jqe() {
 }
 
 new_command() {
-  jq -r '.hookSpecificOutput.updatedInput.command' "${work}/out"
+  jq -r '.hookSpecificOutput.updatedInput.command // .overwrite.CommandLine' "${work}/out"
 }
 
 # run_bash: runs the new command in bash in ${work}/run, with the fake hc first in PATH
@@ -238,16 +249,63 @@ for cmd in 'out="$( (cd .); bash -c "true; hc exec --on m -- ls" )"' \
 done
 unset detail
 
+echo "== Codex CLI"
+agent=codex
+# codex_call <command>: Codex's PreToolUse input, which has no description
+codex_call() {
+  jq -cn --arg c "$1" '{session_id: "s", turn_id: "t", hook_event_name: "PreToolUse", model: "m",
+    permission_mode: "default", tool_name: "Bash", tool_input: {command: $c}, tool_use_id: "call_1"}' >"${work}/in"
+}
+codex_call make
+hook
+check "nothing to fill: nothing printed, exit 0" test "${rc}:$(wc -c <"${work}/out")" = "0:0"
+codex_call "git push"
+hook
+check "a command that runs ssh is denied" jqe '.hookSpecificOutput.permissionDecision == "deny"
+  and (.hookSpecificOutput.permissionDecisionReason | contains("(git push)"))' "${work}/out"
+codex_call "export OPREASON_SSH_REASON='Deploy the site'; hc exec --on m -- make deploy"
+hook "${work}/hook.json"
+check "a reason given in front of hc exec: allow, with the command alone" jqe '.hookSpecificOutput.permissionDecision ==
+  "allow" and (.hookSpecificOutput.updatedInput | keys) == ["command"]' "${work}/out"
+rm -f "${work}/hc.args"
+run_bash >/dev/null 2>&1
+check "hc gets the reason" hc_got exec --env OPREASON_SSH_REASON=pct:Deploy%20the%20site --on m -- make deploy
+
+echo "== Antigravity CLI"
+agent=agy
+# agy_call <command> <summary>: agy's PreToolUse input for run_command
+agy_call() {
+  jq -cn --arg c "$1" --arg s "$2" '{toolCall: {id: "toolu_01", name: "run_command",
+    args: {CommandLine: $c, WaitMsBeforeAsync: 5000, toolSummary: $s}}, stepIdx: 3, hookEventName: "PreToolUse",
+    cwd: "/w", workspacePaths: ["/w"], conversationId: "c"}' >"${work}/in"
+}
+agy_call show-reason "Site 'build' check"
+hook
+check "the summary is filled through overwrite" jqe '.decision == "allow" and (.overwrite | keys) == ["CommandLine"]' \
+  "${work}/out"
+run_bash >/dev/null 2>&1
+check "the command sees the summary as agy-summary" test "$(seen)" = "Site 'build' check|agy-summary"
+agy_call "git push" "Push"
+hook
+check "a command that runs ssh is denied" jqe '.decision == "deny" and (.reason | contains("(git push)"))' "${work}/out"
+for input in "$(agy_call make "" && cat "${work}/in")" "$(agy_call make x && sed 's/run_command/view_file/' "${work}/in")" \
+  "not json"; do
+  printf '%s' "${input}" >"${work}/in"
+  hook
+  check "every other answer is a plain allow: ${input:0:40}" test "$(cat "${work}/out")" = '{"decision":"allow"}'
+done
+agent=claude
+
 echo "== options"
 "${bin}" --hook </dev/null >"${work}/out" 2>"${work}/err"
 rc=$?
 check "--hook alone: exit 1" test "${rc}" = 1
-check "with the usage on stderr" grep -q 'op-reason --hook claude' "${work}/err"
-"${bin}" --hook codex </dev/null >/dev/null 2>&1
+check "with the usage on stderr" grep -q 'op-reason --hook claude|codex|agy' "${work}/err"
+"${bin}" --hook gemini </dev/null >/dev/null 2>&1
 check "an agent it does not know: exit 1" test "$?" = 1
 no_allow() {
   ! grep -q '"allow"' "${work}/answers"
 }
-check "no answer ever allows" no_allow
+check "no answer of Claude Code's hook ever allows" no_allow
 
 finish

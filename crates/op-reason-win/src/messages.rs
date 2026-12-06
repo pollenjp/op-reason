@@ -33,9 +33,9 @@ Wrapper options (first argument only)
                         --since 1d, --all, --json
   op-reason --settings  op-reason's settings: list, get, set, check
                         (op-reason --settings help)
-  op-reason --hook claude
-                        a PreToolUse hook for Claude Code: a reason for each
-                        SSH call, from the description of its tool calls
+  op-reason --hook claude|codex|agy
+                        a hook for Claude Code, Codex CLI and Antigravity CLI:
+                        a reason for each SSH call
 
 AI agents: run op-reason --skill once to learn how to call op here.
 
@@ -77,9 +77,9 @@ wrapper の option (最初の引数のときだけ)
                         (--since 1d・--all・--json)
   op-reason --settings  op-reason の設定: list・get・set・check
                         (op-reason --settings help)
-  op-reason --hook claude
-                        Claude Code の PreToolUse の hook: SSH の呼び出しごとに、
-                        tool の呼び出しの説明から理由を渡す
+  op-reason --hook claude|codex|agy
+                        Claude Code・Codex CLI・Antigravity CLI の hook:
+                        SSH の呼び出しごとに理由を渡す
 
 AI エージェントは、最初に op-reason --skill を打って呼び方を読んでください。
 

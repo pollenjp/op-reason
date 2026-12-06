@@ -42,6 +42,7 @@ struct Labels {
     ssh: &'static str,
     forwarded: &'static str,
     described: &'static str,
+    summarized: &'static str,
     running: &'static str,
     refused: &'static str,
     no_window: &'static str,
@@ -67,6 +68,7 @@ fn labels(lang: Lang) -> Labels {
             ssh: " (this ssh)",
             forwarded: " (forwarded)",
             described: "(description) ",
+            summarized: "(summary) ",
             running: "running or interrupted",
             refused: "refused",
             no_window: " (no window)",
@@ -89,6 +91,7 @@ fn labels(lang: Lang) -> Labels {
             ssh: " (この ssh)",
             forwarded: " (転送)",
             described: "(説明から) ",
+            summarized: "(要約から) ",
             running: "実行中か中断",
             refused: "断った",
             no_window: " (ウィンドウなし)",
@@ -376,13 +379,14 @@ fn ssh_row(
     // a reason that op-reason's hook took from a tool call's description (design 2026-12-06-ssh-reason-hook-design.md
     // §7)
     let mut reason = text(&facts["reason"]);
-    if !reason.is_empty()
-        && facts["reason_source"]
-            .as_str()
-            .is_some_and(|s| s.ends_with("-description"))
-    {
-        reason.insert_str(0, l.described);
-    }
+    let mark = match facts["reason_source"].as_str().unwrap_or("") {
+        _ if reason.is_empty() => "",
+        s if s.ends_with("-description") => l.described,
+        // from Antigravity's summary of the command
+        s if s.ends_with("-summary") => l.summarized,
+        _ => "",
+    };
+    reason.insert_str(0, mark);
     [
         when,
         result,
@@ -900,9 +904,10 @@ mod tests {
         let described = r#"{"v":1,"id":"d1","event":"ssh-sign","time":"t","epoch":1000,"mode":"per-call","result":"allowed","seconds":1.0,"answer":"allow","call":{"rule":"claude"},"caller":{"type":"claude","claude_pid":3,"herdr":null,"cwd":"~","repo":null,"branch":null},"reason":"Deploy the site","reason_source":"bash-description","client":{"pid":11,"exe":"C:\\ssh.exe","cmd":"ssh.exe web1"},"key":{"fp":"SHA256:x"},"purpose":{"kind":"userauth","user":"me"},"forwarded":false}"#;
         let passed = r#"{"v":1,"id":"d2","event":"ssh-sign","time":"t","epoch":1001,"mode":"per-call","result":"passed","seconds":0.1,"decision":"d1","client":{"pid":12,"exe":"C:\\ssh.exe","cmd":"ssh.exe web2"},"key":{"fp":"SHA256:x"},"purpose":{"kind":"userauth","user":"me"},"forwarded":false}"#;
         let given = r#"{"v":1,"id":"d3","event":"ssh-sign","time":"t","epoch":1002,"mode":"per-call","result":"allowed","seconds":1.0,"answer":"allow","call":{"rule":"claude"},"caller":{"type":"claude","claude_pid":3,"herdr":null,"cwd":"~","repo":null,"branch":null},"reason":"push the fix","client":{"pid":13,"exe":"C:\\ssh.exe","cmd":"ssh.exe git@github.com"},"key":{"fp":"SHA256:x"},"purpose":{"kind":"userauth","user":"git"},"forwarded":false}"#;
+        let summarized = r#"{"v":1,"id":"d4","event":"ssh-sign","time":"t","epoch":1003,"mode":"per-call","result":"allowed","seconds":1.0,"answer":"allow","call":{"rule":"claude"},"caller":{"type":"claude","claude_pid":3,"herdr":null,"cwd":"~","repo":null,"branch":null},"reason":"Build the site","reason_source":"agy-summary","client":{"pid":13,"exe":"C:\\ssh.exe","cmd":"ssh.exe git@github.com"},"key":{"fp":"SHA256:x"},"purpose":{"kind":"userauth","user":"git"},"forwarded":false}"#;
         std::fs::write(
             dir.join("ssh-log.jsonl"),
-            format!("{described}\n{passed}\n{given}\n"),
+            format!("{described}\n{passed}\n{given}\n{summarized}\n"),
         )
         .unwrap();
         let lines = view(&dir, Lang::En, &["--all"]);
@@ -921,8 +926,14 @@ mod tests {
             "{}",
             lines[3]
         );
+        assert!(
+            lines[4].contains("(summary) Build the site"),
+            "{}",
+            lines[4]
+        );
         let ja = view(&dir, Lang::Ja, &["--all"]);
         assert!(ja[1].contains("(説明から) Deploy the site"), "{}", ja[1]);
+        assert!(ja[4].contains("(要約から) Build the site"), "{}", ja[4]);
         let json = view(&dir, Lang::En, &["--all", "--json"]);
         assert!(
             json[0].contains(r#""reason_source":"bash-description""#),

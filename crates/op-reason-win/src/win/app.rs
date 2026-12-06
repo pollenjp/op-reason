@@ -184,7 +184,7 @@ pub fn run() -> i32 {
     run_call(&Ctx::collect(lang, &parsed), &parsed, mode, kind)
 }
 
-/// `op-reason.exe --hook claude`: Claude Code's call on stdin, the answer on stdout (design
+/// `op-reason.exe --hook claude|codex|agy`: the agent's call on stdin, the answer on stdout (design
 /// `2026-12-06-ssh-reason-hook-design.md`), with `%LOCALAPPDATA%\op-reason\hook.json`.
 fn hook(args: &[OsString], lang: Lang) -> i32 {
     let env = |key: &str| std::env::var(key).ok();

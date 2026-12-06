@@ -18,8 +18,15 @@ pub enum Outcome {
     Rewrite(String),
 }
 
-/// The outcome for `command` of a tool of `dialect`, whose call says `description`.
-pub fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config) -> Outcome {
+/// The outcome for `command` of a tool of `dialect`, whose call says `description`: a reason taken from it is marked
+/// with `source` (`OPREASON_SSH_REASON_SOURCE`, such as `bash-description`).
+pub fn rewrite(
+    dialect: Dialect,
+    command: &str,
+    description: &str,
+    source: &str,
+    cfg: &Config,
+) -> Outcome {
     if command.trim().is_empty() {
         return Outcome::Pass;
     }
@@ -49,7 +56,7 @@ pub fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config)
                 known = k;
             }
             let filled = fill.then_some(reason.as_str());
-            if let Some(insert) = forward_insert(dialect, s, cfg, filled, &known) {
+            if let Some(insert) = forward_insert(dialect, s, cfg, filled, source, &known) {
                 inserts.push(insert);
             }
         }
@@ -66,7 +73,7 @@ pub fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config)
         }
     }
     if fill {
-        out.insert_str(0, &prefix(dialect, &reason));
+        out.insert_str(0, &prefix(dialect, &reason, source));
     }
     Outcome::Rewrite(out)
 }
@@ -127,17 +134,20 @@ fn must_lead(command: &str) -> bool {
 
 /// The words put in front of the command: at its very start, outside anything, so that the quoting is the only thing
 /// that keeps the description a string.
-fn prefix(dialect: Dialect, reason: &str) -> String {
+fn prefix(dialect: Dialect, reason: &str, source: &str) -> String {
+    // the sources are op-reason's own words (`bash-description`): nothing to quote
+    debug_assert!(
+        source.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
+        "{source}"
+    );
     match dialect {
         Dialect::Sh => format!(
-            "export {ENV_REASON}={} {ENV_SOURCE}={}; ",
-            sh_single(reason),
-            dialect.source()
+            "export {ENV_REASON}={} {ENV_SOURCE}={source}; ",
+            sh_single(reason)
         ),
         Dialect::Ps => format!(
-            "$env:{ENV_REASON} = {}; $env:{ENV_SOURCE} = '{}'; ",
-            ps_single(reason),
-            dialect.source()
+            "$env:{ENV_REASON} = {}; $env:{ENV_SOURCE} = '{source}'; ",
+            ps_single(reason)
         ),
     }
 }
@@ -236,6 +246,7 @@ fn forward_insert(
     s: &Simple,
     cfg: &Config,
     filled: Option<&str>,
+    source: &str,
     known: &Known,
 ) -> Option<(usize, String)> {
     let words = &s.words;
@@ -253,7 +264,7 @@ fn forward_insert(
         return None;
     }
     let (reason, source) = match filled {
-        Some(description) => (description.to_owned(), Some(dialect.source())),
+        Some(description) => (description.to_owned(), Some(source)),
         None => {
             // a prefix assignment of this very command (`OPREASON_SSH_REASON='…' hc exec …`) comes first
             let prefixed = match dialect {
@@ -291,6 +302,11 @@ fn forward_insert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::rewrite`] for Claude Code's tools: a reason from the description is marked as the tool's source.
+    fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config) -> Outcome {
+        super::rewrite(dialect, command, description, dialect.source(), cfg)
+    }
     use crate::hook::config::Forward;
 
     fn hc() -> Config {
@@ -543,7 +559,7 @@ mod tests {
             let Outcome::Rewrite(new) = rewrite(dialect, command, nasty, &cfg) else {
                 panic!("{command}")
             };
-            let after_prefix = &new[prefix(dialect, &reason_of(nasty)).len()..];
+            let after_prefix = &new[prefix(dialect, &reason_of(nasty), dialect.source()).len()..];
             // the original with only whole inert words added
             let mut rest = after_prefix;
             let mut original = command;
