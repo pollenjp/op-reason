@@ -150,6 +150,7 @@ impl Call {
         watch_end: Option<&str>,
         runner: Option<&str>,
         fallback: Option<&Fallback>,
+        hold: Option<&log::BatchMark>,
     ) {
         let now = time::now();
         log::append(
@@ -174,6 +175,7 @@ impl Call {
                 },
                 runner,
                 fallback,
+                hold,
             }),
         );
     }
@@ -256,6 +258,7 @@ pub fn run(name: Name, argv: Vec<OsString>) -> i32 {
         Plan::Settings(rest) => return crate::settings::run(&rest, lang),
         Plan::Hook(rest) => return hook(&rest, lang),
         Plan::Batch(file) => return crate::batch::run(lang, file),
+        Plan::PreApprove(what) => return crate::hold::run(lang, what),
         Plan::Refuse(_) | Plan::Run { .. } => match plan {
             Plan::Run { mode, kind } => (Some(mode), Some(kind)),
             _ => (None, None),
@@ -487,6 +490,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
                         None,
                         p.runner,
                         p.fallback.as_ref(),
+                        None,
                     ),
                     None => call.log_refused("interrupted"),
                 }
@@ -669,6 +673,9 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         .to_string(),
         facts,
         calls: Vec::new(),
+        // the runner asks a holder of a pre-approval whether this call passes
+        who: (mode == Mode::Desktop).then(|| crate::hold::who(call.session.as_deref())),
+        hold: None,
         notify: None,
     };
     let payload_json = contract::payload_json(&payload);
@@ -817,7 +824,25 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         .ok()
         .and_then(|t| Status::parse(&t));
     remember_choice(&call.state_dir, status.as_ref());
-    let result = result::classify(status.as_ref(), op_rc, mode, &stderr_tail);
+    let mut result = result::classify(status.as_ref(), op_rc, mode, &stderr_tail);
+    // A call that ran in the holder of a pre-approval, without a window (design 2026-12-06-batch-approval-design.md §4)
+    let pass = status
+        .as_ref()
+        .and_then(|s| s.hold.as_ref())
+        .filter(|h| h.passed);
+    let mark = pass.map(|h| log::BatchMark {
+        id: h.id.clone(),
+        n: h.n,
+        of: h.of,
+        reason: h.reason.clone(),
+    });
+    if let Some(h) = pass {
+        if op_rc == 0 {
+            result = "passed";
+        }
+        let until = time::at(h.until).hms;
+        say(&[messages::passed(lang, h.n, h.of, &until)]);
+    }
     if result == "lock-timeout" {
         let holder = status
             .as_ref()
@@ -837,6 +862,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         watch_end.as_deref(),
         Some(used.name()),
         fallback.as_ref(),
+        mark.as_ref(),
     );
     p.ended = true;
     op_rc
@@ -1069,6 +1095,8 @@ fn notify_shared(
         stdin: stdin::INHERIT.into(),
         facts: None,
         calls: Vec::new(),
+        who: None,
+        hold: None,
         notify: Some(Notify {
             kind: "shared-approval".into(),
             when: when.into(),
