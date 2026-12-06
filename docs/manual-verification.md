@@ -5,7 +5,7 @@
 CI runs op-reason with fake `op-reason.exe`, `powershell.exe` and `op.exe` only: the 1Password desktop app cannot run
 there, and the Windows runners have no WSL2. These checks need a person, a Windows machine with the 1Password app and
 the 1Password CLI, and WSL. The WSL checks (1–14 and R) take about 30 minutes and show about fifteen approval prompts.
-The checks of the references (F) add about ten minutes, the checks of the SSH relay (S) about an hour, the checks of
+The checks of the references (F) add about ten minutes, the checks of a batch (B) about ten minutes, the checks of the SSH relay (S) about an hour, the checks of
 the settings (G) about twenty minutes, the checks of the look (V) about fifteen minutes.
 
 ## Rules while checking
@@ -130,6 +130,25 @@ show about ten prompts.
 | E7 | `op-reason.exe --reason "check E7: deny" vault list`, **deny** | Exit not 0, op's error on stderr; `op-reason.exe --log` shows `denied` |
 | E8 | Press Ctrl+C while the prompt of `op-reason.exe --reason "check E8: interrupt" vault list` is open | The window disappears; deny the prompt if it stays. `op-reason.exe --log --json` shows `interrupted` with exit 130, and `op.exe whoami` says that it is not signed in |
 | E9 | End `op-reason.exe` in Task Manager while the prompt of `op-reason.exe --reason "check E9: kill" vault list` is open | The window disappears, and `op.exe` ends too, with its prompt (the Job Object). If the prompt stays, note it and deny it |
+
+## Checks of a batch (B1–B6)
+
+A batch runs several calls under one approval
+([2026-12-06-batch-approval-design.md](superpowers/specs/2026-12-06-batch-approval-design.md)). These take about ten
+minutes and show about five prompts. Write the file of B1 first (WSL; on Windows, the same JSON in `b1.json`):
+
+```sh
+printf '%s' '{"reason":"check B1: three calls with one approval","calls":[{"args":["vault","list"]},{"args":["whoami"]},{"args":["item","template","get","Login"]}]}' >/tmp/b1.json
+```
+
+| # | Do | Expect |
+| --- | --- | --- |
+| B1 | WSL: `op --batch /tmp/b1.json >/dev/null`, approve | One window lists the three calls (the first marked as running) at the top right, with a toast; **one** prompt. After it, the window stays while the calls run, then closes; exit 0; the last line on stderr is "the batch ran all 3 calls." `op-reason-log` shows three `approved (batch n/3)`. Then `op.exe whoami; echo $?` says that it is not signed in |
+| B2 | Run B1 again and **deny** | One prompt only (the other calls do not ask); exit not 0; "call 1 of 3 failed …"; `op-reason-log` shows `denied (batch 1/3)` and two `refused (not run: an earlier call failed)` |
+| B3 | Windows (PowerShell): `op-reason.exe --batch b1.json > $null`, approve; then `op.exe whoami` in the same PowerShell | As B1: one window, one prompt, exit 0, three `approved (batch n/3)` in `op-reason.exe --log`; `op.exe whoami` says that it is not signed in |
+| B4 | Press Ctrl+C while the prompt of B1 (WSL) or B3 (Windows) is open | The window disappears; deny the prompt if it stays. The log shows the first call `interrupted` and the others `refused (… interrupted …)`; `op.exe whoami` says that it is not signed in |
+| B5 | Create a throwaway secure note as in R8, then a batch of `item get <its ID> --vault <vault> --fields label=title`, `item edit <its ID> --vault <vault> notesPlain=check-B5` and `item delete <its ID> --vault <vault>` (each with its own reason), approve | The window marks the edit **changes** and the delete **deletes**; one prompt; exit 0; the note is gone (in the trash) |
+| B6 | WSL: `OPREASON_RUNNER=launcher op --batch /tmp/b1.json` | Exit 127 at once, "A batch needs op-reason.exe …", no window, no prompt; `op-reason-log` shows three `refused (no op-reason.exe)` |
 
 ## Checks on Windows: the PowerShell entry (fallback)
 

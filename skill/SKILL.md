@@ -5,8 +5,9 @@ description: >-
   for every call (WSL or Windows), or when an `op` call was refused for a missing reason or ended with an op-reason
   exit code (2, 75, 127). Also when running ssh, git over ssh, scp or ansible where op-reason's SSH relay stands in
   front of the 1Password SSH agent (OPREASON_SSH_REASON), or when op-reason's hook (Claude Code, Codex CLI or
-  Antigravity CLI) refused a command that runs ssh without a reason. Covers how to call op with --reason, how to give ssh a reason, what to do when an approval
-  is denied or times out, and how to keep secrets out of the conversation.
+  Antigravity CLI) refused a command that runs ssh without a reason. Covers how to call op with --reason, how to run
+  several known calls with one approval (op-reason --batch), how to give ssh a reason, what to do when an approval is
+  denied or times out, and how to keep secrets out of the conversation.
 ---
 
 # op-reason
@@ -36,7 +37,8 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
   repeat them; say what they are for.
 - `--reason "<text>"` or `--reason=<text>`, anywhere before `--` (after `--`, the arguments belong to op).
 - One approval covers one call. Put what a task needs into as few calls as possible (all references of a file in one
-  `op inject`, all fields in one `op item get --format json` that you do not print).
+  `op inject`, all fields in one `op item get --format json` that you do not print). Several calls that are known
+  ahead can share one approval in a batch (below).
 - Give the tool call a long timeout: the person may take minutes to answer (in Claude Code, a Bash timeout of
   600000 ms). If your tool stops the call while the prompt is open, the window disappears and only the prompt remains.
 - No reason needed (and no prompt): `op --version`, `op --help`, `op <command> --help`.
@@ -45,11 +47,44 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
   sharing that parent, such as under `tmux`).
 - The full usage: `op` without arguments, or `op-reason --help`.
 
+## Several calls with one approval: a batch
+
+When you know every call you will make next, and none depends on what an earlier one prints, run them as a batch: one
+window lists them all, the person approves once, they run in order, and op-reason signs out at the end.
+
+```sh
+op-reason --batch - <<'EOF'
+{
+  "reason": "remove the two test items left by the failed import",
+  "calls": [
+    {"args": ["item", "get", "<item ID>", "--vault", "<vault>", "--fields", "label=title"]},
+    {"args": ["item", "delete", "<item ID>", "--vault", "<vault>"], "reason": "delete the first test item"},
+    {"args": ["item", "delete", "<other item ID>", "--vault", "<vault>"], "reason": "delete the second test item"}
+  ]
+}
+EOF
+```
+
+- `reason` (required): what the calls are for, together. `calls`: 1 to 10, each with `args` (op's arguments, without
+  `op`) and, when it helps the person, a `reason` of its own. The file can also be a path: `op-reason --batch calls.json`
+  (`op --batch …` works too; on Windows, `op-reason`).
+- **Decide first: is every call fixed now?** If the next call depends on what an earlier one prints (read A, then
+  delete B or C), do not batch them: run them one by one.
+- Each call's output follows a line `==> [n/N] <command> <==` on stdout; a last line on stderr says what ran.
+- The batch stops at the first call that fails, a denied prompt included, and exits with that call's code. After a
+  denial or a time-out do not run it again: ask the user, as for one call. After another failure, fix the cause, then
+  run the calls that were not run.
+- Order the calls so that a failure stops what should not happen without it: reads first, deletions last.
+- The calls get no stdin: give templates with `op inject -i <file>` or `--template <file>`.
+- The same rules as for one call: never print secrets, and give the tool call a long timeout.
+
 ## When a call fails
 
 | What you see | What happened | What to do |
 | --- | --- | --- |
 | exit 2, "There is no reason (--reason)" or "The reason (--reason) is empty" | no reason | add one and call again |
+| exit 2, "The batch file … is not a batch", "The batch has …" or "Call N …" | the batch file is wrong (nothing ran) | fix it as the line says and run it again |
+| exit 127, "A batch needs op-reason.exe" | op-reason.exe cannot run here (the PowerShell fallback runs one call at a time) | run the calls one by one |
 | op's `[ERROR] … authorization prompt dismissed` | the person denied the prompt | do **not** call again; ask the user with options (retry now, skip, they run it themselves) |
 | op's `[ERROR] … authorization timeout` | nobody answered the prompt | the same: ask, do not call again |
 | exit 75, "Another op call is still waiting for its approval" | another call holds the lock while its prompt is open | tell the user; call again after that prompt is answered |

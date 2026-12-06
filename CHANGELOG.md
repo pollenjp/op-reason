@@ -62,6 +62,17 @@
 - The guide for agents (`op-reason --skill`) says how to give ssh a reason (what for, and where to) and what the hook
   does.
 
+- **Several op calls with one approval: `op-reason --batch <file>`.** The file (or stdin with `-`) lists up to ten calls
+  with a reason for them together (and, when it helps, one of each call's own). One `op-reason.exe` runs them in order,
+  as one call: one window lists every call, with **deletes** or **changes** for a call that deletes or changes
+  something, 1Password asks once, and op-reason signs out once at the end, also after a failure, Ctrl+C or a panic. The
+  batch stops at the first call that fails (a denied prompt brings no second one); each call's output follows a header
+  `==> [n/N] <command> <==` on stdout, and a last line on stderr says what ran. From WSL the batch goes to
+  `op-reason.exe --run` with a payload of mode `batch`; it never falls back to the launcher, and the PowerShell entry
+  refuses it. Each call keeps its own `start` and `end` records, with `batch` (`id`, `n`, `of`, the batch's reason);
+  a call not run is `refused` with why `batch-stopped`, and `op-reason-log` says "(batch n/N)". The guide for agents
+  (`op-reason --skill`) says when a batch fits: every call fixed before the approval.
+
 ## 0.9.1 — 2026-12-04
 
 - **`op item edit` from WSL no longer fails after the approval with `invalid JSON provided`.** op reads an item

@@ -15,7 +15,8 @@ op-reason は、WSL と Windows で使う [1Password CLI](https://developer.1pas
 ![アニメーション: WSL の端末で Claude Code が op --reason "staging の VM を作るのに Proxmox の API の token を読む" read "op://Private/proxmox/token" を打つ。画面の右上に op-reason のウィンドウが暗い色で開き、一番上に理由を大きな字で、呼び手 (Claude Code と process id)・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に出し、1Password の画面がふつう出る所を帯で示す。op-reason のウィンドウの左、手前に 1Password の承認の画面 (公開されている画像に合わせて描いた再現。実機の画面そのものではない) が出る: 1Passwordアクセスリクエストの見出し、端末のアイコンと 1Password のアイコンをつなぐチェック、許可 WindowsTerminal CLIにアクセスするには、アカウント Example、キャンセル と 認証。認証 を押すと op が値を出し (図では伏せた)、op-reason が sign out してウィンドウが消え、op-reason-log にその呼び出しが 1 行で出る (許可・Claude・理由・コマンド)。](docs/images/readme-1-call.ja.svg)
 
 AI のコーディングエージェント (Claude Code など) に `op` を打たせるために作りました。承認する前に何のための依頼かが分かり、
-1 回の承認が後の依頼に届かず、後からすべての呼び出しを見返せます。
+1 回の承認が後の依頼に届かず、後からすべての呼び出しを見返せます。次に打つ呼び出しが決まっているエージェントは、それらを
+並べて 1 回で承認を求められます ([まとめて承認する](#まとめて承認する))。
 
 op-reason は 1Password の SSH agent の前にも立てます。SSH の鍵を使うたびに、誰が何のために使うかが分かります:
 [SSH の鍵: 中継](#ssh-の鍵-中継)。
@@ -222,6 +223,7 @@ op-reason のウィンドウ・トースト・通知 (と `op-reason --log`) は
 | `op-reason-log`・`op-reason --log` | 記録を見る (下) |
 | `op-reason --settings …` | op-reason の設定: `list`・`get`・`set`・`check`・SSH の中継。後ろに何も無ければ設定ウィンドウ ([設定](#設定)) |
 | `op-reason --hook claude\|codex\|agy` | SSH の呼び出しごとに理由を渡す、Claude Code・Codex CLI・Antigravity CLI の hook ([コーディングエージェント: SSH の呼び出しごとの理由](#コーディングエージェント-ssh-の呼び出しごとの理由)) |
+| `op-reason --batch <ファイル>` | 10 件までの op を 1 回の承認で打つ ([まとめて承認する](#まとめて承認する)) |
 
 ### 記録
 
@@ -267,6 +269,45 @@ JSON の escape (`\u202e`) で書きます。JSON として読めば値は元の
 - WSL では stdin のテンプレートを op-reason が先に読みます (op には同じ中身を渡します)。PowerShell の入口 (Smart App
   Control のときの回り道) は stdin を読まないので、引数とファイルの参照だけが並びます。
 
+### まとめて承認する
+
+次に打つ呼び出しが決まっているとき (項目を 3 つ読み、2 つ消す、など) は、ファイルに並べて 1 回で承認を求められます:
+
+```sh
+op-reason --batch calls.json        # 標準入力から渡すなら: op-reason --batch - <calls.json
+```
+
+```json
+{
+  "reason": "失敗したデプロイが残した API の token の重複を片付ける",
+  "calls": [
+    {"args": ["item", "get", "deploy token", "--vault", "Private", "--fields", "notesPlain"]},
+    {"args": ["item", "delete", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private"],
+     "reason": "2 つのうち古い方を消す"}
+  ]
+}
+```
+
+- `reason` には、まとめた呼び出しが何のためかを書きます。呼び出しごとの `reason` を足してもかまいません。`args` は `op` を
+  除いた op の引数です。10 件まで。知らない欄・引数の中の `--reason`・`-i` の無い `op inject` は、何も打たずに断ります
+  (終了コード 2)。
+- 1 つの `op-reason.exe` が、1 回の呼び出しと同じようにこの順に打ちます。ウィンドウは 1 つで、すべての呼び出しを並べ
+  (呼び出しごとの理由・コマンド、消す呼び出しには **削除**、書き換える呼び出しには **書き換え**)、1Password の確認は
+  最初の呼び出しの 1 回、sign out は最後に 1 回です (失敗・Ctrl+C・エラーのときも)。承認はその 1 つの process に結び付き、
+  その process と一緒に終わります。
+- 失敗した呼び出し (承認の拒否も) でそこで止め、その後は打ちません。拒否の後に次の確認が出ることはありません。終了コードは
+  その呼び出しのもので、標準エラーの最後の行に何を打ったかが出ます。
+- 呼び出しごとの出力の前に、標準出力に見出しの行 `==> [n/N] <コマンド> <==` が出ます
+  (例: `==> [1/2] op item get "deploy token" --vault Private --fields notesPlain <==`)。バイナリの出力はファイル
+  (`--out-file`) に書いてください。
+- 呼び出しには標準入力を渡しません (`NUL`)。雛形はファイルで渡します (`op inject -i`・`--template`)。
+- `op-reason-log` は呼び出しを 1 件ずつ「(まとめて 1/2)」の印つきで出し、打たなかった呼び出しは「断った (打たず (前の
+  呼び出しが失敗))」と出します。
+- まとめた呼び出しには `op-reason.exe` が要ります。PowerShell の launcher と PowerShell の入口 (Smart App Control の代わりの道)
+  は 1 件ずつしか打たないので断ります。service account か Connect の token があるときも断ります。
+
+設計: [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md) (英語)。
+
 ### AI エージェント
 
 op-reason を初めて使うエージェントは、最初に `op-reason --skill` を打ってください。理由をつけた `op` の呼び方と、
@@ -289,7 +330,7 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 
 | コード | 意味 |
 | --- | --- |
-| `op` の終了コード | 呼び出しが走った |
+| `op` の終了コード | 呼び出しが走った (まとめた呼び出しでは、失敗した呼び出しのコード。すべて打てたら 0) |
 | 2 | 理由が無い・理由が空・引数が Windows に渡せないほど長い・wrapper の option の誤り |
 | 75 | ほかの呼び出し (WSL か Windows) の承認待ちが終わらない (lock を待つ上限を超えた) |
 | 127 | `op.exe`・`op-reason.exe` (とその回避経路)・`launcher.ps1`・`powershell.exe`・`wslpath` が見つからない・起こせない、または `wslpath -w` がパスを変換できない |
@@ -791,7 +832,8 @@ python3 docs/images/make_readme_svgs.py      # README の動く図 (docs/images/
   設定は [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md) (英語)、
   文字を隠す字・コマンド行の中の値・ssh の呼び出しの事実の渡し方は
   [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) (英語)、
-  Claude Code の hook は [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md) (英語)
+  Claude Code の hook は [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md) (英語)、
+  まとめて 1 回で承認する呼び出しは [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md) (英語)
 - 版ごとに変わったこと: [CHANGELOG.md](CHANGELOG.md) (英語)
 - どこに何があるか: [docs/README.md](docs/README.md)
 

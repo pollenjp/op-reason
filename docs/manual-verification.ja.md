@@ -5,7 +5,7 @@ English: [manual-verification.md](manual-verification.md)
 CI は偽の `op-reason.exe`・`powershell.exe`・`op.exe` でしか op-reason を流せません (1Password のデスクトップアプリは CI で
 動かず、CI の Windows の runner では WSL2 も動きません)。ここの確認には、人と、1Password のアプリと 1Password CLI の入った
 Windows と、WSL が要ります。WSL の確認 (1〜14 と R) で 30 分ほどかかり、承認の画面が 15 回ほど出ます。
-参照の一覧の確認 (F) は 10 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、見た目の確認 (V) は
+参照の一覧の確認 (F) は 10 分ほど、まとめた呼び出しの確認 (B) は 10 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、見た目の確認 (V) は
 15 分ほど足します。
 
 ## 確かめる間の決まり
@@ -129,6 +129,25 @@ R の確認で展開したフォルダーの `op-reason.exe` を使います。`
 | E7 | `op-reason.exe --reason "確認 E7: 拒否" vault list`、**拒否** | 終了コードは 0 以外で、op の誤りが stderr に出る。`op-reason.exe --log` に `拒否` |
 | E8 | `op-reason.exe --reason "確認 E8: 止める" vault list` の画面が出ている間に Ctrl+C | ウィンドウが消える。画面が残れば拒否する。`op-reason.exe --log --json` に `interrupted` と終了コード 130 があり、`op.exe whoami` は sign in していないと出す |
 | E9 | `op-reason.exe --reason "確認 E9: 止める" vault list` の画面が出ている間に、タスク マネージャーで `op-reason.exe` を終了する | ウィンドウが消え、`op.exe` も終わって画面が消える (Job Object)。消えなければ書き留めて、画面を拒否する |
+
+## まとめた呼び出しを確かめること (B1〜B6)
+
+まとめた呼び出しは、いくつかの呼び出しを 1 回の承認で打ちます
+([2026-12-06-batch-approval-design.md](superpowers/specs/2026-12-06-batch-approval-design.md))。10 分ほどかかり、承認の
+画面は 5 回ほど出ます。先に B1 のファイルを書いておきます (WSL。Windows では同じ JSON を `b1.json` に):
+
+```sh
+printf '%s' '{"reason":"check B1: three calls with one approval","calls":[{"args":["vault","list"]},{"args":["whoami"]},{"args":["item","template","get","Login"]}]}' >/tmp/b1.json
+```
+
+| # | すること | 期待すること |
+| --- | --- | --- |
+| B1 | WSL: `op --batch /tmp/b1.json >/dev/null`、許可する | 右上にウィンドウが 1 つ出て 3 件の呼び出しを並べ (最初の 1 件に実行中の印)、トーストも出る。承認の画面は **1 回**。その後、呼び出しが走る間ウィンドウは残り、終わると消える。終了コード 0。標準エラーの最後の行は「the batch ran all 3 calls.」。`op-reason-log` に `approved (batch n/3)` が 3 行。続けて `op.exe whoami; echo $?` は sign in していないと答える |
+| B2 | B1 をもう一度打ち、**拒否する** | 承認の画面は 1 回だけ (残りの呼び出しは確認しない)。終了コードは 0 以外。「call 1 of 3 failed …」。`op-reason-log` に `denied (batch 1/3)` と、`refused (not run: an earlier call failed)` が 2 行 |
+| B3 | Windows (PowerShell): `op-reason.exe --batch b1.json > $null`、許可する。続けて同じ PowerShell で `op.exe whoami` | B1 と同じ: ウィンドウ 1 つ・承認の画面 1 回・終了コード 0・`op-reason.exe --log` に `approved (batch n/3)` が 3 行。`op.exe whoami` は sign in していないと答える |
+| B4 | B1 (WSL) か B3 (Windows) の承認の画面が出ている間に Ctrl+C を押す | ウィンドウが消える。承認の画面が残れば拒否する。記録では最初の呼び出しが `interrupted`、残りが `refused (… interrupted …)`。`op.exe whoami` は sign in していないと答える |
+| B5 | R8 と同じように使い捨ての secure note を作り、`item get <その ID> --vault <vault> --fields label=title`・`item edit <その ID> --vault <vault> notesPlain=check-B5`・`item delete <その ID> --vault <vault>` を (それぞれの理由を付けて) まとめて打ち、許可する | ウィンドウは edit に **書き換え**、delete に **削除** の印を付ける。承認の画面は 1 回。終了コード 0。note は消える (ゴミ箱へ) |
+| B6 | WSL: `OPREASON_RUNNER=launcher op --batch /tmp/b1.json` | すぐに終了コード 127 で「A batch needs op-reason.exe …」。ウィンドウも承認の画面も出ない。`op-reason-log` に `refused (no op-reason.exe)` が 3 行 |
 
 ## Windows で確かめること: PowerShell の入口 (回避経路)
 
