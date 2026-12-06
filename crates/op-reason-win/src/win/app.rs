@@ -561,7 +561,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
     // A call that a pre-approval allowed runs in its holder, without a window (design 2026-12-06-batch-approval-design.md
     // §4.2); any other desktop call ends the pre-approval before it runs
     if mode == Mode::Desktop && held.is_some() {
-        let stdin = super::hold::has_stdin(&op_text, matches!(input, opexe::Input::Bytes(_)));
+        let stdin = super::hold::has_stdin(&op_text, !matches!(input, opexe::Input::Null));
         match super::hold::try_pass(
             &op,
             &parsed.op_args,
@@ -579,12 +579,14 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
                     of: answer.of,
                     reason: args::clip(&answer.reason, 500, "…"),
                 };
-                say(&[messages::passed(
-                    lang,
-                    answer.n,
-                    answer.of,
-                    &time::at(ended.until).hms,
-                )]);
+                if ended.why != super::hold::INTERRUPTED {
+                    say(&[messages::passed(
+                        lang,
+                        answer.n,
+                        answer.of,
+                        &time::at(ended.until).hms,
+                    )]);
+                }
                 let o = Outcome {
                     result: super::hold::pass_result(&ended, false).to_owned(),
                     exit: ended.exit,

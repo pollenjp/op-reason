@@ -305,7 +305,8 @@ fn run_pre_approve(p: &Payload, lang: Lang, out: &Out) -> i32 {
             &id,
             who.clone(),
             facts.place.cwd.clone(),
-            h.until,
+            // never more than ten minutes from now, whatever the payload says
+            op_reason_core::hold::clamp_until(h.until, time::epoch_now()),
             lang,
             &op,
             p.calls.clone(),
@@ -320,6 +321,7 @@ fn run_pre_approve(p: &Payload, lang: Lang, out: &Out) -> i32 {
                 st.started = true;
                 st.exit = Some(ended.exit);
                 st.window = ended.window.clone();
+                st.others = ended.others;
                 st.signout = if ended.held {
                     "held".to_owned()
                 } else {
@@ -459,6 +461,9 @@ fn call(p: &Payload, lang: Lang, out: &Out) -> i32 {
                 let (ended, answer) = *ran;
                 st.started = true;
                 st.exit = Some(ended.exit);
+                if ended.why == hold::INTERRUPTED {
+                    st.error = hold::INTERRUPTED.into();
+                }
                 st.signout = if ended.held {
                     "held".to_owned()
                 } else {

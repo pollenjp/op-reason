@@ -4,7 +4,8 @@
 //!   sends it the first request and relays the first call's output;
 //! - a later call ([`try_pass`], both faces) asks a living holder, after taking the lock, whether it is a declared call;
 //! - the holder ([`holder`], `op-reason.exe --hold`) keeps the approval: it starts every `op.exe` of the pre-approval,
-//!   shows the first call's window and then the window that stays, and signs out when it ends ([`finish`]);
+//!   shows the first call's window and then the window that stays, and signs out when it ends ([`finish`]). Its process
+//!   is created with rights that keep other processes from using the approval through it ([`HOLDER_RIGHTS`]);
 //! - `op-reason --pre-approve end` ([`end`]) asks it to end now.
 //!
 //! The holder serves a named pipe for the current user only (a DACL, remote clients refused, the first instance), whose
@@ -30,9 +31,10 @@ use op_reason_core::hold::{
 use op_reason_core::lang::Lang;
 use op_reason_core::log::{self, BatchMark, Watch};
 use op_reason_core::result::{self, StderrMatch};
-use op_reason_core::{base64, messages, refs, stdin, time};
+use op_reason_core::{base64, messages, refs, time};
 use serde_json::Value;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT,
     CreateProcessW, DETACHED_PROCESS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
@@ -112,11 +114,22 @@ fn connect(name: &str, pid: u32, wait: Duration) -> io::Result<File> {
     }
 }
 
-/// Relays a call's frames to our stdout and stderr; its end.
+/// Relays a call's frames to our stdout and stderr; its end. Only what has come is read, so that Ctrl+C is seen while
+/// op.exe runs: it stops relaying (`Interrupted`), and the holder, seeing the call go away, stops op.exe.
 fn relay_frames(f: &mut File) -> io::Result<Ended> {
     let mut out = io::stdout();
     let err = io::stderr();
     loop {
+        loop {
+            match pipe::available(f) {
+                Ok(0) if console::interrupted() => {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                Ok(0) => thread::sleep(Duration::from_millis(10)),
+                Ok(_) => break,
+                Err(e) => return Err(e),
+            }
+        }
         match hold::read_frame(f)? {
             Some(Frame::Stdout(d)) => {
                 let _ = out.write_all(&d);
@@ -151,10 +164,27 @@ fn env_block(set: &[(&str, &str)], remove: &[&str]) -> Vec<u16> {
     block
 }
 
+/// The rights that anyone but SYSTEM has on the holder's process (design §4.6): end it, query it, read its memory, wait
+/// for it, read its security (`PROCESS_TERMINATE`, `PROCESS_VM_READ`, `PROCESS_QUERY_INFORMATION`,
+/// `PROCESS_QUERY_LIMITED_INFORMATION`, `SYNCHRONIZE`, `READ_CONTROL`). Not: start a process as its child (1Password
+/// would take that process's `op.exe` for one of the holder's), create a thread in it, write its memory, duplicate its
+/// handles, change its security.
+const HOLDER_RIGHTS: u32 = 0x0012_1411;
+
+/// The security descriptor of the holder's process, given when it is created (there is no moment with the usual
+/// rights): the current user and `OWNER RIGHTS` (so that the owner cannot grant itself more) get [`HOLDER_RIGHTS`],
+/// SYSTEM everything.
+fn holder_security() -> io::Result<pipe::Security> {
+    let sid = pipe::user_sid()?;
+    pipe::Security::from_sddl(&format!(
+        "D:P(A;;0x{HOLDER_RIGHTS:x};;;{sid})(A;;0x{HOLDER_RIGHTS:x};;;OW)(A;;GA;;;SY)"
+    ))
+}
+
 /// Starts the holder and returns its process ID. It gets no handle of ours (`bInheritHandles` false): holding a pipe of
 /// the caller's (our stdout, our stderr), it would keep the caller waiting for the end of our output until the holder
 /// ends. Detached from our console and, where Windows allows it, from our job: it must outlive this call. It starts in
-/// our current directory, where the declared calls run.
+/// our current directory, where the declared calls run, with the rights of [`holder_security`].
 fn spawn_holder(plan: &HoldPlan) -> io::Result<u32> {
     let exe = std::env::current_exe()?;
     let json =
@@ -166,6 +196,12 @@ fn spawn_holder(plan: &HoldPlan) -> io::Result<u32> {
         )));
     }
     let env = env_block(&[(hold::ENV_HOLD, &json)], &[contract::ENV_PAYLOAD]);
+    let security = holder_security()?;
+    let attrs = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: security.0.0,
+        bInheritHandle: false.into(),
+    };
     let start = |flags: PROCESS_CREATION_FLAGS| -> windows::core::Result<PROCESS_INFORMATION> {
         let mut line: Vec<u16> = format!("\"{}\" {}", exe.display(), hold::HOLD_ARG)
             .encode_utf16()
@@ -176,12 +212,12 @@ fn spawn_holder(plan: &HoldPlan) -> io::Result<u32> {
             ..Default::default()
         };
         let mut info = PROCESS_INFORMATION::default();
-        // SAFETY: the command line, the environment block and the structures outlive the call.
+        // SAFETY: the command line, the environment block, the security descriptor and the structures outlive the call.
         unsafe {
             CreateProcessW(
                 &HSTRING::from(exe.as_os_str()),
                 Some(PWSTR(line.as_mut_ptr())),
-                None,
+                Some(&attrs),
                 None,
                 false,
                 flags | CREATE_UNICODE_ENVIRONMENT,
@@ -226,9 +262,18 @@ pub(super) fn declare(plan: &HoldPlan) -> Result<(Ended, Answer), String> {
     if !answer.ok {
         return Err(answer.why);
     }
-    let ended = relay_frames(&mut f).map_err(|e| e.to_string())?;
+    let ended = relay_frames(&mut f).map_err(|e| {
+        if e.kind() == io::ErrorKind::Interrupted {
+            INTERRUPTED.to_owned()
+        } else {
+            e.to_string()
+        }
+    })?;
     Ok((ended, answer))
 }
+
+/// What [`declare`] returns, and the `why` of a pass, when Ctrl+C stopped the call.
+pub(super) const INTERRUPTED: &str = "interrupted";
 
 /// A random name for the holder's pipe.
 fn pipe_name() -> String {
@@ -297,9 +342,11 @@ pub(super) fn try_pass(
         return Pass::None;
     };
     if !alive(&h) {
-        // The holder died without signing out: close what it left before this call asks for its own approval.
-        let _ = opexe::signout_all(op);
-        if let Some(f) = hold_file() {
+        // The holder died without signing out: close what it left before this call asks for its own approval (hold.json
+        // stays when that fails, so that the next call tries again)
+        if opexe::signout_all(op) == "ok"
+            && let Some(f) = hold_file()
+        {
             let _ = fs::remove_file(f);
         }
         return Pass::None;
@@ -329,11 +376,23 @@ pub(super) fn try_pass(
     }
     match relay_frames(&mut f) {
         Ok(ended) => Pass::Ran(Box::new((ended, answer))),
-        // the holder went away in the middle of the call
+        // Ctrl+C: the holder stops op.exe when the call goes away, and signs out when it gets the lock
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Pass::Ran(Box::new((
+            Ended {
+                exit: EXIT_INTERRUPTED,
+                why: INTERRUPTED.into(),
+                signout: "skipped".into(),
+                ..Ended::default()
+            },
+            answer,
+        ))),
+        // the holder went away in the middle of the call: whether it signed out is not known (the next call signs out
+        // what a holder left)
         Err(_) => Pass::Ran(Box::new((
             Ended {
                 exit: 1,
                 why: "error".into(),
+                signout: "failed: the holder went away".into(),
                 ..Ended::default()
             },
             answer,
@@ -356,8 +415,14 @@ pub(super) fn end(lang: Lang) -> i32 {
         return 0;
     };
     if !alive(&h) {
-        if let Found::At(op) = opexe::find() {
-            let _ = opexe::signout_all(&op);
+        // its holder died without signing out: sign out what it left
+        let signout = match opexe::find() {
+            Found::At(op) => opexe::signout_all(&op),
+            Found::Missing(_) => "failed: op.exe not found".to_owned(),
+        };
+        if signout != "ok" {
+            say(&[messages::hold_end_unsigned(lang, &signout)]);
+            return 1;
         }
         if let Some(f) = hold_file() {
             let _ = fs::remove_file(f);
@@ -376,24 +441,31 @@ pub(super) fn end(lang: Lang) -> i32 {
         hold::read_line::<Answer>(&mut f)
     });
     match done {
-        Ok(a) if a.ended => {
+        Ok(a) if a.ended && a.why == "ok" => {
             say(&[messages::hold_end(lang, true)]);
             0
         }
+        Ok(a) if a.ended => {
+            say(&[messages::hold_end_unsigned(lang, &a.why)]);
+            1
+        }
         Ok(a) => {
-            say(&[a.why]);
+            say(&[messages::hold_unreachable(lang, &a.why)]);
             1
         }
         Err(e) => {
-            say(&[messages::hold_cannot_start(lang, &e.to_string())]);
+            say(&[messages::hold_unreachable(lang, &e.to_string())]);
             1
         }
     }
 }
 
 /// The result of a call that ran in the holder, as its `end` record says it: `passed` for a later call that exited 0,
-/// otherwise as for one call.
+/// `interrupted` after Ctrl+C, otherwise as for one call.
 pub(super) fn pass_result(ended: &Ended, first: bool) -> &'static str {
+    if ended.why == INTERRUPTED {
+        return "interrupted";
+    }
     let status = contract::Status {
         started: true,
         stderr_match: ended.stderr_match.clone(),
@@ -590,6 +662,7 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
     let now = time::now();
     let (code, result, ended) = match &outcome {
         Ok((ended, _)) => (ended.exit, pass_result(ended, true), Some(ended)),
+        Err(e) if e == INTERRUPTED => (EXIT_INTERRUPTED, "interrupted", None),
         Err(e) => {
             say(&[messages::hold_cannot_start(lang, e)]);
             (1, "launcher-failed", None)
@@ -620,7 +693,7 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
         seconds: (now.epoch - start.epoch).max(0),
         window: ended.map(|e| Value::from(e.window.clone())),
         toast: None,
-        others: None,
+        others: ended.map(|e| Value::from(e.others)),
         signout: signout.map(Value::from),
         watch: Watch {
             start: None,
@@ -665,10 +738,21 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
 
 // ---- The holder (`op-reason.exe --hold`)
 
+/// How long the first call waits for its window before it gives up (no window, no first call).
+const WINDOW_WAIT: Duration = Duration::from_secs(10);
+/// How long the holder's own end waits for the lock (calls hold it while they run).
+const END_LOCK_WAIT: Duration = Duration::from_secs(600);
+/// How long a request waits while another call runs in the holder.
+const BUSY_WAIT: Duration = Duration::from_secs(600);
+
 /// What the holder's main thread is told to show.
 enum Ui {
-    /// The first call runs: its window lists them all.
-    Ask,
+    /// The first call is about to run: its window lists them all (`others`: other op.exe processes run now).
+    Ask {
+        others: bool,
+    },
+    /// Other op.exe processes started while the first call runs: a prompt may be theirs.
+    Others,
     /// The first call ended: whether the pre-approval goes on (the window that stays).
     Asked {
         held: bool,
@@ -678,20 +762,27 @@ enum Ui {
     Ran(usize, bool),
 }
 
-/// The holder's state, shared by its threads.
+/// The holder's state, shared by its threads. What decides whether a call passes and what ends the pre-approval is read
+/// and changed under one lock of it (design §4.2).
 struct State {
     book: Book,
+    /// The first request came (from the declaring call).
     first_done: bool,
-    /// A call runs in the holder now.
+    /// The first call ended with a session: later calls may pass, until it ends.
+    held: bool,
+    /// A call runs in the holder now (the first, or a pass).
     busy: bool,
     /// An end asked for while a call ran: the call's thread ends it after the call.
     end_asked: Option<String>,
-    /// Why it ended (set once): nothing more runs.
+    /// Why it ended (set once): nothing passes from then on.
     ended: Option<String>,
-    /// The sign-out is done (the main thread may close the windows and exit).
+    /// The record of the end is being written (set once).
+    recorded: bool,
+    /// The record of the end is written and `hold.json` dealt with: the main thread may close the windows and exit.
     finished: bool,
-    /// The first call's window: `shown`, or why not (empty until the main thread has shown it).
-    window: String,
+    /// The first call's window: whether it is up, and the record's field (`shown`, or why not). `None` until the main
+    /// thread tried to show it.
+    window: Option<(bool, String)>,
     /// Connections being served: the holder exits only when none is left (each may still write its last frame).
     active: usize,
     /// When the holder started (the first request must come within [`FIRST_WAIT`]).
@@ -703,6 +794,8 @@ struct Shared {
     op: PathBuf,
     calls: Vec<Vec<OsString>>,
     state: Mutex<State>,
+    /// The sign-out's result, once it ran: it runs once, whoever ends the pre-approval.
+    signed: Mutex<Option<String>>,
     tx: Mutex<Sender<Ui>>,
 }
 
@@ -714,33 +807,103 @@ impl Shared {
     fn send(&self, ui: Ui) {
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(ui);
     }
+
+    fn signed(&self) -> Option<String> {
+        self.signed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
-/// Ends the pre-approval once (design §4.1): marks it ended, signs out (taking the lock first when no call holds it, so
-/// that no other call loses its session in the middle), writes the record of the end and removes `hold.json`. Returns
-/// the `signout` field; empty when it had ended already.
-fn finish(sh: &Shared, why: &str, take_lock: bool) -> String {
-    let left = {
-        let mut st = sh.state();
-        if st.ended.is_some() {
-            return String::new();
+/// Clears `busy` when a call's thread leaves without doing so (a panic): the holder must not wait for it for ever.
+struct Busy<'a> {
+    sh: &'a Shared,
+    armed: bool,
+}
+
+impl<'a> Busy<'a> {
+    fn new(sh: &'a Shared) -> Self {
+        Busy { sh, armed: true }
+    }
+
+    /// `busy` was cleared under the state's lock, with what goes with it.
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.sh.state().busy = false;
         }
+    }
+}
+
+/// Marks the pre-approval ended: nothing passes from now on. The first reason stays.
+fn claim(st: &mut State, why: &str) {
+    if st.ended.is_none() {
         st.ended = Some(why.to_owned());
-        st.book.left()
+    }
+}
+
+/// `signout --all`, once: whoever ends the pre-approval first runs it, the others get its result. Always `--all`,
+/// whatever `whoami` would say: a `whoami` that fails or times out must not leave the session open.
+fn sign_out_once(sh: &Shared) -> String {
+    sh.signed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(|| opexe::signout_all(&sh.op))
+        .clone()
+}
+
+/// Ends the pre-approval (design §4.1): marks it ended, signs out once and writes the record of the end once. Returns
+/// the `signout` field.
+///
+/// `locked`: the call that asked holds the op-reason lock and waits for the answer, so the sign-out runs now, before
+/// that call goes on (with an approval of its own). Otherwise the lock is taken first, so that the sign-out never closes
+/// the session of another call in the middle; when the lock stays taken, the holder does not sign out and leaves
+/// `hold.json`, and the next call signs out what it left (§4.2).
+fn finish(sh: &Shared, why: &str, locked: bool) -> String {
+    claim(&mut sh.state(), why);
+    let signout = if locked {
+        sign_out_once(sh)
+    } else {
+        match mutex::acquire(
+            contract::MUTEX_NAME,
+            END_LOCK_WAIT,
+            Duration::ZERO,
+            || {},
+            || false,
+        ) {
+            Ok(mutex::Acquired::Held(lock)) => {
+                let s = sign_out_once(sh);
+                drop(lock);
+                s
+            }
+            Ok(_) => sh
+                .signed()
+                .unwrap_or_else(|| "failed: the lock stayed taken".to_owned()),
+            // no lock at all (as a call runs then): sign out
+            Err(_) => sign_out_once(sh),
+        }
     };
-    let lock = take_lock
-        .then(|| {
-            mutex::acquire(
-                contract::MUTEX_NAME,
-                Duration::from_secs(contract::LOCK_WAIT_DEFAULT),
-                Duration::ZERO,
-                || {},
-                || false,
-            )
-        })
-        .and_then(Result::ok);
-    let (signout, _) = opexe::close_session(&sh.op);
-    drop(lock);
+    complete(sh, &signout);
+    signout
+}
+
+/// Writes the record of the end once, removes `hold.json` when the sign-out succeeded (otherwise the next call signs out
+/// what the holder left), and lets the main thread exit.
+fn complete(sh: &Shared, signout: &str) {
+    let (why, left) = {
+        let mut st = sh.state();
+        if st.recorded {
+            return;
+        }
+        st.recorded = true;
+        (st.ended.clone().unwrap_or_default(), st.book.left())
+    };
     let now = time::now();
     if !sh.plan.log_dir.is_empty() {
         log::append(
@@ -757,19 +920,19 @@ fn finish(sh: &Shared, why: &str, take_lock: bool) -> String {
                 reason: None,
                 calls: None,
                 until: sh.plan.until,
-                why: Some(why),
+                why: Some(&why),
                 left: Some(left),
-                signout: Some(&signout),
+                signout: Some(signout),
             }),
         );
     }
-    if let (Some(f), Some(h)) = (hold_file(), read_hold_file())
+    if signout == "ok"
+        && let (Some(f), Some(h)) = (hold_file(), read_hold_file())
         && h.pid == std::process::id()
     {
         let _ = fs::remove_file(f);
     }
     sh.state().finished = true;
-    signout
 }
 
 /// Writes `hold.json` (through a temporary file): this process, its creation time, its pipe, the id and the end.
@@ -800,11 +963,22 @@ struct CallRun {
     end: i64,
     /// The call went away (its pipe broke): op.exe was stopped.
     gone: bool,
+    /// The most other op.exe processes seen while it ran (watched for the first call only).
+    others: i64,
 }
 
-/// Runs call `i` with `NUL` as stdin, sending its stdout and stderr to the call as frames.
-fn run_call(sh: &Shared, i: usize, f: &File) -> CallRun {
+/// Runs call `i` with `NUL` as stdin, sending its stdout and stderr to the call as frames. `others`: for the first call,
+/// the other op.exe processes counted before it; they are watched while it runs, and the window told when there are.
+fn run_call(sh: &Shared, i: usize, f: &File, others: Option<i64>) -> CallRun {
     let start = time::epoch_now();
+    let failed = |gone: bool| CallRun {
+        exit: 1,
+        stderr_match: None,
+        start,
+        end: time::epoch_now(),
+        gone,
+        others: others.unwrap_or(0),
+    };
     let mut captured = match opexe::start_captured(&sh.op, &sh.calls[i], opexe::Env::AsIs) {
         Ok(c) => c,
         Err(e) => {
@@ -815,26 +989,14 @@ fn run_call(sh: &Shared, i: usize, f: &File) -> CallRun {
                     format!("{}could not start op.exe: {e}\n", messages::PREFIX).into_bytes(),
                 ),
             );
-            return CallRun {
-                exit: 1,
-                stderr_match: None,
-                start,
-                end: time::epoch_now(),
-                gone: false,
-            };
+            return failed(false);
         }
     };
     let writer = Arc::new(Mutex::new(match f.try_clone() {
         Ok(w) => w,
         Err(_) => {
             captured.kill();
-            return CallRun {
-                exit: 1,
-                stderr_match: None,
-                start,
-                end: time::epoch_now(),
-                gone: true,
-            };
+            return failed(true);
         }
     }));
     let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -888,6 +1050,13 @@ fn run_call(sh: &Shared, i: usize, f: &File) -> CallRun {
             .map(|s| Box::new(s) as Box<dyn io::Read + Send>),
         true,
     );
+    // Other op.exe (the first call only): before op.exe started any was someone else's; now ours is left out
+    let image = opexe::image_name(&sh.op);
+    let me = std::env::current_exe().ok();
+    let skip = [std::process::id(), captured.child.id()];
+    let mut seen = others.unwrap_or(0);
+    let mut told = seen > 0;
+    let mut looked = Instant::now();
     let code = loop {
         if let Ok(Some(st)) = captured.child.try_wait() {
             break st.code().unwrap_or(1);
@@ -897,6 +1066,15 @@ fn run_call(sh: &Shared, i: usize, f: &File) -> CallRun {
             let _ = captured.child.wait();
             gone.store(true, std::sync::atomic::Ordering::SeqCst);
             break 1;
+        }
+        if others.is_some() && looked.elapsed() >= Duration::from_millis(500) {
+            looked = Instant::now();
+            let n = procs::count_named(&image, &skip, me.as_deref()) as i64;
+            seen = seen.max(n);
+            if n > 0 && !told {
+                told = true;
+                sh.send(Ui::Others);
+            }
         }
         thread::sleep(Duration::from_millis(20));
     };
@@ -918,6 +1096,7 @@ fn run_call(sh: &Shared, i: usize, f: &File) -> CallRun {
         start,
         end: time::epoch_now(),
         gone: is_gone,
+        others: seen,
     }
 }
 
@@ -945,78 +1124,131 @@ fn answer_no(why: &str, ended: bool) -> Answer {
     }
 }
 
-/// The first request: from the declaring process only, once. Runs the first call with the window that lists them all;
-/// the pre-approval goes on when the holder then has a session (the person approved).
+/// The first request: from the declaring process only, once. Runs the first call with the window that lists them all,
+/// and only once that window is up; the pre-approval goes on when the holder then has a session (the person approved)
+/// before the end. The declaring call holds the lock and waits for the answer.
 fn first(sh: &Shared, f: &mut File, client: Option<u32>) {
     {
         let mut st = sh.state();
-        if st.first_done || client != Some(sh.plan.declarer) || st.ended.is_some() {
+        if st.first_done || client != Some(sh.plan.declarer) {
             drop(st);
             reply(f, &answer_no("not the declaring call", false));
+            return;
+        }
+        if let Some(why) = st.ended.clone() {
+            // too late: the holder gave up waiting for it
+            drop(st);
+            reply(f, &answer_no(&why, true));
             return;
         }
         st.first_done = true;
         st.busy = true;
     }
-    reply(f, &answer_ok(sh, 0));
-    sh.send(Ui::Ask);
-    // op-reason's window comes before op.exe, so that 1Password's prompt never comes without it
+    let mut busy = Busy::new(sh);
+    let me = std::env::current_exe().ok();
+    let before = procs::count_named(
+        &opexe::image_name(&sh.op),
+        &[std::process::id()],
+        me.as_deref(),
+    ) as i64;
+    sh.send(Ui::Ask { others: before > 0 });
+    // op-reason's window comes before op.exe, so that 1Password's prompt never comes without it: no window, no call
     let t0 = Instant::now();
-    while sh.state().window.is_empty() && t0.elapsed() < Duration::from_secs(3) {
+    let window = loop {
+        if let Some(w) = sh.state().window.clone() {
+            break w;
+        }
+        if t0.elapsed() >= WINDOW_WAIT {
+            break (false, "failed: not shown in time".to_owned());
+        }
         thread::sleep(Duration::from_millis(10));
+    };
+    if !window.0 {
+        let why = format!("error: no window ({})", window.1);
+        {
+            let mut st = sh.state();
+            st.busy = false;
+            claim(&mut st, &why);
+        }
+        busy.disarm();
+        sh.send(Ui::Asked { held: false });
+        finish(sh, &why, true);
+        reply(f, &answer_no(&why, true));
+        return;
     }
-    let run = run_call(sh, 0, f);
-    let mut held = !run.gone && opexe::signed_in(&sh.op);
+    reply(f, &answer_ok(sh, 0));
+    let run = run_call(sh, 0, f, Some(before));
     // Later calls find the holder through hold.json: without it nothing could pass, so the pre-approval does not start
-    let mut why_not = None;
-    if held && let Err(e) = write_hold_file(sh) {
-        held = false;
-        why_not = Some(format!("error: cannot write hold.json ({e})"));
-    }
-    let window = sh.state().window.clone();
+    let why = if run.gone {
+        Some("caller-gone".to_owned())
+    } else if time::epoch_now() >= sh.plan.until {
+        Some("expired".to_owned())
+    } else if !opexe::signed_in(&sh.op) {
+        Some(match run.stderr_match.as_deref() {
+            Some(m) => m.to_owned(),
+            None => "no-session".to_owned(),
+        })
+    } else if let Err(e) = write_hold_file(sh) {
+        Some(format!("error: cannot write hold.json ({e})"))
+    } else {
+        None
+    };
+    let (why, left) = {
+        let mut st = sh.state();
+        st.busy = false;
+        // an end asked for while it ran (`--pre-approve end`) stops it now
+        let why = why.or_else(|| st.end_asked.take());
+        match &why {
+            None => {
+                st.held = true;
+                st.book.take(0);
+            }
+            Some(w) => claim(&mut st, w),
+        }
+        (why, st.book.left())
+    };
+    busy.disarm();
     let mut ended = Ended {
         exit: run.exit,
         stderr_match: run.stderr_match.clone(),
         start: run.start,
         end: run.end,
         until: sh.plan.until,
-        window,
+        left,
+        window: window.1,
+        others: run.others,
         ..Ended::default()
     };
-    if held {
-        let left = {
-            let mut st = sh.state();
-            st.book.take(0);
-            st.busy = false;
-            st.book.left()
-        };
-        sh.send(Ui::Asked { held: true });
-        ended.held = true;
-        ended.left = left;
-        ended.signout = "held".into();
-    } else {
-        sh.state().busy = false;
-        sh.send(Ui::Asked { held: false });
-        let why = if run.gone {
-            "caller-gone".to_owned()
-        } else if let Some(w) = why_not {
-            w
-        } else {
-            match run.stderr_match.as_deref() {
-                Some(m) => m.to_owned(),
-                None => "no-session".to_owned(),
-            }
-        };
-        // the declaring call holds the lock
-        ended.signout = finish(sh, &why, false);
-        ended.why = why;
-        ended.left = sh.state().book.left();
+    match why {
+        None => {
+            sh.send(Ui::Asked { held: true });
+            ended.held = true;
+            ended.signout = "held".into();
+        }
+        Some(why) => {
+            sh.send(Ui::Asked { held: false });
+            // the declaring call still holds the lock and waits for this frame; one that went away does not
+            ended.signout = finish(sh, &why, !run.gone);
+            ended.why = why;
+        }
     }
     let _ = hold::write_frame(f, &Frame::End(ended));
 }
 
+/// What the holder decided about a later call.
+enum Verdict {
+    /// It passes: call `i`, taken.
+    Run(usize),
+    /// It ended (now or before): why.
+    End(String),
+    /// Another call runs in the holder: ask again after it.
+    Wait,
+}
+
 /// A later call: the same call from the same caller in the same place passes once; anything else ends the
-/// pre-approval (that call's own sign-out would close the session anyway). The caller holds the lock.
+/// pre-approval (that call's own sign-out would close the session anyway). The caller holds the lock and waits for the
+/// answer; whether the call passes, and taking it, happen under one lock of the state, so that a call never runs
+/// twice and nothing passes once the pre-approval ended.
 fn pass(sh: &Shared, f: &mut File, req: &Request) {
     let args: Vec<String> = req
         .args64
@@ -1027,49 +1259,90 @@ fn pass(sh: &Shared, f: &mut File, req: &Request) {
                 .unwrap_or_default()
         })
         .collect();
-    let decision = {
-        let st = sh.state();
-        if st.ended.is_some() {
-            drop(st);
-            reply(f, &answer_no("ended", true));
-            return;
-        }
-        if req.op == "pass-stdin" {
-            // a pass gets NUL: a call with something on stdin for op is not a declared one
-            Decision::NotDeclared
-        } else {
-            st.book.decide(&req.who, &req.cwd, &args, time::epoch_now())
+    let t0 = Instant::now();
+    let i = loop {
+        let verdict = {
+            let mut st = sh.state();
+            if let Some(why) = &st.ended {
+                Verdict::End(why.clone())
+            } else if st.busy {
+                Verdict::Wait
+            } else if !st.held {
+                // before the first call: nothing to pass
+                claim(&mut st, "not-declared");
+                Verdict::End("not-declared".to_owned())
+            } else {
+                let d = if req.op == "pass-stdin" {
+                    // a pass gets NUL: a call with something on stdin for op is not a declared one
+                    Decision::NotDeclared
+                } else {
+                    st.book.decide(&req.who, &req.cwd, &args, time::epoch_now())
+                };
+                match d {
+                    Decision::Pass(i) => {
+                        // taken before it runs: once only, even when it fails
+                        st.book.take(i);
+                        st.busy = true;
+                        Verdict::Run(i)
+                    }
+                    other => {
+                        claim(&mut st, other.why());
+                        Verdict::End(other.why().to_owned())
+                    }
+                }
+            }
+        };
+        match verdict {
+            Verdict::Run(i) => break i,
+            Verdict::End(why) => {
+                // the caller holds the lock: the sign-out runs now, before it asks for an approval of its own (also when
+                // the holder's own end waits for that lock)
+                finish(sh, &why, true);
+                reply(f, &answer_no(&why, true));
+                return;
+            }
+            Verdict::Wait if t0.elapsed() < BUSY_WAIT => thread::sleep(TICK),
+            Verdict::Wait => {
+                reply(f, &answer_no("busy", false));
+                return;
+            }
         }
     };
-    let i = match decision {
-        Decision::Pass(i) => i,
-        other => {
-            finish(sh, other.why(), false);
-            reply(f, &answer_no(other.why(), true));
-            return;
-        }
-    };
+    let mut busy = Busy::new(sh);
     // The session must still be there: otherwise op.exe would bring 1Password's prompt without op-reason's window
     if !opexe::signed_in(&sh.op) {
-        finish(sh, "no-session", false);
+        {
+            let mut st = sh.state();
+            st.busy = false;
+            claim(&mut st, "no-session");
+        }
+        busy.disarm();
+        finish(sh, "no-session", true);
         reply(f, &answer_no("no-session", true));
         return;
     }
-    {
-        let mut st = sh.state();
-        // taken before it runs: once only, even when it fails
-        st.book.take(i);
-        st.busy = true;
-    }
     reply(f, &answer_ok(sh, i));
     sh.send(Ui::Running(i));
-    let run = run_call(sh, i, f);
+    let run = run_call(sh, i, f, None);
     sh.send(Ui::Ran(i, run.exit == 0));
-    let (left, asked) = {
+    let (left, why) = {
         let mut st = sh.state();
         st.busy = false;
-        (st.book.left(), st.end_asked.take())
+        let left = st.book.left();
+        let asked = st.end_asked.take();
+        let why = if run.gone {
+            Some("caller-gone".to_owned())
+        } else if left == 0 {
+            Some("used-up".to_owned())
+        } else {
+            asked
+        };
+        if let Some(w) = &why {
+            claim(&mut st, w);
+        }
+        (left, why)
     };
+    busy.disarm();
     let mut ended = Ended {
         exit: run.exit,
         stderr_match: run.stderr_match.clone(),
@@ -1080,16 +1353,10 @@ fn pass(sh: &Shared, f: &mut File, req: &Request) {
         window: "skipped".into(),
         ..Ended::default()
     };
-    let why = if run.gone {
-        Some("caller-gone".to_owned())
-    } else if left == 0 {
-        Some("used-up".to_owned())
-    } else {
-        asked
-    };
     match why {
         Some(why) => {
-            ended.signout = finish(sh, &why, false);
+            // the caller still holds the lock and waits for this frame; one that went away does not
+            ended.signout = finish(sh, &why, !run.gone);
             ended.why = why;
         }
         None => {
@@ -1100,28 +1367,42 @@ fn pass(sh: &Shared, f: &mut File, req: &Request) {
     let _ = hold::write_frame(f, &Frame::End(ended));
 }
 
-/// `end`: ends it now (after the call that runs, if one does).
+/// `end` (`op-reason --pre-approve end`): ends it now, or after the call that runs; answers once it really ended, with
+/// the sign-out's result in `why`.
 fn end_now(sh: &Shared, f: &mut File) {
-    let busy = {
+    let now = {
         let mut st = sh.state();
-        if st.busy {
-            st.end_asked = Some("ended".into());
+        if st.ended.is_some() {
+            // ending already: wait for it below
+            false
+        } else if st.busy {
+            if st.end_asked.is_none() {
+                st.end_asked = Some("ended".into());
+            }
+            false
+        } else {
+            claim(&mut st, "ended");
+            true
         }
-        st.busy
     };
-    if busy {
-        let t0 = Instant::now();
-        while !sh.state().finished && t0.elapsed() < Duration::from_secs(600) {
-            thread::sleep(TICK);
-        }
-    } else {
-        finish(sh, "ended", true);
+    if now {
+        finish(sh, "ended", false);
     }
+    let t0 = Instant::now();
+    while !sh.state().finished && t0.elapsed() < BUSY_WAIT + END_LOCK_WAIT {
+        thread::sleep(TICK);
+    }
+    let finished = sh.state().finished;
     reply(
         f,
         &Answer {
-            ok: true,
-            ended: true,
+            ok: finished,
+            ended: finished,
+            why: if finished {
+                sh.signed().unwrap_or_default()
+            } else {
+                "a call still runs in the holder".to_owned()
+            },
             ..Answer::default()
         },
     );
@@ -1158,25 +1439,33 @@ fn serve_one(sh: &Shared, mut f: File, client: Option<u32>) {
     }
 }
 
-/// Accepts connections, each served on a thread of its own (the next instance waits before the client is served).
-fn serve(sh: Arc<Shared>, mut server: pipe::Server) {
+/// Accepts connections, each served on a thread of its own, as the SSH relay does: the next instance is created as soon
+/// as a client is connected (or the wait failed), so that a client that leaves early never stops the holder accepting,
+/// and the name always has an instance of ours.
+fn serve(sh: Arc<Shared>, first: pipe::Server) {
+    let create = || loop {
+        if sh.state().finished {
+            return None;
+        }
+        match pipe::Server::create(&sh.plan.pipe, false) {
+            Ok(s) => return Some(s),
+            Err(_) => thread::sleep(Duration::from_millis(250)),
+        }
+    };
+    let mut server = first;
     loop {
-        if server.accept().is_err() {
-            if sh.state().ended.is_some() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(100));
-            continue;
+        let connected = server.accept().is_ok();
+        let Some(next) = create() else {
+            return;
+        };
+        if connected {
+            let client = server.client_pid();
+            let file = server.into_file();
+            let one = Arc::clone(&sh);
+            // A thread that cannot be started drops the connection; the holder goes on.
+            let _ = thread::Builder::new().spawn(move || serve_one(&one, file, client));
         }
-        let client = server.client_pid();
-        let file = server.into_file();
-        let next = pipe::Server::create(&sh.plan.pipe, false);
-        let one = Arc::clone(&sh);
-        thread::spawn(move || serve_one(&one, file, client));
-        match next {
-            Ok(n) => server = n,
-            Err(_) => return,
-        }
+        server = next;
     }
 }
 
@@ -1232,13 +1521,12 @@ fn main_loop(sh: &Arc<Shared>, rx: Receiver<Ui>, lang: Lang) {
     let mut ask_toast: Option<toast::Pending> = None;
     let mut stay: Option<window::Window> = None;
     let mut stay_toast: Option<toast::Pending> = None;
-    let mut asked_end = false;
     let mut finished_at: Option<Instant> = None;
     loop {
         window::pump();
         while let Ok(m) = rx.try_recv() {
             match m {
-                Ui::Ask => {
+                Ui::Ask { others } => {
                     states[0] = StepState::Running;
                     let t = texts(
                         sh,
@@ -1247,14 +1535,15 @@ fn main_loop(sh: &Arc<Shared>, rx: Receiver<Ui>, lang: Lang) {
                             until: until_hms.clone(),
                         },
                     );
-                    let (w, shown) = app::show_window(&t, lang, false);
-                    sh.state().window = if shown.is_empty() {
-                        "failed".to_owned()
-                    } else {
-                        shown
-                    };
+                    let (w, shown) = app::show_window(&t, lang, others);
+                    sh.state().window = Some((w.is_some(), shown));
                     ask_toast = Some(toast::start_for_window(t.get(lang).toast.clone()));
                     ask = w;
+                }
+                Ui::Others => {
+                    if let Some(w) = ask.as_ref() {
+                        w.set_others(true);
+                    }
                 }
                 Ui::Asked { held } => {
                     app::close_window(ask.take(), &mut ask_toast);
@@ -1291,49 +1580,53 @@ fn main_loop(sh: &Arc<Shared>, rx: Receiver<Ui>, lang: Lang) {
                 }
             }
         }
-        let (ended, finished, busy, first_done, born, active) = {
-            let st = sh.state();
-            (
-                st.ended.is_some(),
-                st.finished,
-                st.busy,
-                st.first_done,
-                st.born,
-                st.active,
-            )
+        let button = stay
+            .as_ref()
+            .is_some_and(|w| w.answer() == Some(Button::Deny) || !w.is_open());
+        // What ends it is decided under the state's lock: while a call runs, that call's thread ends it after the call
+        let (finished, active, end) = {
+            let mut st = sh.state();
+            let why = if st.ended.is_some() {
+                None
+            } else if !st.first_done && st.born.elapsed() >= FIRST_WAIT {
+                Some("caller-gone")
+            } else if st.first_done && !st.held && !st.busy {
+                // the first call's thread left without saying how it ended (a panic)
+                Some("error")
+            } else if st.held && Instant::now() >= deadline {
+                Some("expired")
+            } else if button {
+                Some("ended")
+            } else {
+                None
+            };
+            let end = match why {
+                Some(w) if st.busy => {
+                    if st.end_asked.is_none() {
+                        st.end_asked = Some(w.to_owned());
+                    }
+                    None
+                }
+                Some(w) => {
+                    claim(&mut st, w);
+                    Some(w)
+                }
+                None => None,
+            };
+            (st.finished, st.active, end)
         };
+        if let Some(why) = end {
+            // on a thread of its own, so that the windows keep being served while the lock is waited for
+            let one = Arc::clone(sh);
+            thread::spawn(move || {
+                finish(&one, why, false);
+            });
+        }
         if finished {
             // every connection has written its last frame (or ten seconds went by)
             let since = *finished_at.get_or_insert_with(Instant::now);
             if active == 0 || since.elapsed() >= Duration::from_secs(10) {
                 break;
-            }
-        }
-        if !ended && !asked_end {
-            let why = if !first_done && born.elapsed() >= FIRST_WAIT {
-                Some("caller-gone")
-            } else if first_done && Instant::now() >= deadline && !busy {
-                Some("expired")
-            } else if let Some(w) = stay.as_ref() {
-                if w.answer() == Some(Button::Deny) || !w.is_open() {
-                    Some("ended")
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(why) = why {
-                asked_end = true;
-                if busy {
-                    sh.state().end_asked = Some(why.to_owned());
-                } else {
-                    // on a thread of its own, so that the window keeps being served while the lock is waited for
-                    let one = Arc::clone(sh);
-                    thread::spawn(move || {
-                        finish(&one, why, true);
-                    });
-                }
             }
         }
         thread::sleep(TICK);
@@ -1360,13 +1653,15 @@ fn refresh(sh: &Shared, stay: &Option<window::Window>, states: &[StepState], unt
 /// The holder's face: `op-reason.exe --hold`, with its plan in `OPREASON_HOLD`. Returns the exit code.
 pub fn holder() -> i32 {
     let raw = std::env::var(hold::ENV_HOLD).unwrap_or_default();
-    let Ok(plan) = serde_json::from_str::<HoldPlan>(&raw) else {
+    let Ok(mut plan) = serde_json::from_str::<HoldPlan>(&raw) else {
         say(&["OPREASON_HOLD is not a holder's plan: op-reason.exe --hold is started by op-reason itself".to_owned()]);
         return contract::EXIT_USAGE;
     };
     if !plan.pipe.starts_with(hold::PIPE_PREFIX) || plan.calls.is_empty() {
         return contract::EXIT_USAGE;
     }
+    // never more than ten minutes from now, whatever the plan says
+    plan.until = hold::clamp_until(plan.until, time::epoch_now());
     // The first instance: nobody else can serve this name
     let Ok(server) = pipe::Server::create(&plan.pipe, true) else {
         return 1;
@@ -1405,14 +1700,17 @@ pub fn holder() -> i32 {
         state: Mutex::new(State {
             book,
             first_done: false,
+            held: false,
             busy: false,
             end_asked: None,
             ended: None,
+            recorded: false,
             finished: false,
-            window: String::new(),
+            window: None,
             active: 0,
             born: Instant::now(),
         }),
+        signed: Mutex::new(None),
         tx: Mutex::new(tx),
     });
     {
@@ -1423,8 +1721,9 @@ pub fn holder() -> i32 {
     0
 }
 
-/// The `stdin` flag of a later call: it has something on stdin for op (a template that op would read), which a pass
-/// would not give it.
+/// The `stdin` flag of a later call: op would read something from the caller's stdin (an item template, a document,
+/// the template of `op inject`) that a pass, with `NUL`, would not give it. `input_given`: the call would hand op.exe
+/// its caller's stdin or bytes read from it.
 pub(super) fn has_stdin(op_args: &[String], input_given: bool) -> bool {
-    input_given && (stdin::reads_item_template(op_args) || refs::plan(op_args).stdin)
+    input_given && hold::reads_stdin(op_args)
 }

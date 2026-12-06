@@ -161,7 +161,7 @@ printf '%s' '{"reason":"check H1: approve ahead","minutes":2,"calls":[{"args":["
 
 | # | すること | 期待すること |
 | --- | --- | --- |
-| H1 | WSL: `op --pre-approve /tmp/h1.json >/dev/null`、許可する | ウィンドウが 1 つ出て 3 件の呼び出しを並べ (最初の 1 件に実行中の印)、いつまでかを言う。承認の画面は **1 回**。終了コード 0。2〜3 件目をいつまで打てるかの行が出る。続けて右上に「前もって許した呼び出し」のウィンドウが残り、残りの呼び出し・残り時間の帯・今すぐ終えるを出す。`op-reason-log` に最初の呼び出しの `approved (pre-approved 1/3)` と `pre-approved (3 calls)` |
+| H1 | WSL: `op --pre-approve /tmp/h1.json >/dev/null`、許可する | ウィンドウが 1 つ出て 3 件の呼び出しを並べ (最初の 1 件に実行中の印)、いつまでかを言う。承認の画面は **1 回**。終了コード 0。2〜3 件目をいつまで打てるかの行が出る。続けて右上に「前もって許した呼び出し」のウィンドウが残り、残りの呼び出し・残り時間の帯・今すぐ終えるを出す。`op-reason-log` に最初の呼び出しの `approved (pre-approved 1/3)` と `pre-approved (3 calls)`。1Password がいつもの承認の画面の代わりにエラーを出したり、ほかの app の名前を出したりしたら書き留める (holder の process は、ほかの process に渡す権限をいつもより絞っている。設計の §4.6) |
 | H2 | 同じ shell で: `op --reason "check H2" item template get Login >/dev/null` | ウィンドウも **承認の画面も出ない**。終了コード 0。「ran without a window: call 2 of 3 …」の行。残るウィンドウで 2 件目が済になる。`op-reason-log`: `passed (pre-approved 2/3)` |
 | H3 | H2 をもう一度打つ | もう使ったので、残るウィンドウが閉じ、呼び出しのウィンドウと承認の画面が出る (拒否する)。`op-reason-log`: `pre-approval ended (a call not declared)` |
 | H4 | H1 をもう一度打って許可し、**別の** 端末のタブから `op --reason "check H4" item template get Login >/dev/null` | その呼び出しはウィンドウと承認の画面を出す (拒否する)。前もって許したものは終わる (`a call of another caller`) |

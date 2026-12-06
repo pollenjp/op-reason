@@ -345,17 +345,19 @@ op-reason --pre-approve ahead.json
   runs without a window, once, if it is exactly as written in the file, from the same caller (the same Claude Code
   session, or the same shell) in the same directory, before the time ends. A line on stderr says it ran so.
 - A process of op-reason's, the holder (`op-reason.exe --hold`), keeps the approval and starts every `op.exe` of the
-  pre-approval, so the approval reaches nothing else. While it lasts, a window at the top right shows the calls left
-  and the time left, with **End now**.
+  pre-approval, so the approval reaches nothing else; other programs may not start processes under it nor write into
+  it. While it lasts, a window at the top right shows the calls left and the time left, with **End now**.
 - It ends, and the holder signs out, when every call is used, at the time (`minutes`: 1 to 10, default 5), with **End
   now** or `op-reason --pre-approve end`, when the first call is denied, and at **any other** desktop op call (from
   anyone: that call then shows its window and asks as usual).
 - Only `read`, `item`, `document`, `vault`, `user`, `group`, `account` and `whoami` can be approved ahead, all with the
-  same `--account` (or none); later calls get no stdin. The first call must be one that 1Password approves.
+  same `--account` (or none). Later calls get no stdin: one that would read data from it (an item template, a
+  document) does not pass when you give it some, and asks as usual. The first call must be one that 1Password approves.
 - Records: the first call and each later one have `pre-approved n/N` in `op-reason-log`, a later one `passed`; the
   start and the end of the pre-approval (why it ended, how many calls were left) are records of their own.
 - What it does not stop: a program of your own account could pass as the caller and run a declared call first; it gets
-  what you allowed the agent to read. See the design for the reasoning.
+  what you allowed the agent to read. A program that runs as administrator, or one that can take over threads of your
+  processes as a debugger does, could use the approval itself. See the design for the reasoning.
 
 ### AI agents
 

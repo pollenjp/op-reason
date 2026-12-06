@@ -76,10 +76,11 @@
   before. The first call runs at once, with a window that lists every call; then, for up to `minutes` (1 to 10,
   default 5), an ordinary `op` call that is exactly a declared one, from the same caller in the same directory, runs
   once without a window or a prompt. A holder process (`op-reason.exe --hold`) keeps the approval and starts every
-  `op.exe` of the pre-approval, and shows a window with the calls left, the time left and **End now**. It ends, and
-  signs out, when every call is used, at the time, with **End now** or `op-reason --pre-approve end`, and at any other
-  desktop op call. Only data commands (`read`, `item`, `document`, `vault`, `user`, `group`, `account`, `whoami`) with
-  one account can be approved ahead. Records: `end.hold` and the result `passed`, and `pre-approval` records of the
+  `op.exe` of the pre-approval (other processes may not start processes under it, create threads in it or write into
+  it), and shows a window with the calls left, the time left and **End now**. It ends, and signs out, when every call
+  is used, at the time, with **End now** or `op-reason --pre-approve end`, and at any other desktop op call. Only data
+  commands (`read`, `item`, `document`, `vault`, `user`, `group`, `account`, `whoami`) with one account can be approved
+  ahead, and a declared call given data on stdin does not pass. Records: `end.hold` and the result `passed`, and `pre-approval` records of the
   start and the end; desktop payloads from WSL now say who calls (`who`). The guide for agents tells a batch from a
   pre-approval.
 

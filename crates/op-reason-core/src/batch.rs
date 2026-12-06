@@ -176,7 +176,7 @@ const CHANGE: [&str; 20] = [
 
 /// The first three arguments that are not flags, before `--`, skipping the values of op's global flags (pflag reads
 /// them so; see [`refs::plan`]). op's plural aliases (`items`, …) are read as their singular.
-fn words(args: &[String]) -> Vec<String> {
+pub(crate) fn words(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(3);
     let mut i = 0;
     while i < args.len() && out.len() < 3 {

@@ -2485,6 +2485,35 @@ impl Sandbox {
 
 const SIGNED_IN: (&str, &str) = ("FAKE_WHOAMI_RC", "0");
 
+/// Whether this process may open process `pid` with `rights`.
+fn may_open(pid: u32, rights: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_ACCESS_RIGHTS};
+    // SAFETY: a handle that is closed at once.
+    unsafe {
+        match OpenProcess(PROCESS_ACCESS_RIGHTS(rights), false, pid) {
+            Ok(h) => {
+                let _ = CloseHandle(h);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// Whether this process has SeDebugPrivilege enabled: it may then open any process, whatever its rights say.
+fn debug_privilege_enabled() -> bool {
+    Command::new("whoami")
+        .arg("/priv")
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.starts_with("SeDebugPrivilege") && l.trim_end().ends_with("Enabled"))
+        })
+        .unwrap_or(false)
+}
+
 #[test]
 fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
     let _g = serial();
@@ -2515,6 +2544,26 @@ fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
         process_alive(holder),
         "the holder outlives the call that declared it"
     );
+    // The holder's process (design §4.6): anyone may look at it, wait for it or end it; nobody may start a process as
+    // its child (that op.exe would use the approval), create a thread in it, write its memory, duplicate its handles
+    // or change its rights
+    const QUERY_LIMITED: u32 = 0x1000;
+    const TERMINATE_SYNCHRONIZE: u32 = 0x0010_0001;
+    assert!(may_open(holder, QUERY_LIMITED));
+    assert!(may_open(holder, TERMINATE_SYNCHRONIZE));
+    if debug_privilege_enabled() {
+        eprintln!("SeDebugPrivilege is enabled: the holder's rights are not checked");
+    } else {
+        for (what, rights) in [
+            ("start a process as its child", 0x0080),
+            ("create a thread in it", 0x0002),
+            ("write its memory", 0x0020 | 0x0008),
+            ("duplicate its handles", 0x0040),
+            ("change its rights (WRITE_DAC)", 0x0004_0000),
+        ] {
+            assert!(!may_open(holder, rights), "{what}");
+        }
+    }
     assert_ne!(sb.op_pid(1), None);
     let log = sb.log();
     let first_end = lines_with(&log, "end");
@@ -2595,6 +2644,67 @@ fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
         "the call after it shows its window: {:?}",
         ends.last()
     );
+}
+
+#[test]
+fn a_declared_call_with_data_on_stdin_never_passes() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead-stdin");
+    let file = sb.batch_file(
+        r#"{"reason":"replace the test notes","calls":[{"args":["item","get","first"]},{"args":["document","create","-","--title","notes"]}]}"#,
+    );
+    let envs = [SIGNED_IN, ("OPREASON_HOLD_SECONDS", "60")];
+    let out = sb.run(&[s("--pre-approve"), file.as_os_str()], &envs, b"");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
+    // the declared arguments, with the document on stdin: a pass would give op.exe NUL in its place
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("store the notes"),
+            s("document"),
+            s("create"),
+            s("-"),
+            s("--title"),
+            s("notes"),
+        ],
+        &envs,
+        b"the notes\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("ran without a window"),
+        "it does not pass"
+    );
+    assert!(
+        wait_until(Duration::from_secs(20), || sb.hold_end().is_some()),
+        "{}",
+        sb.log()
+    );
+    assert!(sb.hold_end().unwrap().contains(r#""why":"not-declared""#));
+    assert!(wait_until(Duration::from_secs(20), || !process_alive(
+        holder
+    )));
+    let log = sb.log();
+    assert!(
+        lines_with(&log, "end")
+            .last()
+            .is_some_and(|l| l.contains(r#""window":"shown""#)),
+        "it asked as usual: {log}"
+    );
+    sb.end_holder();
 }
 
 #[test]

@@ -168,10 +168,13 @@ The file is a batch file with an optional `minutes` (1 to 10, default 5) and at 
 The declaring call (the entry face, or `op-reason.exe --run` with a payload of mode `pre-approve` from WSL) takes the
 lock, starts a fourth face, `op-reason.exe --hold` (its plan in `OPREASON_HOLD`), with `DETACHED_PROCESS` and
 `CREATE_NEW_PROCESS_GROUP`, and with `CREATE_BREAKAWAY_FROM_JOB` where the parent's job allows it (otherwise the holder
-ends with that job). It connects to the holder's pipe, checks that the holder serves it, and sends the first request:
-the holder runs the first call (its window first, then `op.exe`), and the approval binds to the holder, which starts
-every `op.exe` of the pre-approval. The pre-approval goes on when the holder has a session after the first call
-(`whoami` succeeds): the person approved.
+ends with that job). The holder inherits no handle of the call (it would keep the caller's pipes open until it ends),
+and its process is created with a security descriptor of its own (§4.6). The call connects to the holder's pipe,
+checks that the holder serves it, and sends the first request: the holder shows the first call's window, and starts
+`op.exe` only once that window is up (no window within ten seconds, no call: the pre-approval does not start); the
+approval binds to the holder, which starts every `op.exe` of the pre-approval. The pre-approval goes on when the holder
+has a session after the first call (`whoami` succeeds) before its end: the person approved. As for one call, the window
+says when other `op.exe` processes run (a prompt may be theirs), and the record counts them.
 
 The holder serves a named pipe for the current user only (a DACL, remote clients refused, the first instance, a random
 name) and writes `%LOCALAPPDATA%\op-reason\hold.json` (its process ID and creation time, the pipe, the id, the end). Only
@@ -179,15 +182,22 @@ the declaring process (its PID, which the holder knows) may send the first reque
 answer one JSON line, then frames (stdout, stderr, the end: a kind byte, a 32-bit length, the data).
 
 A later desktop call takes the lock as usual, then asks the holder named in `hold.json` whether its call is a declared
-one (§4.3). On a pass the holder starts `op.exe` (stdin `NUL`, stdout and stderr through pipes, in a kill-on-close job)
-and sends the output back; the call relays it and records `passed`. Otherwise the holder signs out (without the lock:
-the asking call holds it) and answers; the call then runs as before (window, prompt, sign-out). A call that finds
+one (§4.3). Whether it passes and taking the call happen under one lock of the holder's state, so that a call never
+passes twice and nothing passes once the pre-approval ended; a request that comes while another call runs in the
+holder waits for it. On a pass the holder starts `op.exe` (stdin `NUL`, stdout and stderr through pipes, in a
+kill-on-close job) and sends the output back; the call relays it and records `passed` (Ctrl+C stops it: the holder sees
+the call go away, stops `op.exe` and ends the pre-approval). Otherwise the holder signs out at once, before it answers
+(the asking call holds the lock), and the call then runs as before (window, prompt, sign-out). A call that finds
 `hold.json` with no holder alive (its PID names no process created then) runs `signout --all` before it runs: the
-holder died without signing out. A call that skipped the lock (a pipe's sender) or that has a template on stdin for op
-never passes.
+holder died without signing out (`hold.json` stays when that fails, for the next call). A call that skipped the lock (a
+pipe's sender), or that gives op data on stdin (§4.4), never passes.
 
 The holder's own end (the time, **End now**, `--pre-approve end`) takes the lock first, so that its `signout --all`
-never closes the session of another call in the middle; while a pass runs, the end waits for it.
+never closes the session of another call in the middle; while a pass runs, the end waits for it, and a call that asks
+the holder while its end waits for the lock gets the sign-out first. The holder always runs `signout --all` (not only
+when `whoami` says it is signed in) and keeps `hold.json` when it fails, or when the lock stays taken for ten minutes:
+then the next call signs out what it left. `--pre-approve end` answers when the pre-approval has really ended, and says
+when the sign-out did not succeed.
 
 ### 4.3 What counts as the same call
 
@@ -210,7 +220,9 @@ The reason of a pass may differ from the declared one: it is recorded.
   aliases). Refused: `run`, `inject`, `plugin` (they read templates or start programs, whose effect the window could
   not show ahead), `signin`, `signout` and everything else.
 - The same `--account` (or none) for every call: another account would bring 1Password's prompt without a window.
-- No stdin: passes get `NUL`.
+- No stdin: passes get `NUL`. A declared call that would read data from its caller's stdin (an item template, a
+  document's content: `item create`/`edit`, `document create`/`edit`) does not pass when its caller gives it some (a
+  pipe, a file, a terminal); it ends the pre-approval and asks as usual.
 
 ### 4.5 What the person sees
 
@@ -229,6 +241,14 @@ The reason of a pass may differ from the declared one: it is recorded.
 The pre-approval keeps an approval alive between calls, where one call closes it at once. Who can use it:
 
 - **Other processes, directly: no.** The approval binds to the holder; only `op.exe` started by the holder is covered.
+  The holder's process is created with a security descriptor that gives the user (and `OWNER RIGHTS`, so that the owner
+  cannot grant itself more) only the rights to end it, query it, read its memory, wait for it and read its security:
+  no other process may start a process with the holder as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`, whose
+  `op.exe` 1Password would take for the holder's), create a thread in it, write its memory or duplicate its handles.
+  Not covered: a program that runs elevated or with `SeDebugPrivilege` (it may open any process); the holder's threads
+  and the `op.exe` it runs, which keep the usual rights (a program able to take over a thread of another process of the
+  user, as a debugger does, could use the approval through them, as it could take over the agent itself); and
+  1Password's own view of which process asked, which op-reason cannot check without the real app (manual check H1).
 - **Through the holder: only the declared calls.** Exactly the declared arguments, each once, in the declared
   directory, from the declaring caller, within ten minutes at most, for data commands only.
 - **Another agent or terminal by accident:** it would need the same arguments, directory and caller; and its first
@@ -262,21 +282,31 @@ The pre-approval keeps an approval alive between calls, where one call closes it
 - The mark of a pre-approval is in `end`, not `start`: on WSL, a later call's `start` is written before the runner
   learns from the holder that the call passes.
 - The window that stays reuses the relay's window: its countdown bar, and one button, Deny, labeled **End now**.
-- `OPREASON_HOLD_SECONDS` (tests only) gives the length in seconds, at most ten minutes.
+- `OPREASON_HOLD_SECONDS` (tests only) gives the length in seconds, at most ten minutes. The holder and the runner cut
+  any end to ten minutes from now, whatever the plan or the payload says (the windows show only the time of day).
+- The holder's process rights are set when it is created (`CreateProcessW`'s process attributes), so that there is no
+  moment with the usual rights. They keep `PROCESS_VM_READ` and `PROCESS_QUERY_INFORMATION`: 1Password may look at the
+  process that started `op.exe`, and a program of the user can read the agent's output anyway. Threads are not
+  restricted: Windows' own libraries start threads with the usual rights, so restricting ours would not close it.
+- The holder's end waits for the lock up to ten minutes; after that it leaves the session to the next call
+  (`hold.json`) rather than sign out in the middle of a call that holds the lock.
+- No window, no first call: the window is what tells the person that one approval covers every call.
 
 ## 6. Tests
 
 - Core (`cargo test`): the file (fields, limits, refusals, normalization), what a call does (read, changes, deletes),
   the headers and the summary, the payload and the status (round trip, older payloads), the records' marks, the log
   viewer's rows; a pre-approval's file (two calls, minutes, commands, one account), what counts as the same call (used,
-  another argument, a reused PID, another session, another directory, the time), the wire (lines and frames).
+  another argument, a reused PID, another session, another directory, the time), the wire (lines and frames), the
+  calls that read stdin, the end cut to ten minutes.
 - WSL (`tests/batch.test.sh`, `tests/hold.test.sh`, fake `op-reason.exe` and `op.exe`): the payload of a batch, the
   records from the status (ran, failed, not run), the exit code, the refusals (file, launcher, service token), stdin
   for `-`, a signal; a pre-approval's payload (who from a fake `/proc`, the end, the state directory), the first call's
   records and the start record, a denied first call, a call that passed or failed in the holder, `--pre-approve end`.
 - Windows (`crates/op-reason-win/tests/exe.rs`, fake `op.exe`): a batch in both faces runs in order with headers, one
-  sign-out after a failure, the records; a pre-approval: its first call and the holder that outlives it, a pass of
-  the same caller, the same call again (used) that ends it, another caller (through `cmd.exe`) that ends it,
-  `--pre-approve end` with one sign-out, the time, a denied first call, refusals, and the runner face (a pass through
-  `--run`, every call used, the end record in the declaring side's log). The windows' texts and the sign-out guard
-  (also after a panic) are portable tests of `ui.rs` and `signout.rs`.
+  sign-out after a failure, the records; a pre-approval: its first call and the holder that outlives it, the holder's
+  process rights (no child process, thread, memory write or handle duplication by another process), a pass of the same
+  caller, the same call again (used) that ends it, a declared call with data on stdin that ends it, another caller
+  (through `cmd.exe`) that ends it, `--pre-approve end` with one sign-out, the time, a denied first call, refusals, and
+  the runner face (a pass through `--run`, every call used, the end record in the declaring side's log). The windows'
+  texts and the sign-out guard (also after a panic) are portable tests of `ui.rs` and `signout.rs`.

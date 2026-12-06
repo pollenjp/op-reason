@@ -647,15 +647,31 @@ pub fn passed(lang: Lang, n: usize, of: usize, until: &str) -> String {
     }
 }
 
-/// The holder could not be started or reached.
+/// The pre-approval could not start: the holder could not be started or reached, or its window could not be shown.
 pub fn hold_cannot_start(lang: Lang, error: &str) -> String {
     match lang {
+        Lang::En => format!("the pre-approval cannot start ({error}); nothing was run."),
+        Lang::Ja => format!("前もって許すのを始められません ({error})。何も打っていません。"),
+    }
+}
+
+/// `--pre-approve end`: the holder ended it, but its sign-out did not succeed (`detail`).
+pub fn hold_end_unsigned(lang: Lang, detail: &str) -> String {
+    match lang {
         Lang::En => format!(
-            "cannot start the process that keeps the pre-approval ({error}); nothing was run."
+            "ended the pre-approval, but did not sign out ({detail}): the next op call signs out what it left."
         ),
-        Lang::Ja => {
-            format!("前もって許すのを預かる process を起こせません ({error})。何も打っていません。")
-        }
+        Lang::Ja => format!(
+            "前もって許したものを終えましたが、sign out できていません ({detail})。次の op の呼び出しが残ったものを sign out します。"
+        ),
+    }
+}
+
+/// `--pre-approve end`: the holder of the running pre-approval could not be reached or did not end it.
+pub fn hold_unreachable(lang: Lang, error: &str) -> String {
+    match lang {
+        Lang::En => format!("cannot end the pre-approval ({error})."),
+        Lang::Ja => format!("前もって許したものを終えられません ({error})。"),
     }
 }
 

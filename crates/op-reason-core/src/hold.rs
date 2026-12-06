@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::batch::{self, Batch};
-use crate::refs;
+use crate::{refs, stdin};
 
 /// How long a pre-approval lasts when the file does not say.
 pub const DEFAULT_MINUTES: u64 = 5;
@@ -97,6 +97,25 @@ pub fn parse(text: &str) -> Result<Plan, Problem> {
         return Err(Problem::Accounts);
     }
     Ok(Plan { batch, minutes })
+}
+
+/// The call may read data from stdin: an item template (`item create`, `item edit`), a document's content (`document
+/// create`, `document edit`), the template of `op inject` without `-i`. A call that passes gets `NUL` as stdin, so such
+/// a call never passes when its caller gives it something there (design §4.4).
+pub fn reads_stdin(args: &[String]) -> bool {
+    let w = batch::words(args);
+    stdin::reads_item_template(args)
+        || refs::plan(args).stdin
+        || matches!(
+            (w.first().map(String::as_str), w.get(1).map(String::as_str)),
+            (Some("document"), Some("create" | "edit"))
+        )
+}
+
+/// The end of a pre-approval as the holder keeps it: never more than [`MAX_MINUTES`] after `now`, whatever a payload
+/// says.
+pub fn clamp_until(until: i64, now: i64) -> i64 {
+    until.min(now + (MAX_MINUTES * 60) as i64)
 }
 
 /// The call's `--account` (the last one before `--`), as op reads it.
@@ -270,6 +289,9 @@ pub struct Ended {
     /// The sign-out when the pre-approval ended with this call.
     #[serde(default)]
     pub signout: String,
+    /// The first call: the most other op.exe processes seen while it ran (a prompt without the window may be theirs).
+    #[serde(default)]
+    pub others: i64,
 }
 
 /// A piece of a call's output, or its end.
@@ -615,6 +637,37 @@ mod tests {
             read_frame(&mut &[7u8, 0, 0, 0, 0][..]).is_err(),
             "an unknown kind"
         );
+    }
+
+    #[test]
+    fn calls_that_read_stdin() {
+        for args in [
+            &["item", "create", "--vault", "v"][..],
+            &["items", "edit", "x"],
+            &["document", "create", "-", "--title", "t"],
+            &["documents", "edit", "doc"],
+            &["--account", "a", "document", "create"],
+            &["inject"],
+        ] {
+            assert!(reads_stdin(&s(args)), "{args:?}");
+        }
+        for args in [
+            &["item", "get", "x"][..],
+            &["document", "get", "doc"],
+            &["document", "delete", "doc"],
+            &["read", "op://v/i/f"],
+            &["inject", "-i", "t.tpl"],
+            &["whoami"],
+        ] {
+            assert!(!reads_stdin(&s(args)), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_end_is_never_more_than_ten_minutes_ahead() {
+        assert_eq!(clamp_until(1_000 + 60, 1_000), 1_060);
+        assert_eq!(clamp_until(1_000 + 86_400, 1_000), 1_600);
+        assert_eq!(clamp_until(10, 1_000), 10, "an end in the past stays");
     }
 
     #[test]

@@ -184,20 +184,27 @@ wire to the holder.
 1. **The declaring call** (the entry face, or `op-reason.exe --run` with a payload of mode `pre-approve`: its calls,
    `who`, and `hold` with the end and the WSL state directory) takes `Local\op-reason`, ends a living pre-approval,
    and starts `op-reason.exe --hold` with its plan in `OPREASON_HOLD` (`DETACHED_PROCESS`, `CREATE_NEW_PROCESS_GROUP`,
-   `CREATE_BREAKAWAY_FROM_JOB` where the job allows it; `win/hold.rs`). It connects to the holder's pipe (a random name
+   `CREATE_BREAKAWAY_FROM_JOB` where the job allows it; no inherited handle; a process security descriptor that lets
+   no other process start a child of it, create a thread in it, write its memory or duplicate its handles;
+   `win/hold.rs`). It connects to the holder's pipe (a random name
    after `\\.\pipe\op-reason-hold-`, the first instance, a DACL for the current user, remote clients refused),
    checks the server's PID, sends `first`, and relays the frames of the first call's output.
-2. **The holder** runs the first call: its window (every call, the end) before `op.exe`, `op.exe` with `NUL` as stdin
-   and its output through pipes (in a kill-on-close job), then `whoami`: with a session, it writes
+2. **The holder** runs the first call: its window (every call, the end, the other `op.exe` processes) and, only once it
+   is up, `op.exe` with `NUL` as stdin and its output through pipes (in a kill-on-close job), then `whoami`: with a
+   session before the end, it writes
    `%LOCALAPPDATA%\op-reason\hold.json` (PID, creation time, pipe, id, end) and shows the window that stays (the calls'
    states, the countdown, **End now** as its Deny button, no band).
 3. **A later desktop call** (both faces) takes the lock and asks the holder (`win/hold.rs`, `try_pass`) with its `who`,
-   directory, arguments, reason and command. A declared call runs in the holder and its output comes back framed; its
-   status (runner face) or its `end` (entry face) says `hold` with `passed`. Anything else makes the holder sign out
-   before it answers, and the call runs as before. A `hold.json` whose holder is gone: `signout --all`, then as before.
-4. **The end** (`finish`): once, from any of the holder's threads: the sign-out (with the lock taken first unless the
-   asking call holds it), the `pre-approval` record with `what: end` into the declaring side's log directory (from
-   WSL, the state directory through `\\wsl.localhost\…`), `hold.json` removed; the holder exits when every connection has
+   directory, arguments, reason and command. The holder decides and takes the call under one lock of its state (a
+   request waits while another call runs in it). A declared call runs in the holder and its output comes back framed
+   (Ctrl+C stops relaying it, and the holder stops `op.exe`); its status (runner face) or its `end` (entry face) says
+   `hold` with `passed`. Anything else, or a call that would read data from its caller's stdin, makes the holder sign
+   out before it answers, and the call runs as before. A `hold.json` whose holder is gone: `signout --all` (the file
+   stays when that fails), then as before.
+4. **The end** (`finish`): once, from any of the holder's threads: `signout --all` once (with the lock taken first
+   unless the asking call holds it; a call that asks while the end waits for the lock gets the sign-out first), the
+   `pre-approval` record with `what: end` into the declaring side's log directory (from WSL, the state directory through
+   `\\wsl.localhost\…`), `hold.json` removed when the sign-out succeeded; the holder exits when every connection has
    written its last frame.
 
 `op-reason --pre-approve end` sends `end` (from WSL, through `op-reason.exe --pre-approve end`). The WSL executable

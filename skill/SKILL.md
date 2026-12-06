@@ -114,7 +114,8 @@ op --reason "delete the stale test item" item delete <item ID> --vault <vault>
 - **Any other op call ends the pre-approval** (it then asks as usual), and so does a declared call run a second time.
   When you are done early, end it: `op-reason --pre-approve end`.
 - Only `read`, `item`, `document`, `vault`, `user`, `group`, `account` and `whoami`; the same `--account` (or none) for
-  every call; no stdin. `minutes` is 1 to 10 (default 5); after it, the calls ask again.
+  every call; no stdin (a declared call that you give data on stdin, such as an item template or a document, does not
+  pass). `minutes` is 1 to 10 (default 5); after it, the calls ask again.
 - Declare only calls you may really run: the person approves all of them at once.
 
 ## When a call fails
