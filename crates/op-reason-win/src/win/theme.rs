@@ -42,15 +42,31 @@ pub fn colorref(c: Rgb) -> COLORREF {
     COLORREF(u32::from(c.0) | (u32::from(c.1) << 8) | (u32::from(c.2) << 16))
 }
 
-/// Puts the frame of `hwnd` in the look of `theme`. Failures are ignored.
+/// Puts the frame of `hwnd` in the look of `theme`: [`caption`], without its text and icon. Failures are ignored.
 pub fn frame(hwnd: HWND, theme: Theme) {
-    let dark = BOOL::from(theme == Theme::Dark);
-    let caption = colorref(theme::palette(theme).background);
-    let corners = DWMWCP_ROUND;
+    caption(hwnd, theme);
     let options = WTA_OPTIONS {
         dwFlags: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON,
         dwMask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON,
     };
+    // SAFETY: the value lives across the call, with its size.
+    unsafe {
+        let _ = SetWindowThemeAttribute(
+            hwnd,
+            WTA_NONCLIENT,
+            &options as *const WTA_OPTIONS as *const c_void,
+            size_of::<WTA_OPTIONS>() as u32,
+        );
+    }
+}
+
+/// The caption of `hwnd` in the look of `theme`, its title shown (the full-text window; design
+/// `2026-12-06-relay-full-command-design.md` §5.2): dark in the dark look, the window's background color (Windows 11),
+/// round corners. Failures are ignored.
+pub fn caption(hwnd: HWND, theme: Theme) {
+    let dark = BOOL::from(theme == Theme::Dark);
+    let caption = colorref(theme::palette(theme).background);
+    let corners = DWMWCP_ROUND;
     // SAFETY: each value lives across its call, with its size.
     unsafe {
         let _ = DwmSetWindowAttribute(
@@ -70,12 +86,6 @@ pub fn frame(hwnd: HWND, theme: Theme) {
             DWMWA_WINDOW_CORNER_PREFERENCE,
             &corners as *const _ as *const c_void,
             size_of_val(&corners) as u32,
-        );
-        let _ = SetWindowThemeAttribute(
-            hwnd,
-            WTA_NONCLIENT,
-            &options as *const WTA_OPTIONS as *const c_void,
-            size_of::<WTA_OPTIONS>() as u32,
         );
     }
 }

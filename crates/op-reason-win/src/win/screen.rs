@@ -4,10 +4,10 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-    MonitorFromRect, MonitorFromWindow,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -38,6 +38,13 @@ pub fn of_foreground() -> Screen {
         work: primary_work_area(),
         dpi: dpi_of(primary),
     })
+}
+
+/// The screen of a window (the nearest one when it is on none), else the primary screen.
+pub fn of_window(hwnd: HWND) -> Screen {
+    // SAFETY: a plain query; a stale handle gives the nearest monitor or none.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    of_monitor(monitor).unwrap_or_else(primary)
 }
 
 /// A monitor's work area and DPI, when it can be read.
