@@ -80,8 +80,8 @@ pub fn mask(args: &[String]) -> Vec<String> {
 /// The program's file name, then the arguments: as they are when they hold only `[A-Za-z0-9_./:=@%+,*?\\-]` (a
 /// Windows path stays as it was typed), otherwise in double quotes with `"` escaped as on a Windows command line;
 /// control characters (and U+2028, U+2029) as spaces, and the characters that change the direction of text or are not
-/// drawn as their code points, `<U+202E>` ([`crate::invisible::line`]): the window and the records show
-/// what the line holds, never a line that reads as another.
+/// drawn as their code points, `<U+202E>` ([`crate::invisible::line`]): the window, its full text and the records
+/// show what the line holds, never a line that reads as another.
 pub fn display(args: &[String]) -> String {
     let Some((program, rest)) = args.split_first() else {
         return String::new();
@@ -265,6 +265,17 @@ mod tests {
         assert_eq!(
             shown(&root, 1000),
             r#"bash -c "op read --session *** op://v/i/f > /tmp/x""#
+        );
+        // the line whole for the full text, masked the same, with the code point of a character that reverses text
+        assert_eq!(masked(&root), shown(&root, usize::MAX));
+        let rlo = '\u{202E}';
+        assert_eq!(
+            masked(&v(&[
+                "bash",
+                "-c",
+                &format!("op read --session s3cret && git push origin fix/{rlo}x"),
+            ])),
+            r#"bash -c "op read --session *** && git push origin fix/<U+202E>x""#
         );
         // Claude Code's Bash tool wraps the command in eval: the masked line keeps the wrapper as it was written
         let claude = v(&[

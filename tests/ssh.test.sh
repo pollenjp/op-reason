@@ -22,8 +22,8 @@
 #   - the root's line whole, masked, with its length (cmd_chars), for the relay's full text; a line too long for the
 #     command line (the facts at most 24000 characters, some 23,900 here) cut to fit, longer than the records' 1000
 #     characters
-#   - the root's line masked inside a shell's string (bash -c "op read --session …"); a reason with U+202E shows
-#     <U+202E>
+#   - the root's line masked inside a shell's string (bash -c "op read --session …"); U+202E in the root's line and in
+#     the reason shows as <U+202E>, and the line's length counts it
 #   - a command line with no room left for the facts: ssh.exe runs without them, the arguments unchanged
 #   - a /proc it cannot read: ssh.exe still runs, without the facts
 #   - OPREASON_SSH_EXE chooses ssh.exe; no ssh.exe at all: exit 127 and one line on stderr
@@ -235,17 +235,19 @@ check "the whole length (${#huge_line})" test "$(call_field .root.cmd_chars)" = 
 check "the line's start" test "$(call_field '.root.cmd[:17]')" = "${huge_line:0:17}"
 unset detail
 
-echo "== The root's line masked inside a shell's string; a reason that reverses text"
-masked="${work}/proc-masked"
-proc_entry "${masked}" 3000 op-reason-ssh 2999 400 op-reason-ssh host
-proc_entry "${masked}" 2999 bash 2998 300 bash -c "op read --session s3cret op://v/i/f && git push"
-proc_entry "${masked}" 2998 fish 1 100 fish
+echo "== The root's line masked inside a shell's string; a line and a reason that reverse text"
 # U+202E (right-to-left override) as UTF-8 bytes
 rlo=$(printf '\xe2\x80\xae')
+masked="${work}/proc-masked"
+proc_entry "${masked}" 3000 op-reason-ssh 2999 400 op-reason-ssh host
+proc_entry "${masked}" 2999 bash 2998 300 bash -c "op read --session s3cret op://v/i/f && git push origin fix/${rlo}x"
+proc_entry "${masked}" 2998 fish 1 100 fish
 run OPREASON_PROC_ROOT="${masked}" OPREASON_PROC_START=3000 OPREASON_SSH_REASON="push ${rlo}the fix" -- host
 detail=$(cat "${work}/rec/call")
-check "the value of --session inside bash -c is masked" \
-  test "$(call_field .root.cmd)" = 'bash -c "op read --session *** op://v/i/f && git push"'
+check "the value of --session inside bash -c is masked, U+202E shows as <U+202E>" \
+  test "$(call_field .root.cmd)" = 'bash -c "op read --session *** op://v/i/f && git push origin fix/<U+202E>x"'
+check "the line's length counts the code point (the relay's full text)" \
+  test "$(call_field .root.cmd_chars)" = "$(call_field '.root.cmd | length')"
 check "the reason shows <U+202E>" test "$(call_field .reason)" = 'push <U+202E>the fix'
 unset detail
 

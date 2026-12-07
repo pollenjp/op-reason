@@ -1467,6 +1467,99 @@ mod tests {
         assert_eq!(facts().shown(), facts(), "nothing to show: the same facts");
     }
 
+    /// The full text (design `2026-12-06-relay-full-command-design.md`) shows what the lines hold, as the box does: the
+    /// lines the relay makes show code points and mask the values inside a shell's string, and a line that came in with
+    /// the characters as they were (an older `op-reason-ssh`) shows their code points too, its counts with them.
+    #[test]
+    fn the_full_text_shows_code_points_and_masks_values_inside_a_shells_string() {
+        use op_reason_core::ssh::cmdline;
+        let rlo = '\u{202E}';
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let root = words(&[
+            "/bin/bash",
+            "-c",
+            &format!(
+                "op read --session s3cret op://v/i/f && git push origin fix/{rlo}gnp.exe {}",
+                "-v ".repeat(150)
+            ),
+        ]);
+        let client = words(&[
+            r"C:\Windows\System32\OpenSSH\ssh.exe",
+            "-T",
+            "git@github.com",
+            &format!("sh -c \"eval 'op read --session k3y'\" {}", "x".repeat(400)),
+        ]);
+        let f = with_lines(
+            Facts {
+                root: Some(Root {
+                    name: "bash".into(),
+                    pid: 9,
+                    cmd: String::new(),
+                    claude_powershell: false,
+                }),
+                ..bash_call()
+            },
+            Some(&cmdline::masked(&root)),
+            &cmdline::masked(&client),
+        );
+        for lang in [Lang::En, Lang::Ja] {
+            let texts: Vec<String> = view(&f, Phase::Ask, lang)
+                .wholes
+                .iter()
+                .map(Whole::text)
+                .collect();
+            assert_eq!(texts.len(), 2);
+            for t in &texts {
+                assert!(
+                    !t.contains("s3cret") && !t.contains("k3y") && !t.contains(rlo),
+                    "{t}"
+                );
+            }
+            assert!(
+                texts[0].contains(
+                    "op read --session *** op://v/i/f && git push origin fix/<U+202E>gnp.exe"
+                ),
+                "{}",
+                texts[0]
+            );
+            assert!(
+                texts[1].contains("eval 'op read --session ***'"),
+                "{}",
+                texts[1]
+            );
+        }
+        // lines that came in with the characters as they were: code points, the counts 7 longer for each
+        let sent = format!(
+            "bash -c \"git push origin fix/{rlo}x {}\"…",
+            "y".repeat(1_000)
+        );
+        let raw = format!("ssh.exe host \"echo {rlo}{}\"", "z".repeat(400));
+        let f = Facts {
+            root_line: Some(Line::sent(&sent, Some(5_000))),
+            command_line: Some(Line::whole(&raw)),
+            ..f
+        };
+        let v = view(&f, Phase::Ask, Lang::En);
+        let (r, c) = (&v.wholes[0], &v.wholes[1]);
+        assert!(
+            r.line.contains("fix/<U+202E>x") && !r.line.contains(rlo),
+            "{}",
+            r.line
+        );
+        assert_eq!(r.count, "5,007 chars");
+        let held = sent.chars().count() - 1 + 7;
+        assert_eq!(
+            r.header,
+            format!("The first {} of 5,007 chars", grouped(held))
+        );
+        assert!(
+            c.line.contains("echo <U+202E>zzz") && !c.line.contains(rlo),
+            "{}",
+            c.line
+        );
+        assert_eq!(c.count, format!("{} chars", raw.chars().count() + 7));
+    }
+
     fn pid(name: &str, pid: u32) -> TreeProc {
         TreeProc {
             name: name.into(),

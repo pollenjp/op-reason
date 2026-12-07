@@ -1423,8 +1423,9 @@ fn an_ssh_exe_connection_without_session_bind_asks_for_every_signature() {
 
 /// The full text of a long command line (design `docs/superpowers/specs/2026-12-06-relay-full-command-design.md`): the
 /// window's row under the ssh command holds a button, found by clicking down the column where the rows' buttons are; it
-/// opens the full-text window, owned by the approval window and not in front, its text the whole command line, masked.
-/// Deny closes both; the record keeps its 1000 characters.
+/// opens the full-text window, owned by the approval window and not in front, its text the whole command line, masked
+/// (inside the remote command's shell string too) and with the code point of a character that reverses text. Deny
+/// closes both; the record keeps its 1000 characters.
 #[test]
 fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     use op_reason_core::ssh::cmdline;
@@ -1445,7 +1446,10 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
         "SetEnv=TOKEN=s3cret",
         "-T",
         "git@github.com",
-        &format!("echo {}", "x".repeat(1_500)),
+        &format!(
+            "sh -c \"op read --session s4cret op://v/i/f\" && echo fix/\u{202E}gnp {}",
+            "x".repeat(1_500)
+        ),
     ]
     .iter()
     .map(|a| a.to_string())
@@ -1465,6 +1469,10 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     line.extend(args.iter().cloned());
     let want = cmdline::masked(&line);
     assert!(want.contains("SetEnv=*** -T git@github.com"), "{want}");
+    assert!(
+        want.contains(r#"\"op read --session *** op://v/i/f\" && echo fix/<U+202E>gnp"#),
+        "{want}"
+    );
     assert!(
         wait_until(Duration::from_secs(15), || screen::titled(ASK).is_some()),
         "the window asks (now: {:?})",
@@ -1492,7 +1500,11 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
         "it opened without taking the focus"
     );
     assert_eq!(full, want, "the whole line, masked");
-    assert!(!full.contains("s3cret"));
+    assert!(!full.contains("s3cret") && !full.contains("s4cret"));
+    assert!(
+        !full.contains('\u{202E}'),
+        "the code point, not the character"
+    );
     screen::click_button(h, false);
     let out = client.wait_with_output().unwrap();
     assert_eq!(text(&out), "list 12\nbind 5\nsign 5\n", "{out:?}");
