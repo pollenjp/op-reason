@@ -31,7 +31,9 @@ use super::ask::{self, Outcome, Shown, Ticket};
 use super::{Shared, peer, pipe};
 use crate::look;
 use crate::relay_opts::Mode;
-use crate::relay_ui::{self, Caller, Facts, Forwarded, Request, Root, Tree, TreeProc, Unknown};
+use crate::relay_ui::{
+    self, COMMAND_SHOWN, Caller, Facts, Forwarded, Line, Request, Root, Tree, TreeProc, Unknown,
+};
 use crate::win::{procs, toast, window};
 
 /// How long 1Password may take before the window without buttons comes (§5.5).
@@ -152,6 +154,10 @@ struct Who {
     client_id: Option<ProcId>,
     /// The processes of the call besides its root, for the window's tree (with a root).
     tree: Option<Tree>,
+    /// The root's and the client's command lines in full, for the window's full text (design
+    /// `2026-12-06-relay-full-command-design.md` §4).
+    root_line: Option<Line>,
+    command_line: Option<Line>,
 }
 
 struct Conn<'a> {
@@ -405,6 +411,12 @@ impl<'a> Conn<'a> {
             single,
             tree: if is_forwarded { None } else { who.tree.clone() },
             per_ssh: false,
+            root_line: if is_forwarded {
+                None
+            } else {
+                who.root_line.clone()
+            },
+            command_line: who.command_line.clone(),
         }
     }
 
@@ -765,6 +777,8 @@ fn unknown(why: Unknown) -> Who {
         is_ssh: false,
         client_id: None,
         tree: None,
+        root_line: None,
+        command_line: None,
     }
 }
 
@@ -833,12 +847,14 @@ fn identify(pid: Option<u32>) -> Who {
         nodes[1].name = "wsl.exe".to_owned();
     }
     let client_args = &nodes[0].args;
+    // the client's line masked whole: the record keeps 1000 characters of it, the window shows 300 and holds it in full
+    let client_line = cmdline::masked(client_args);
     let client = ClientRec {
         pid,
         exe: procs::image_path(pid).unwrap_or_else(|| first.name.clone()),
-        cmd: cmdline::shown(client_args, call::CMD_MAX),
+        cmd: args::clip(&client_line, call::CMD_MAX, "…"),
     };
-    let command = cmdline::shown(client_args, 300);
+    let command = args::clip(&client_line, COMMAND_SHOWN, "…");
     let destination = first
         .name
         .eq_ignore_ascii_case("ssh.exe")
@@ -849,6 +865,7 @@ fn identify(pid: Option<u32>) -> Who {
     let base = Who {
         client,
         command,
+        command_line: (!client_args.is_empty()).then(|| Line::whole(&client_line)),
         destination,
         is_ssh: first.name.eq_ignore_ascii_case("ssh.exe"),
         client_id: (first.start != 0).then(|| ProcId {
@@ -874,6 +891,7 @@ fn identify(pid: Option<u32>) -> Who {
     let Some(root) = chain.get(found.root) else {
         return base;
     };
+    let root_line = cmdline::masked(&nodes[found.root].args);
     let proc_rec = |i: usize| {
         chain.get(i).map(|l| ProcRec {
             pid: l.pid,
@@ -973,9 +991,10 @@ fn identify(pid: Option<u32>) -> Who {
         root_shown: Some(Root {
             name: root.name.clone(),
             pid: root.pid,
-            cmd: cmdline::shown(&nodes[found.root].args, call::CMD_MAX),
+            cmd: args::clip(&root_line, call::CMD_MAX, "…"),
             claude_powershell,
         }),
+        root_line: Some(Line::whole(&root_line)),
         root_rec: proc_rec(found.root),
         shell_rec: found.shell.and_then(proc_rec),
         distro: None,
@@ -1052,6 +1071,8 @@ fn from_wsl(base: Who, c: call::WslCall, client: TreeProc) -> Who {
             // a WSL call's root is on Linux
             claude_powershell: false,
         }),
+        // masked on Linux, whole as far as the call held it (design `2026-12-06-relay-full-command-design.md` §4.3)
+        root_line: Some(Line::sent(&c.root.cmd, c.root.cmd_chars)),
         root_rec: Some(rec_of(&c.root)),
         shell_rec: c.shell.as_ref().map(rec_of),
         distro: Some(c.distro.clone()),

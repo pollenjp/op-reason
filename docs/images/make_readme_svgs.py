@@ -412,10 +412,11 @@ def sources() -> dict:
         "let chip_w = (2.0 * CHIP_PAD + mark + w).min(width);",
         "y = yy - CHIP_GAP + SECTION_GAP;",
         # the relay's process tree under its label (Builder::tree): the rows, the elbows, the box and the small lines
-        # under their rows, the frames
+        # under their rows, the frames. The rows under a command the window shows in part (wholes) do not come in the
+        # animations: their commands are short.
         "let label = tree.map_or(&v.code_label, |t| &t.label);",
         "let (_, _, h) = b.label(&fonts.f10, label, (x0, y), width, Ink::Secondary)?;",
-        "if let Some(tree) = tree { y += h + 6.0; (y, code_h) = b.tree(tree, y, fit)?;",
+        "if let Some(tree) = tree { y += h + 6.0; (y, code_h) = b.tree(tree, &v.wholes, y, fit)?;",
         "FactKind::Mono if tree.is_some() => {}",
         "let name_fmt = |solid: bool| if solid { &fonts.f10b } else { &fonts.f10 };",
         "name_w.push(fonts.text(name_fmt(f.solid), &f.label, NO_WRAP)?.1);",

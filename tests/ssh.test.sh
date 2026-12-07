@@ -17,6 +17,8 @@
 #   - OPREASON_SSH_CALL from a fake /proc (OPREASON_PROC_ROOT, OPREASON_PROC_START): the rule, the root and the shell
 #     with their PIDs and start times, the caller (a person, or Claude Code with its PID and session), herdr's workspace
 #     label and pane, the repository and branch, the distribution and the normalized reason; ASCII
+#   - the root's line whole, masked, with its length (cmd_chars), for the relay's full text; a line too long for the
+#     call (at most 32000 characters) cut to fit, longer than the records' 1000 characters
 #   - a /proc it cannot read: ssh.exe still runs, without OPREASON_SSH_CALL and with WSLENV as it was
 #   - OPREASON_SSH_EXE chooses ssh.exe; no ssh.exe at all: exit 127 and one line on stderr
 
@@ -85,6 +87,19 @@ proc_entry "${claude}" 1998 bash 1997 200 /bin/bash -c -l "eval 'git fetch'"
 proc_entry "${claude}" 1997 claude 1996 100 claude
 proc_entry "${claude}" 1996 fish 1 50 fish
 
+# Claude Code's long command (3000 characters after the assignment) and one too long for the call (39000)
+pad=$(printf 'x%.0s' $(seq 3000))
+long="${work}/proc-long"
+proc_entry "${long}" 3000 op-reason-ssh 2999 400 op-reason-ssh host
+proc_entry "${long}" 2999 bash 2998 200 /bin/bash -c "ssh host env API_TOKEN=s3cret deploy ${pad}"
+proc_entry "${long}" 2998 claude 1 100 claude
+huge_arg="ssh host ${pad}${pad}${pad}${pad}${pad}${pad}${pad}${pad}${pad}${pad}${pad}${pad}${pad}"
+huge_line="bash -c \"${huge_arg}\""
+huge="${work}/proc-huge"
+proc_entry "${huge}" 3000 op-reason-ssh 2999 400 op-reason-ssh host
+proc_entry "${huge}" 2999 bash 2998 200 /bin/bash -c "${huge_arg}"
+proc_entry "${huge}" 2998 claude 1 100 claude
+
 # run [env assignments...] -- <op-reason-ssh arguments...>: runs op-reason-ssh from the repository's subdirectory with
 # the fake ssh.exe first in PATH; stdin from ${work}/in, stdout to ${work}/stdout, stderr to ${work}/stderr; sets rc.
 run() {
@@ -111,6 +126,11 @@ call_field() {
 # is_json <file>: the file holds one JSON value
 is_json() {
   jq -e . "$1" >/dev/null
+}
+
+# not_in_call <text>: the call does not hold the text
+not_in_call() {
+  ! grep -qF -- "$1" "${work}/rec/call"
 }
 
 # ascii_only <file>: no byte outside the printable ASCII range
@@ -162,6 +182,24 @@ check "Claude Code with its PID and session" \
   test "$(call_field '"\(.caller.type) \(.caller.claude_pid) \(.session)"')" = 'claude 1997 sess-1'
 check "no reason given: empty" test "$(call_field .reason)" = ''
 check "WSLENV of a caller without one" test "$(cat "${work}/rec/wslenv")" = 'OPREASON_SSH_CALL'
+check "the root line's length" test "$(call_field .root.cmd_chars)" = "$(call_field '.root.cmd | length')"
+unset detail
+
+echo "== the root's long line, whole and masked, for the relay's full text"
+run OPREASON_PROC_ROOT="${long}" OPREASON_PROC_START=3000 -- host
+detail=$(head -c 300 "${work}/rec/call")
+want="bash -c \"ssh host env API_TOKEN=*** deploy ${pad}\""
+check "the whole line, masked" test "$(call_field .root.cmd)" = "${want}"
+check "its length (${#want})" test "$(call_field .root.cmd_chars)" = "${#want}"
+check "the value of the assignment is not in the call" not_in_call s3cret
+run OPREASON_PROC_ROOT="${huge}" OPREASON_PROC_START=3000 -- host
+detail=$(head -c 300 "${work}/rec/call")
+check "a line too long: the call still fits (at most 32000 characters)" \
+  test "$(wc -c <"${work}/rec/call")" -le 32000
+check "the line cut to fit, with …" test "$(call_field '.root.cmd | endswith("…")')" = true
+check "longer than the records' 1000 characters" test "$(call_field '.root.cmd | length')" -gt 1000
+check "the whole length (${#huge_line})" test "$(call_field .root.cmd_chars)" = "${#huge_line}"
+check "the line's start" test "$(call_field '.root.cmd[:17]')" = "${huge_line:0:17}"
 unset detail
 
 echo "== a /proc it cannot read"

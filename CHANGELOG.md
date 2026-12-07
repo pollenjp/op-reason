@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **The SSH relay's window says how long a command line it cuts is, and opens it in full.** It still shows at most 200
+  characters of the root's line in its box (the command a wrapper holds, from the record's first 1000) and 300 of the
+  ssh command, and cuts the box on a short screen. Under a line it shows in part, a row now gives the line's length
+  (`1,234 chars`, 「全 1,234 字」) and a button, **Show full text** (「全文を表示」), which opens the line in a window of its
+  own at the left of the approval window: read-only text that wraps and scrolls, to select and copy (Ctrl+A selects
+  all, Esc closes it), the command a wrapper holds first, then the root's whole line. It opens without taking the focus,
+  leaves the approval window and its buttons as they are, and closes with the answer or with the approval window; right
+  after it closes, the approval window's buttons take no press for 400 ms. Only the window that asks has the button:
+  while 1Password asks (after an answer, in show-only mode), the row gives the length alone. The relay holds each line, masked as before,
+  up to 32,000 characters; the records keep their 1000.
+- **`op-reason-ssh` sends a WSL root's command line whole** (masked) in `OPREASON_SSH_CALL`, with its length
+  (`cmd_chars`), so that the relay's window can count it and open it in full; it cut the line at 1000 characters before.
+  The variable may now hold 32,000 characters (was 8000) and stays at version 1: an older relay reads it as before, and
+  for a call of an older `op-reason-ssh` the window says "over 1,000 chars".
+
 ## 0.9.1 — 2026-12-04
 
 - **`op item edit` from WSL no longer fails after the approval with `invalid JSON provided`.** op reads an item

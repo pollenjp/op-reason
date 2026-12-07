@@ -386,6 +386,97 @@ mod screen {
         unsafe { GetForegroundWindow() }
     }
 
+    /// Clicks down a column of the window's client area with the real mouse, `from_right` DIPs inside its right edge,
+    /// every `step` DIPs from the top, until `done` holds (asked for up to 400 ms after each click), and no lower than
+    /// `above_bottom` DIPs above its bottom (clear of the answer buttons). Whether `done` came to hold. (The pointer's
+    /// shape cannot be read on the runner, which has no mouse: no scan for the hand.)
+    pub fn click_down_until(
+        h: HWND,
+        from_right: f32,
+        step: f32,
+        above_bottom: f32,
+        done: impl Fn() -> bool,
+    ) -> bool {
+        // SAFETY: Win32 calls with valid arguments; the window belongs to another process of this desktop.
+        let (x, mut y, end, step) = unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let k = GetDpiForWindow(h).max(96) as f32 / 96.0;
+            let step = (step * k).round().max(1.0) as i32;
+            (
+                rc.right - (from_right * k).round() as i32,
+                step,
+                rc.bottom - (above_bottom * k).round() as i32,
+                step,
+            )
+        };
+        while y < end {
+            let mut pt = POINT { x, y };
+            // SAFETY: a valid window handle and a point on the stack.
+            let _ = unsafe { ClientToScreen(h, &mut pt) };
+            click_at((pt.x, pt.y));
+            let t0 = std::time::Instant::now();
+            while t0.elapsed() < std::time::Duration::from_millis(400) {
+                if done() {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            y += step;
+        }
+        done()
+    }
+
+    /// Clicks a screen point with the real mouse.
+    pub fn click_at((x, y): (i32, i32)) {
+        // SAFETY: Win32 calls with valid arguments.
+        unsafe {
+            let _ = SetCursorPos(x, y);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            mouse_event(0x0002, 0, 0, 0, 0);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            mouse_event(0x0004, 0, 0, 0, 0);
+        }
+    }
+
+    /// The relay's full-text window (design `docs/superpowers/specs/2026-12-06-relay-full-command-design.md` §5), when it
+    /// is shown: it, its caption, its owner and its text.
+    pub fn full_text() -> Option<(HWND, String, HWND, String)> {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GW_OWNER, GetDlgItem, GetWindow, SendMessageW, WM_GETTEXT, WM_GETTEXTLENGTH,
+        };
+        // SAFETY: plain queries; WM_GETTEXT copies into a buffer of the length given, across processes.
+        unsafe {
+            let h = FindWindowW(w!("op-reason-full-text"), PCWSTR::null()).ok()?;
+            if !IsWindowVisible(h).as_bool() {
+                return None;
+            }
+            let mut buf = [0u16; 256];
+            let n = GetWindowTextW(h, &mut buf);
+            let caption = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+            let owner = GetWindow(h, GW_OWNER).unwrap_or_default();
+            let edit = GetDlgItem(Some(h), 2).ok()?;
+            let len = SendMessageW(edit, WM_GETTEXTLENGTH, None, None).0.max(0) as usize;
+            let mut text = vec![0u16; len + 1];
+            let got = SendMessageW(
+                edit,
+                WM_GETTEXT,
+                Some(WPARAM(text.len())),
+                Some(LPARAM(text.as_mut_ptr() as isize)),
+            )
+            .0
+            .max(0) as usize;
+            Some((
+                h,
+                caption,
+                owner,
+                String::from_utf16_lossy(&text[..got.min(len)]),
+            ))
+        }
+    }
+
     /// A window's class and title, for the messages of failed checks.
     pub fn describe(h: HWND) -> String {
         if h.is_invalid() {
@@ -1249,6 +1340,97 @@ fn an_ssh_exe_connection_without_session_bind_asks_for_every_signature() {
         "an older OpenSSH: every signature asks"
     );
     assert_ne!(rules[1], "unbound", "with session-bind, the call's rule");
+}
+
+/// The full text of a long command line (design `docs/superpowers/specs/2026-12-06-relay-full-command-design.md`): the
+/// window's row under the ssh command holds a button, found by clicking down the column where the rows' buttons are; it
+/// opens the full-text window, owned by the approval window and not in front, its text the whole command line, masked.
+/// Deny closes both; the record keeps its 1000 characters.
+#[test]
+fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
+    use op_reason_core::ssh::cmdline;
+    if !on_ci() {
+        eprintln!("skipped: it clicks with the real mouse (set CI=1 to run it)");
+        return;
+    }
+    let _g = serial();
+    let sb = Sandbox::new("full-text");
+    let _agent = sb.agent();
+    let _relay = sb.relay(&[], &[]);
+    let dir = sb.root.join("bin");
+    fs::create_dir_all(&dir).unwrap();
+    let ssh = dir.join("ssh.exe");
+    fs::copy(fake_ssh(), &ssh).unwrap();
+    let args: Vec<String> = [
+        "-o",
+        "SetEnv=TOKEN=s3cret",
+        "-T",
+        "git@github.com",
+        &format!("echo {}", "x".repeat(1_500)),
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    let client = Command::new(&ssh)
+        .args(&args)
+        .env("FAKE_SSH_PIPE", sb.pipe())
+        .env("FAKE_SSH_STEPS", "list bind sign")
+        .env("OPREASON_SSH_REASON", "full text check")
+        .env_remove("OPREASON_SSH_CALL")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = vec![ssh.display().to_string()];
+    line.extend(args.iter().cloned());
+    let want = cmdline::masked(&line);
+    assert!(want.contains("SetEnv=*** -T git@github.com"), "{want}");
+    assert!(
+        wait_until(Duration::from_secs(15), || screen::titled(ASK).is_some()),
+        "the window asks (now: {:?})",
+        screen::window().map(|w| w.1)
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let h = screen::titled(ASK).expect("the window");
+    // the rows' buttons end 14 DIPs (the tree's boxes) or 0 inside the text area, whose right edge is 14 DIPs inside the
+    // client area: clicks down that column (a click elsewhere in the window does nothing), past the root's row if it has
+    // one, until the ssh command's full text shows; never as low as the answer buttons (41 DIPs above the bottom). The
+    // language switch below the rows is reached only when the ssh command's row is missing, and the test fails then
+    let opened = screen::click_down_until(h, 48.0, 10.0, 60.0, || {
+        screen::full_text().is_some_and(|f| f.1 == "ssh command in full")
+    });
+    let (popup, _, owner, full) = screen::full_text().filter(|_| opened).unwrap_or_else(|| {
+        panic!(
+            "the full text of the ssh command (now {:?})",
+            screen::full_text().map(|f| (f.1, f.3.chars().count()))
+        )
+    });
+    assert_eq!(owner, h, "the approval window owns it");
+    assert_ne!(
+        screen::foreground(),
+        popup,
+        "it opened without taking the focus"
+    );
+    assert_eq!(full, want, "the whole line, masked");
+    assert!(!full.contains("s3cret"));
+    screen::click_button(h, false);
+    let out = client.wait_with_output().unwrap();
+    assert_eq!(text(&out), "list 12\nbind 5\nsign 5\n", "{out:?}");
+    assert!(
+        wait_until(Duration::from_secs(5), || screen::full_text().is_none()),
+        "Deny closed the full-text window"
+    );
+    let signs = sb.signs();
+    let s = signs.first().expect("a record");
+    assert_eq!(s["result"], "denied", "{s}");
+    let recorded = s["client"]["cmd"].as_str().unwrap_or("");
+    assert_eq!(
+        recorded.chars().count(),
+        1001,
+        "the record keeps 1000 characters and …: {recorded}"
+    );
+    assert!(want.starts_with(recorded.trim_end_matches('…')));
 }
 
 /// PowerShell for the launcher of Claude Code's PowerShell tool: `pwsh.exe` on `PATH` (PowerShell 7), else Windows

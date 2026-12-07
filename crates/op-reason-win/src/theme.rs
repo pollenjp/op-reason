@@ -241,6 +241,13 @@ pub const TEXT_PAIRS: &[(&str, Pair)] = &[
     ("the pointer's line", |p| (p.secondary, p.surface)),
     ("the pointer's seconds", |p| (p.caution, p.surface)),
     ("the pill of the tree's root", |p| (p.claude, p.surface)),
+    // a command line shown in part (design `2026-12-06-relay-full-command-design.md` §3.2, §5.1)
+    ("the count of a cut line", |p| (p.tertiary, p.background)),
+    ("the full-text button's label", |p| (p.accent, p.surface)),
+    ("the full text", |p| (p.code_text, p.code_bg)),
+    ("the line above the full text", |p| {
+        (p.secondary, p.background)
+    }),
 ];
 
 #[cfg(test)]

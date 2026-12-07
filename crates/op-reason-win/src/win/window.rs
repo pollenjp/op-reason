@@ -93,7 +93,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
-use crate::look::{self, ChipKind, FactKind, Icon, Reason, RowTone, Sketch, Tone, Word};
+use super::whole;
+use crate::look::{self, ChipKind, FactKind, Icon, Reason, RowTone, Sketch, Tone, Under, Word};
 use crate::theme::{self, Palette, Rgb, Theme};
 use crate::ui::{self, Both, Button, Rect, Texts};
 
@@ -166,8 +167,15 @@ const BUTTON_PAD_X: f32 = 14.0;
 const BUTTON_MIN_W: f32 = 96.0;
 const BUTTON_RADIUS: f32 = 6.0;
 /// Buttons take no press until this long after they appear: a click meant for the window underneath, at the moment this
-/// one comes up on top, must not answer it.
+/// one comes up on top, must not answer it. Again after the full-text window closes: a double click on its close button
+/// must not answer either (design `2026-12-06-relay-full-command-design.md` §5.4).
 const BUTTON_ARMING: Duration = Duration::from_millis(400);
+// The row under a command line shown in part (design `2026-12-06-relay-full-command-design.md` §3.2): the gap above it,
+// the height of its button, the room around the button's label, and the gap between the count and the button.
+const WHOLE_TOP: f32 = 4.0;
+const WHOLE_H: f32 = 18.0;
+const WHOLE_PAD_X: f32 = 8.0;
+const WHOLE_GAP: f32 = 8.0;
 
 const CLASS_NAME: PCWSTR = w!("op-reason-approval");
 /// The timer of [`Window::watch`].
@@ -441,6 +449,14 @@ struct ButtonAt {
     label: Label,
 }
 
+/// The button of a row under a command line shown in part (its count is a label of the layout): it opens the full text
+/// of the view's `wholes[index]` (design `2026-12-06-relay-full-command-design.md` §3.2).
+struct WholeAt {
+    index: usize,
+    rect: Rect,
+    label: Label,
+}
+
 /// The countdown laid out: its bar, and where the line of the seconds left goes (redrawn each second).
 struct CountdownAt {
     bar: Rect,
@@ -459,6 +475,8 @@ struct Layout {
     labels: Vec<Label>,
     pill: Option<Pill>,
     buttons: Vec<ButtonAt>,
+    /// The buttons of the rows under the commands shown in part.
+    wholes: Vec<WholeAt>,
     countdown: Option<CountdownAt>,
     /// The client area's height (DIPs).
     height: f32,
@@ -506,12 +524,14 @@ impl Fit {
     }
 }
 
-/// What the left button went down on: a language of the switch, a link (its label), or a button.
+/// What the left button went down on: a language of the switch, a link (its label), a button, or the button of a row
+/// under a command shown in part.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
     Switch(Lang),
     Link(usize),
     Button(usize),
+    Whole(usize),
 }
 
 /// The text formats, kept to lay the window out again (another language, the orange line).
@@ -612,6 +632,7 @@ struct Builder<'a> {
     f: &'a Fonts,
     parts: Vec<Part>,
     labels: Vec<Label>,
+    wholes: Vec<WholeAt>,
     /// The text area: from `PAD_LEFT`, this wide.
     width: f32,
 }
@@ -733,11 +754,55 @@ impl Builder<'_> {
         Ok((box_h, code_h))
     }
 
+    /// The row under a command line shown in part, from `y`, ending at `right`: the count, then the button that opens the
+    /// full text of the view's `wholes[index]` (design `2026-12-06-relay-full-command-design.md` §3.2); the count alone in
+    /// a window that has its answer. Returns its height.
+    fn whole_row(&mut self, index: usize, w: &look::Whole, right: f32, y: f32) -> Result<f32> {
+        let fonts = self.f;
+        let top = y + WHOLE_TOP;
+        let mut end = right;
+        if let Some(button) = &w.button {
+            let (layout, label_w, label_h) = fonts.text(&fonts.f10b, button, NO_WRAP)?;
+            let r = rect(
+                right - label_w - 2.0 * WHOLE_PAD_X,
+                top,
+                label_w + 2.0 * WHOLE_PAD_X,
+                WHOLE_H,
+            );
+            end = r.left - WHOLE_GAP;
+            self.wholes.push(WholeAt {
+                index,
+                rect: r,
+                label: Label {
+                    layout,
+                    x: r.left + WHOLE_PAD_X,
+                    y: top + (WHOLE_H - label_h) / 2.0,
+                    h: label_h,
+                    ink: Ink::Accent,
+                    tints: Vec::new(),
+                    link: None,
+                    clip: None,
+                },
+            });
+        }
+        let (i, count_w, count_h) =
+            self.label(&fonts.f10, &w.count, (0.0, 0.0), NO_WRAP, Ink::Tertiary)?;
+        self.labels[i].x = end - count_w;
+        self.labels[i].y = top + (WHOLE_H - count_h) / 2.0;
+        Ok(WHOLE_TOP + WHOLE_H)
+    }
+
     /// The relay's process tree from `y` (design `2026-11-27-relay-process-tree-design.md` §3): a row per process, each
     /// child indented under its parent with an elbow, its box (with the rest of the root's line under it) under its row,
-    /// the small line, and the frames around the rows they cover, in the gaps. Returns where it ends and the command's
-    /// height.
-    fn tree(&mut self, tree: &look::Tree, mut y: f32, fit: Fit) -> Result<(f32, f32)> {
+    /// the small line, and the frames around the rows they cover, in the gaps; under the box and the small line, the rows
+    /// of `wholes` that the window draws ([`shown_wholes`]). Returns where it ends and the command's height.
+    fn tree(
+        &mut self,
+        tree: &look::Tree,
+        wholes: &[look::Whole],
+        mut y: f32,
+        fit: Fit,
+    ) -> Result<(f32, f32)> {
         /// A part of a row: a text, or a text in a pill (the root's kind, or its mark).
         enum Piece {
             Text(IDWriteTextLayout, f32, f32, Ink),
@@ -752,6 +817,7 @@ impl Builder<'_> {
             name_w.push(fonts.text(name_fmt(f.solid), &f.label, NO_WRAP)?.1);
         }
         let mut code_h = 0.0;
+        let (under_box, under_small) = shown_wholes(wholes, fit);
         let (mut tops, mut mids, mut ends) = (Vec::new(), Vec::new(), Vec::new());
         for (i, row) in tree.rows.iter().enumerate() {
             let rx = x0 + TREE_INDENT * row.depth as f32;
@@ -889,9 +955,18 @@ impl Builder<'_> {
                 }
                 y += 4.0;
             }
+            // the row of the box's line, at the end of the box (inside the frames)
+            if i == tree.boxed
+                && let Some(k) = under_box
+            {
+                y += self.whole_row(k, &wholes[k], right - TREE_INSET, y - WHOLE_TOP)?;
+            }
             if let Some((_, line)) = tree.small.as_ref().filter(|(k, _)| *k == i) {
                 let (_, _, h) = self.label(&fonts.m10, line, (tx, y), inner, Ink::Tertiary)?;
                 y += h + 4.0;
+                if let Some(k) = under_small {
+                    y += self.whole_row(k, &wholes[k], right - TREE_INSET, y - WHOLE_TOP)?;
+                }
             }
             tops.push(top);
             mids.push(mid);
@@ -1224,6 +1299,17 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     }
 }
 
+/// The rows of `wholes` that a layout at `fit` draws: under the box, the box's line when the window shows it in part or
+/// cuts the box; under the ssh command's small line, its line when the window shows it in part (design
+/// `2026-12-06-relay-full-command-design.md` §3.2).
+fn shown_wholes(wholes: &[look::Whole], fit: Fit) -> (Option<usize>, Option<usize>) {
+    let under_box = wholes
+        .iter()
+        .position(|w| w.under == Under::Box && (w.cut || matches!(fit, Fit::CutCode(_))));
+    let under_small = wholes.iter().position(|w| w.under == Under::Small && w.cut);
+    (under_box, under_small)
+}
+
 /// Lays `text` out in `lang`, `width` wide; the orange line counts only with `others`. A layout taller than `max_h`
 /// gives up what design §4.13 says, in turn.
 fn lay_out(
@@ -1242,7 +1328,12 @@ fn lay_out(
         layout = build(fonts, text, lang, width, others, fit)?;
     }
     if layout.height > max_h {
-        let keep = (layout.code_h - (layout.height - max_h)).max(2.0 * CODE_SIZE * 1.4);
+        // a cut box gets the row of its line (design `2026-12-06-relay-full-command-design.md` §3.2): counted in first
+        let row = match shown_wholes(&text.view.wholes, Fit::CutCode(0.0)) {
+            (Some(k), _) if !text.view.wholes[k].cut => WHOLE_TOP + WHOLE_H,
+            _ => 0.0,
+        };
+        let keep = (layout.code_h - (layout.height + row - max_h)).max(2.0 * CODE_SIZE * 1.4);
         if keep < layout.code_h {
             layout = build(fonts, text, lang, width, others, Fit::CutCode(keep))?;
         }
@@ -1264,6 +1355,7 @@ fn build(
         f: fonts,
         parts: Vec::new(),
         labels: Vec::new(),
+        wholes: Vec::new(),
         width,
     };
     let x0 = PAD_LEFT;
@@ -1403,9 +1495,10 @@ fn build(
     let label = tree.map_or(&v.code_label, |t| &t.label);
     let (_, _, h) = b.label(&fonts.f10, label, (x0, y), width, Ink::Secondary)?;
     let code_h;
+    let (under_box, under_small) = shown_wholes(&v.wholes, fit);
     if let Some(tree) = tree {
         y += h + 6.0;
-        (y, code_h) = b.tree(tree, y, fit)?;
+        (y, code_h) = b.tree(tree, &v.wholes, y, fit)?;
     } else {
         y += h + 4.0;
         let (box_h, h) = b.code_box(&v.code, (x0, y), width, fit)?;
@@ -1415,6 +1508,9 @@ fn build(
             y += 4.0;
             let (_, _, h) = b.label(&fonts.m10, note, (x0, y), width, Ink::Tertiary)?;
             y += h;
+        }
+        if let Some(k) = under_box {
+            y += b.whole_row(k, &v.wholes[k], right, y)?;
         }
     }
 
@@ -1492,6 +1588,9 @@ fn build(
                 FactKind::Mono => {
                     let (_, _, h) = b.label(&fonts.m10, &fact.text, at, w, Ink::Tertiary)?;
                     y += h + 2.0;
+                    if let Some(k) = under_small {
+                        y += b.whole_row(k, &v.wholes[k], right, y - 2.0)? + 2.0;
+                    }
                 }
             }
         }
@@ -1666,6 +1765,7 @@ fn build(
         labels: b.labels,
         pill,
         buttons,
+        wholes: b.wholes,
         countdown,
         height: y,
         code_h,
@@ -1737,6 +1837,9 @@ struct State {
     /// Lit up since then ([`Window::set_alert`]), pulsing when Windows' animation effects are on.
     alert: Option<Instant>,
     pulse: bool,
+    /// The full-text window, while it is open, and the row of the view whose line it shows (design
+    /// `2026-12-06-relay-full-command-design.md` §5).
+    whole: Option<(HWND, usize)>,
 }
 
 impl State {
@@ -1776,6 +1879,13 @@ impl State {
                     .iter()
                     .position(|b| b.rect.contains(x, y))
                     .map(Target::Button)
+            })
+            .or_else(|| {
+                self.layout
+                    .wholes
+                    .iter()
+                    .position(|w| w.rect.contains(x, y))
+                    .map(Target::Whole)
             })
     }
 
@@ -1961,6 +2071,10 @@ impl State {
             Some(Target::Button(i)) => Some(i),
             _ => None,
         };
+        let pressed_whole = match self.pressed {
+            Some(Target::Whole(i)) => Some(i),
+            _ => None,
+        };
         let options = if self.color_fonts {
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT
         } else {
@@ -2100,6 +2214,22 @@ impl State {
                     );
                 }
                 text(&b.label);
+            }
+            // the buttons of the rows under the commands shown in part: outlined pills, a wider border while pressed
+            for (i, w) in self.layout.wholes.iter().enumerate() {
+                t.FillRoundedRectangle(&rounded(w.rect, WHOLE_H / 2.0), brush(Ink::Surface));
+                let (by, width) = if pressed_whole == Some(i) {
+                    (1.0, 2.0)
+                } else {
+                    (0.5, 1.0)
+                };
+                t.DrawRoundedRectangle(
+                    &rounded(inset(w.rect, by), WHOLE_H / 2.0 - by),
+                    brush(Ink::Accent),
+                    width,
+                    None,
+                );
+                text(&w.label);
             }
             if let Some(lit) = &alert {
                 t.DrawRoundedRectangle(
@@ -2356,6 +2486,7 @@ impl Window {
                 countdown_text: None,
                 alert: None,
                 pulse: false,
+                whole: None,
             }));
             let (w, h) = match outer_size((*state).layout.height, dpi) {
                 Ok(s) => s,
@@ -2752,6 +2883,19 @@ unsafe fn choose(hwnd: HWND, ptr: *mut State, lang: Lang) {
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
+    // the full-text window follows the language (design `2026-12-06-relay-full-command-design.md` §5.2)
+    // SAFETY: (caller) a valid state; the reference ends before the Win32 calls.
+    let update = unsafe {
+        let st = &*ptr;
+        st.whole.and_then(|(h, index)| {
+            let w = st.texts.get(lang).view.wholes.get(index)?;
+            Some((h, whole::Content::of(w)))
+        })
+    };
+    if let Some((h, content)) = update {
+        // the same line in the other language: the reader keeps their place
+        whole::set(h, &content, true);
+    }
     // The callback is taken out of the state while it runs, so that no reference into the state is held then.
     // SAFETY: (caller) the state stays valid until the window is dropped, which cannot happen during this message.
     let callback = unsafe { (*ptr).on_choose.take() };
@@ -2760,6 +2904,48 @@ unsafe fn choose(hwnd: HWND, ptr: *mut State, lang: Lang) {
         // SAFETY: as above.
         unsafe { (*ptr).on_choose = Some(tell) };
     }
+}
+
+/// Opens the full text of the row `i` in the full-text window, or puts it there when that window is open. The text is
+/// built here, when the row's button was pressed (design `2026-12-06-relay-full-command-design.md` §5). Nothing here
+/// activates either window.
+///
+/// # Safety
+///
+/// `ptr` is the window's state, and no reference into it is held by the caller: the calls below send messages.
+unsafe fn open_whole(hwnd: HWND, ptr: *mut State, i: usize) {
+    // SAFETY: (caller) a valid state; the reference ends before the Win32 calls.
+    let picked = unsafe {
+        let st = &*ptr;
+        // the question has its answer (a click on a row in the same batch of messages as the answer's): nothing opens
+        if st.answer.is_some() {
+            return;
+        }
+        st.layout.wholes.get(i).and_then(|at| {
+            let w = st.texts.get(st.lang).view.wholes.get(at.index)?;
+            Some((
+                at.index,
+                whole::Content::of(w),
+                st.theme,
+                mono_family(&st.fonts.dw),
+                st.whole.map(|(h, _)| h),
+            ))
+        })
+    };
+    let Some((index, content, theme, mono, open)) = picked else {
+        return;
+    };
+    // SAFETY: a plain query; a stale handle answers false.
+    let open = open.filter(|&h| unsafe { IsWindow(Some(h)) }.as_bool());
+    let shown = match open {
+        Some(h) => {
+            whole::set(h, &content, false);
+            Some(h)
+        }
+        None => whole::open(hwnd, &content, theme, mono),
+    };
+    // SAFETY: (caller) as above.
+    unsafe { (*ptr).whole = shown.map(|h| (h, index)) };
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -2854,10 +3040,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     let st = &mut *ptr;
                     let (x, y) = dip_point(lparam, st.dpi);
                     let target = st.target(x, y);
-                    let early = matches!(target, Some(Target::Button(_)))
+                    let early = matches!(target, Some(Target::Button(_) | Target::Whole(_)))
                         && st.buttons_since.elapsed() < BUTTON_ARMING;
                     st.pressed = if early { None } else { target };
-                    matches!(st.pressed, Some(Target::Button(_)))
+                    matches!(st.pressed, Some(Target::Button(_) | Target::Whole(_)))
                 };
                 if on_button {
                     // the release comes here even outside the window, so that only a press and a release on the
@@ -2870,7 +3056,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_CAPTURECHANGED => {
                 let was_button = {
                     let st = &mut *ptr;
-                    let was = matches!(st.pressed, Some(Target::Button(_)));
+                    let was = matches!(st.pressed, Some(Target::Button(_) | Target::Whole(_)));
                     if was {
                         st.pressed = None;
                     }
@@ -2888,7 +3074,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     let pressed = st.pressed.take();
                     (
                         st.target(x, y).filter(|t| pressed == Some(*t)),
-                        matches!(pressed, Some(Target::Button(_))),
+                        matches!(pressed, Some(Target::Button(_) | Target::Whole(_))),
                     )
                 };
                 if was_button {
@@ -2906,13 +3092,32 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     }
                     Some(Target::Button(i)) => {
-                        let st = &mut *ptr;
-                        if st.answer.is_none() {
-                            st.answer = st.layout.buttons.get(i).map(|b| b.button);
+                        // the answer; the full-text window goes with the question: after a click that allows,
+                        // 1Password's prompt comes (design `2026-12-06-relay-full-command-design.md` §5.3)
+                        let popup = {
+                            let st = &mut *ptr;
+                            if st.answer.is_none() {
+                                st.answer = st.layout.buttons.get(i).map(|b| b.button);
+                            }
+                            st.whole.take()
+                        };
+                        if let Some((h, _)) = popup {
+                            whole::close(h);
                         }
                     }
+                    Some(Target::Whole(i)) => open_whole(hwnd, ptr, i),
                     None => {}
                 }
+                LRESULT(0)
+            }
+            // the full-text window closed: forgotten, and the buttons take no press for a moment, so that a double
+            // click on its close button does not answer (design `2026-12-06-relay-full-command-design.md` §5.4)
+            whole::CLOSED => {
+                let st = &mut *ptr;
+                if st.whole.is_some_and(|(h, _)| h.0 as isize == lparam.0) {
+                    st.whole = None;
+                }
+                st.buttons_since = Instant::now();
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == WATCH_TIMER => {
@@ -2953,5 +3158,369 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
+    }
+}
+
+/// The rows under the commands shown in part and the full-text window, in this process on the desktop (design
+/// `2026-12-06-relay-full-command-design.md` §9): Windows only, like this module.
+#[cfg(test)]
+mod tests {
+    use op_reason_core::args;
+    use op_reason_core::ssh::call::CMD_MAX;
+    use op_reason_core::ssh::wire::Purpose;
+    use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory};
+    use windows::Win32::UI::Controls::EM_GETSEL;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, VK_ESCAPE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_OWNER, GetDlgItem, GetWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        WM_CHAR, WM_KEYDOWN,
+    };
+
+    use super::*;
+    use crate::relay_opts::Mode;
+    use crate::relay_ui::{
+        self, COMMAND_SHOWN, Caller, Facts, Line, Phase, Request, Root, Tree, TreeProc,
+    };
+
+    /// A call of Claude Code's Bash tool: its root's line a wrapper around a command with `verbose` words `-v`, its ssh
+    /// command with `options` options.
+    fn facts(verbose: usize, options: usize) -> Facts {
+        let root = format!(
+            r#"bash -c "source /home/u/.claude/shell-snapshots/snapshot-bash-1-x.sh 2>/dev/null || true && eval 'ssh host sudo tee /etc/app.env {}' && pwd -P >| /tmp/claude-1-cwd""#,
+            "-v ".repeat(verbose)
+        );
+        let command = format!(
+            "ssh.exe -T git@github.com {}",
+            "-o SendEnv=*** ".repeat(options)
+        );
+        let proc = |name: &str, pid: u32| TreeProc {
+            name: name.into(),
+            pid: Some(pid),
+        };
+        Facts {
+            time: "2026-12-06 09:00:00".into(),
+            mode: Mode::PerCall,
+            caller: Caller::Claude { pid: Some(4242) },
+            root: Some(Root {
+                name: "bash.exe".into(),
+                pid: 31337,
+                cmd: args::clip(&root, CMD_MAX, "…"),
+                claude_powershell: false,
+            }),
+            herdr: None,
+            distro: None,
+            place: None,
+            reason: "write the runner's settings".into(),
+            command: args::clip(&command, COMMAND_SHOWN, "…"),
+            destination: Some("host".into()),
+            host_key: None,
+            forwarded: None,
+            request: Request::Sign {
+                purpose: Purpose::UserAuth { user: "git".into() },
+                comment: None,
+                fingerprint: "SHA256:k".into(),
+            },
+            limit_minutes: 60,
+            waiting: 0,
+            terminal: false,
+            single: false,
+            tree: Some(Tree {
+                head: Some(proc("claude.exe", 4242)),
+                between: vec![proc("git.exe", 31400)],
+                unseen: false,
+                client: Some(proc("ssh.exe", 31500)),
+            }),
+            per_ssh: false,
+            root_line: Some(Line::whole(&root)),
+            command_line: Some(Line::whole(&command)),
+        }
+    }
+
+    fn pump_for(d: Duration) {
+        let t0 = Instant::now();
+        while t0.elapsed() < d {
+            pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The approval window of `f` that asks, shown and drawn, its buttons armed.
+    fn window(f: &Facts) -> Window {
+        window_in(f, Phase::Ask)
+    }
+
+    /// The approval window of `f` in `phase`, shown and drawn, its buttons armed.
+    fn window_in(f: &Facts, phase: Phase) -> Window {
+        let w = Window::create(&relay_ui::both(f, phase), Lang::En, false, Box::new(|_| {}))
+            .expect("the window");
+        w.draw_without_gpu();
+        w.show();
+        pump_for(BUTTON_ARMING + Duration::from_millis(150));
+        w
+    }
+
+    /// What the test reads of the window's state; no reference is kept across a message.
+    fn wholes(w: &Window) -> Vec<Rect> {
+        // SAFETY: the state is valid while the window lives; the reference ends here.
+        unsafe { (*w.state).layout.wholes.iter().map(|x| x.rect).collect() }
+    }
+
+    fn buttons(w: &Window) -> Vec<Rect> {
+        // SAFETY: as above.
+        unsafe { (*w.state).layout.buttons.iter().map(|b| b.rect).collect() }
+    }
+
+    fn popup(w: &Window) -> Option<(HWND, usize)> {
+        // SAFETY: as above.
+        unsafe { (*w.state).whole }
+    }
+
+    /// A press and a release at the middle of `r` (DIPs of the client area), as the mouse sends them.
+    fn click(w: &Window, r: Rect) {
+        // SAFETY: as above.
+        let k = unsafe { (*w.state).dpi } as f32 / 96.0;
+        let x = (((r.left + r.right) / 2.0) * k).round() as isize;
+        let y = (((r.top + r.bottom) / 2.0) * k).round() as isize;
+        let at = LPARAM((y << 16) | (x & 0xFFFF));
+        // SAFETY: messages to a window of this thread.
+        unsafe {
+            SendMessageW(w.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
+            SendMessageW(w.hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
+        }
+        pump();
+    }
+
+    fn text_of(h: HWND) -> String {
+        // SAFETY: plain queries into a buffer of the length asked for.
+        unsafe {
+            let n = GetWindowTextLengthW(h).max(0) as usize;
+            let mut buf = vec![0u16; n + 1];
+            let got = GetWindowTextW(h, &mut buf).max(0) as usize;
+            String::from_utf16_lossy(&buf[..got])
+        }
+    }
+
+    fn alive(h: HWND) -> bool {
+        // SAFETY: a plain query.
+        unsafe { IsWindow(Some(h)).as_bool() }
+    }
+
+    fn edit_of(popup: HWND) -> HWND {
+        // SAFETY: a plain query.
+        unsafe { GetDlgItem(Some(popup), i32::from(whole::ID_TEXT)) }.expect("the edit control")
+    }
+
+    #[test]
+    fn a_rows_button_opens_the_full_text_in_a_window_of_its_own() {
+        let f = facts(400, 40);
+        let view = relay_ui::both(&f, Phase::Ask).en.view;
+        let w = window(&f);
+        let rows = wholes(&w);
+        assert_eq!(rows.len(), 2, "the root's line and the ssh command");
+        let (before, buttons_before) = (rows.clone(), buttons(&w));
+        click(&w, rows[0]);
+        let (h, index) = popup(&w).expect("the full-text window");
+        assert_eq!(index, 0);
+        assert!(alive(h));
+        // SAFETY: plain queries.
+        unsafe {
+            assert_eq!(
+                GetWindow(h, GW_OWNER).ok(),
+                Some(w.hwnd),
+                "the approval window owns it"
+            );
+            assert_ne!(GetActiveWindow(), h, "it opened without taking the focus");
+            assert!(IsWindowVisible(h).as_bool());
+            let (mut mine, mut owner) = (RECT::default(), RECT::default());
+            let _ = GetWindowRect(h, &mut mine);
+            let _ = GetWindowRect(w.hwnd, &mut owner);
+            assert!(
+                mine.right <= owner.left,
+                "at the left of the approval window: {mine:?} {owner:?}"
+            );
+        }
+        assert_eq!(
+            text_of(edit_of(h)),
+            view.wholes[0].text(),
+            "built when pressed"
+        );
+        assert_eq!(text_of(h), "Root command in full · bash.exe (pid 31337)");
+        assert_eq!(buttons(&w), buttons_before, "the buttons where they were");
+        assert_eq!(wholes(&w), before);
+        assert_eq!(w.answer(), None, "a row's button answers nothing");
+        // the other row: the same window, the other line
+        click(&w, rows[1]);
+        assert_eq!(popup(&w), Some((h, 1)));
+        assert_eq!(text_of(edit_of(h)), view.wholes[1].text());
+        assert_eq!(text_of(h), "ssh command in full");
+    }
+
+    #[test]
+    fn after_the_full_text_closes_the_buttons_take_no_press_for_a_moment() {
+        let w = window(&facts(400, 40));
+        click(&w, wholes(&w)[0]);
+        let (h, _) = popup(&w).expect("the full-text window");
+        // SAFETY: a message to a window of this thread.
+        unsafe {
+            SendMessageW(h, WM_CLOSE, None, None);
+        }
+        pump();
+        assert!(!alive(h));
+        assert_eq!(popup(&w), None, "forgotten");
+        let allow = buttons(&w)[0];
+        click(&w, allow);
+        assert_eq!(
+            w.answer(),
+            None,
+            "a press right after it closed is not counted"
+        );
+        pump_for(BUTTON_ARMING + Duration::from_millis(150));
+        click(&w, allow);
+        assert_eq!(w.answer(), Some(Button::Allow));
+    }
+
+    #[test]
+    fn an_answer_or_the_end_of_the_approval_window_closes_it() {
+        let w = window(&facts(400, 40));
+        click(&w, wholes(&w)[1]);
+        let (h, _) = popup(&w).expect("the full-text window");
+        let deny = *buttons(&w).last().expect("Deny");
+        click(&w, deny);
+        assert_eq!(w.answer(), Some(Button::Deny));
+        assert!(!alive(h), "the answer closed it");
+        let w = window(&facts(400, 40));
+        click(&w, wholes(&w)[0]);
+        let (h, _) = popup(&w).expect("the full-text window");
+        drop(w);
+        assert!(!alive(h), "closed with the approval window");
+    }
+
+    #[test]
+    fn ctrl_a_selects_all_and_esc_closes_it() {
+        let w = window(&facts(400, 40));
+        click(&w, wholes(&w)[0]);
+        let (h, _) = popup(&w).expect("the full-text window");
+        let edit = edit_of(h);
+        let (mut start, mut end) = (7u32, 7u32);
+        // SAFETY: messages to a window of this thread; the out parameters live across the call.
+        unsafe {
+            // Ctrl+A, as TranslateMessage hands it on
+            SendMessageW(edit, WM_CHAR, Some(WPARAM(1)), Some(LPARAM(0)));
+            SendMessageW(
+                edit,
+                EM_GETSEL,
+                Some(WPARAM(&mut start as *mut u32 as usize)),
+                Some(LPARAM(&mut end as *mut u32 as isize)),
+            );
+        }
+        assert_eq!((start, end), (0, text_len(edit)), "all of it selected");
+        // SAFETY: as above.
+        unsafe {
+            SendMessageW(
+                edit,
+                WM_KEYDOWN,
+                Some(WPARAM(usize::from(VK_ESCAPE.0))),
+                Some(LPARAM(0)),
+            );
+        }
+        pump();
+        assert!(!alive(h), "Esc closed it");
+        assert_eq!(w.answer(), None);
+    }
+
+    fn text_len(h: HWND) -> u32 {
+        // SAFETY: a plain query.
+        unsafe { GetWindowTextLengthW(h).max(0) as u32 }
+    }
+
+    #[test]
+    fn a_box_cut_to_fit_a_short_screen_gets_the_row_of_its_line() {
+        // the root's line some 800 characters long, its command wrapping onto many lines of the box: under the record's
+        // 1000, so the view shows all of it; the ssh command short
+        let f = facts(200, 2);
+        let both = relay_ui::both(&f, Phase::Ask);
+        assert!(
+            both.en.view.wholes.iter().all(|w| !w.cut),
+            "short lines: {:?}",
+            both.en.view.wholes
+        );
+        // SAFETY: a factory and fonts, as the window makes them.
+        let fonts = unsafe {
+            Fonts::new(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).expect("DirectWrite"))
+                .expect("fonts")
+        };
+        let width = 490.0;
+        let tall = lay_out(&fonts, &both.en, Lang::En, width, false, 10_000.0).expect("layout");
+        assert!(tall.wholes.is_empty(), "nothing cut, no row");
+        assert!(
+            tall.code_h > 6.0 * CODE_SIZE,
+            "the box has lines to cut: {}",
+            tall.code_h
+        );
+        // a screen a little shorter than the window without the tree: the box is cut, its row counted in, and it fits
+        let no_tree = build(&fonts, &both.en, Lang::En, width, false, Fit::NoTree).expect("layout");
+        let max_h = no_tree.height - 40.0;
+        let short = lay_out(&fonts, &both.en, Lang::En, width, false, max_h).expect("layout");
+        assert_eq!(
+            short.wholes.iter().map(|x| x.index).collect::<Vec<_>>(),
+            [0],
+            "the box cut to fit: the row of its line"
+        );
+        assert!(
+            short.height <= max_h + 1.0,
+            "the cut window fits: {} > {max_h}",
+            short.height
+        );
+    }
+
+    #[test]
+    fn the_language_switch_puts_the_full_text_in_the_other_language() {
+        let w = window(&facts(400, 40));
+        click(&w, wholes(&w)[0]);
+        let (h, _) = popup(&w).expect("the full-text window");
+        assert_eq!(text_of(h), "Root command in full · bash.exe (pid 31337)");
+        // SAFETY: the window's own state; no reference is held across the call.
+        unsafe { choose(w.hwnd, w.state, Lang::Ja) };
+        pump();
+        assert_eq!(text_of(h), "起点のコマンドの全文 · bash.exe (pid 31337)");
+        assert!(text_of(edit_of(h)).contains("\r\n起点のコマンド行の全体:\r\n"));
+        assert_eq!(popup(&w), Some((h, 0)), "the same window, the same line");
+    }
+
+    #[test]
+    fn the_windows_while_1password_asks_give_the_count_without_a_button() {
+        let f = facts(400, 40);
+        let w = window(&f);
+        click(&w, *buttons(&w).last().expect("Deny"));
+        assert_eq!(w.answer(), Some(Button::Deny));
+        // the window after an answer, and show-only's
+        w.set_texts(&relay_ui::both(&f, Phase::Asking));
+        pump();
+        assert!(wholes(&w).is_empty(), "no button to press");
+        // SAFETY: the state is valid while the window lives; the reference ends here.
+        let counts = unsafe {
+            (*w.state)
+                .texts
+                .en
+                .view
+                .wholes
+                .iter()
+                .map(|x| (x.count.clone(), x.button.is_none()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            counts,
+            [
+                ("1,362 chars".to_owned(), true),
+                ("626 chars".to_owned(), true)
+            ],
+            "the counts stay"
+        );
+        let show = Facts {
+            mode: Mode::ShowOnly,
+            ..f
+        };
+        let w = window_in(&show, Phase::Asking);
+        assert!(wholes(&w).is_empty(), "show-only: no button either");
     }
 }
