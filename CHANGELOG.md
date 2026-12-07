@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.0 — 2026-12-07
+
+- **Per-user Windows MSI installer (`op-reason-windows.msi`, with `.sha256`).** Each release now ships an x64 WiX
+  installer alongside the zip, with no administrator rights or UAC prompt (`InstallScope="perUser"`, unsigned). It
+  installs the exact same 11 files into `%LOCALAPPDATA%\Programs\op-reason` by default (or a custom `INSTALLFOLDER`,
+  remembered across modify, upgrade and uninstall), supports major upgrades and silent installs (`msiexec /i ... /qn`),
+  and uses `WixUI_FeatureTree` so you can choose what to install during setup or later from **Installed apps → Modify**:
+  - **Add to user `PATH`** (`PathExe`, on by default) appends the install folder to the user `PATH`; its opt-in child
+    **Use PowerShell entry first (for Smart App Control)** (`PathPowerShellEntry`, off by default) prepends
+    `powershell-entry` ahead of the install folder so `op-reason` runs through PowerShell where Smart App Control blocks
+    `op-reason.exe`.
+  - **Start Menu shortcut** (`StartMenuShortcut`, on by default) and **Desktop shortcut** (`DesktopShortcut`, off by
+    default) create `op-reason.lnk` (`op-reason.exe --settings`), matching `op-reason --settings set start-menu on`.
+  - Uninstalling removes the installed files, the `PATH` entries and shortcuts placed by the installer, and its `HKCU`
+    registry keys, while leaving unrelated `PATH` entries and user data/logs in `%LOCALAPPDATA%\op-reason` intact.
+- **`op-reason-windows.zip` (with `.sha256`) stays in each release** as the portable archive and the fallback for
+  machines where Smart App Control blocks the unsigned MSI installer. The READMEs (`README.md`, `README.ja.md`), the
+  manual checks (`docs/manual-verification.md`, `docs/manual-verification.ja.md`) and the release notes' Assets section
+  cover both packages.
+
 ## 0.10.0 — 2026-12-07
 
 - **The SSH relay's window says how long a command line it cuts is, and opens it in full.** It still shows at most 200
