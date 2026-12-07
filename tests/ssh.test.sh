@@ -19,8 +19,8 @@
 #   - the facts from a fake /proc (OPREASON_PROC_ROOT, OPREASON_PROC_START): the rule, the root and the shell with their
 #     PIDs and start times, the caller (a person, or Claude Code with its PID and session), herdr's workspace label and
 #     pane, the repository and branch, the distribution and the normalized reason, and where the reason came from
-#     (OPREASON_SSH_REASON_SOURCE, kept with a reason only); a reason that the hook passed on (pct:…) decoded; ASCII
-#     JSON
+#     (OPREASON_SSH_REASON_SOURCE, kept with a reason only); a reason that the hook passed on (pct:…) decoded before
+#     it is shown (a U+202E in it as <U+202E>); ASCII JSON
 #   - the root's line whole, masked, with its length (cmd_chars), for the relay's full text; a line too long for the
 #     command line (the facts at most 24000 characters, some 23,900 here) cut to fit, longer than the records' 1000
 #     characters
@@ -224,6 +224,11 @@ run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 \
   OPREASON_SSH_REASON='pct:Deploy%20the%20site%20%E3%81%A0' OPREASON_SSH_REASON_SOURCE=bash-description -- host
 detail=$(cat "${work}/rec/call")
 check "a reason passed on by the hook (pct:) is decoded" test "$(call_field .reason)" = 'Deploy the site だ'
+# U+202E (right-to-left override) percent-encoded: decoded first, then shown as its code point
+run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 \
+  OPREASON_SSH_REASON='pct:Deploy%20%E2%80%AEgnp.exe' OPREASON_SSH_REASON_SOURCE=bash-description -- host
+detail=$(cat "${work}/rec/call")
+check "a passed-on reason that reverses text shows <U+202E>" test "$(call_field .reason)" = 'Deploy <U+202E>gnp.exe'
 unset detail
 
 echo "== The facts of Claude Code's command"

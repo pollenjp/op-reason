@@ -458,6 +458,55 @@ mod tests {
         assert!(sh.contains(&format!("'{}…'", "x".repeat(REASON_MAX))));
     }
 
+    /// A description or a summary that holds characters that change the direction of text or are not drawn (design
+    /// `2026-12-06-shown-text-and-ssh-facts-design.md` §2) gives a reason that shows their code points, as every reason
+    /// does: in front of the command, and in what a forward tool gets.
+    #[test]
+    fn characters_that_hide_text_show_as_code_points() {
+        assert_eq!(
+            rewrite(
+                Dialect::Sh,
+                "hc exec --on m -- make deploy",
+                "Deploy \u{202E}gnp.exe\u{200B}",
+                &hc()
+            ),
+            Outcome::Rewrite(
+                "export OPREASON_SSH_REASON='Deploy <U+202E>gnp.exe<U+200B>' \
+                 OPREASON_SSH_REASON_SOURCE=bash-description; hc exec --env \
+                 OPREASON_SSH_REASON=pct:Deploy%20%3CU%2B202E%3Egnp.exe%3CU%2B200B%3E --env \
+                 OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy"
+                    .into()
+            )
+        );
+        assert_eq!(
+            rewrite(
+                Dialect::Ps,
+                "./deploy.ps1",
+                "Deploy \u{2066}it",
+                &Config::default()
+            ),
+            Outcome::Rewrite(
+                "$env:OPREASON_SSH_REASON = 'Deploy <U+2066>it'; $env:OPREASON_SSH_REASON_SOURCE = \
+                 'powershell-description'; ./deploy.ps1"
+                    .into()
+            )
+        );
+        // Antigravity's summary of the command
+        assert_eq!(
+            super::rewrite(
+                Dialect::Sh,
+                "make deploy",
+                "Build \u{202E}it",
+                crate::hook::SOURCE_AGY,
+                &Config::default()
+            ),
+            Outcome::Rewrite(
+                "export OPREASON_SSH_REASON='Build <U+202E>it' OPREASON_SSH_REASON_SOURCE=agy-summary; make deploy"
+                    .into()
+            )
+        );
+    }
+
     #[test]
     fn forward_tools_get_the_reason_as_inert_text() {
         let cfg = hc();
