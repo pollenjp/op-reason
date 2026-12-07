@@ -428,14 +428,14 @@ pub fn shared_notice(lang: Lang, when: &str, cleared: bool) -> (String, String) 
                 (
                     "Cleared a shared 1Password CLI approval".into(),
                     format!(
-                        "An approval usable from every WSL pane was left, so op-reason ran op.exe signout --all ({when_desc}). Someone may have allowed a prompt without the op-reason window, or a tool ran op.exe directly."
+                        "An approval reusable by later calls in this WSL session was left, so op-reason ran op.exe signout --all ({when_desc}). Someone may have allowed a prompt without the op-reason window, or a tool ran op.exe directly."
                     ),
                 )
             } else {
                 (
                     "Could not clear a shared 1Password CLI approval".into(),
                     format!(
-                        "An approval usable from every WSL pane is left ({when_desc}). Run op.exe signout --all in WSL, or lock 1Password."
+                        "An approval reusable by later calls in this WSL session is left ({when_desc}). Run op.exe signout --all in WSL, or lock 1Password."
                     ),
                 )
             }
@@ -450,14 +450,14 @@ pub fn shared_notice(lang: Lang, when: &str, cleared: bool) -> (String, String) 
                 (
                     "共有の 1Password CLI の承認を消しました".into(),
                     format!(
-                        "WSL のどの pane からも使える承認が残っていたので、op.exe signout --all で消しました ({when_desc})。ウィンドウの出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。"
+                        "この WSL セッションの後の呼び出しでも使える承認が残っていたので、op.exe signout --all で消しました ({when_desc})。ウィンドウの出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。"
                     ),
                 )
             } else {
                 (
                     "共有の 1Password CLI の承認を消せませんでした".into(),
                     format!(
-                        "WSL のどの pane からも使える承認が残っています ({when_desc})。WSL で op.exe signout --all を打つか、1Password をロックしてください。"
+                        "この WSL セッションの後の呼び出しでも使える承認が残っています ({when_desc})。WSL で op.exe signout --all を打つか、1Password をロックしてください。"
                     ),
                 )
             }
@@ -518,6 +518,26 @@ mod tests {
         assert!(no_fallback(Lang::En, FallbackWhy::NoStatus(3)).contains("exit 3"));
         assert!(no_exe(Lang::En, "").contains("OPREASON_EXE"));
         assert!(no_launcher(Lang::Ja, "/w/launcher.ps1").contains("/w/launcher.ps1"));
+    }
+
+    #[test]
+    fn shared_notice_scopes_the_approval_to_this_wsl_session() {
+        for (when, en_when, ja_when) in [
+            ("start", "before the call", "op を打つ前"),
+            ("end", "after the call", "op を打った後"),
+        ] {
+            for cleared in [true, false] {
+                let (_, en_body) = shared_notice(Lang::En, when, cleared);
+                assert!(en_body.contains("this WSL session"), "{en_body}");
+                assert!(en_body.contains(en_when), "{en_body}");
+                assert!(!en_body.contains("every WSL pane"), "{en_body}");
+
+                let (_, ja_body) = shared_notice(Lang::Ja, when, cleared);
+                assert!(ja_body.contains("この WSL セッション"), "{ja_body}");
+                assert!(ja_body.contains(ja_when), "{ja_body}");
+                assert!(!ja_body.contains("どの pane"), "{ja_body}");
+            }
+        }
     }
 
     #[test]
