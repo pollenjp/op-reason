@@ -104,28 +104,62 @@ try {
   & $light -nologo -wx -ext WixUIExtension -sice:ICE91 -pdbout $wixpdb -out $msi $wixobj
   if ($LASTEXITCODE -ne 0) { throw "light.exe failed with exit code $LASTEXITCODE" }
 
-  # Verify the built MSI's ProductVersion, ProductName, and UpgradeCode via Windows Installer COM.
-  $installer = New-Object -ComObject WindowsInstaller.Installer
-  $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($msi, 0))
-  try {
-    function Get-MsiProp($Database, [string]$PropName) {
-      $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @("SELECT Value FROM Property WHERE Property='$PropName'"))
-      $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
-      $rec = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
-      $val = if ($rec) { $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(1)) } else { $null }
-      $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
-      $val
+  # Verify the built MSI's ProductVersion, ProductName, UpgradeCode, and per-user scope via msi.dll.
+  if (-not ('OpReasonMsiReader' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class OpReasonMsiReader {
+  [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+  static extern uint MsiOpenDatabaseW(string szDatabasePath, IntPtr szPersist, out IntPtr phDatabase);
+  [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+  static extern uint MsiDatabaseOpenViewW(IntPtr hDatabase, string szQuery, out IntPtr phView);
+  [DllImport("msi.dll")]
+  static extern uint MsiViewExecute(IntPtr hView, IntPtr hRecord);
+  [DllImport("msi.dll")]
+  static extern uint MsiViewFetch(IntPtr hView, out IntPtr phRecord);
+  [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+  static extern uint MsiRecordGetStringW(IntPtr hRecord, int iField, StringBuilder szValueBuf, ref int pcchValueBuf);
+  [DllImport("msi.dll")]
+  static extern uint MsiCloseHandle(IntPtr hAny);
+
+  public static string GetProperty(string msiPath, string propName) {
+    IntPtr db = IntPtr.Zero, view = IntPtr.Zero, rec = IntPtr.Zero;
+    try {
+      uint r = MsiOpenDatabaseW(msiPath, IntPtr.Zero, out db);
+      if (r != 0) throw new InvalidOperationException("MsiOpenDatabaseW failed: " + r);
+      r = MsiDatabaseOpenViewW(db, "SELECT Value FROM Property WHERE Property='" + propName.Replace("'", "''") + "'", out view);
+      if (r != 0) throw new InvalidOperationException("MsiDatabaseOpenViewW failed: " + r);
+      r = MsiViewExecute(view, IntPtr.Zero);
+      if (r != 0) throw new InvalidOperationException("MsiViewExecute failed: " + r);
+      r = MsiViewFetch(view, out rec);
+      if (r == 259) return null; // ERROR_NO_MORE_ITEMS
+      if (r != 0) throw new InvalidOperationException("MsiViewFetch failed: " + r);
+      int len = 0;
+      r = MsiRecordGetStringW(rec, 1, null, ref len);
+      if (r != 0 && r != 234) throw new InvalidOperationException("MsiRecordGetStringW (size) failed: " + r);
+      var sb = new StringBuilder(len + 1);
+      len = sb.Capacity;
+      r = MsiRecordGetStringW(rec, 1, sb, ref len);
+      if (r != 0) throw new InvalidOperationException("MsiRecordGetStringW failed: " + r);
+      return sb.ToString();
+    } finally {
+      if (rec != IntPtr.Zero) MsiCloseHandle(rec);
+      if (view != IntPtr.Zero) MsiCloseHandle(view);
+      if (db != IntPtr.Zero) MsiCloseHandle(db);
     }
-    $gotVersion = Get-MsiProp $db 'ProductVersion'
-    $gotName = Get-MsiProp $db 'ProductName'
-    $gotAllUsers = Get-MsiProp $db 'ALLUSERS'
-    if ($gotVersion -ne $productVersion) { throw "MSI ProductVersion is '$gotVersion', expected '$productVersion'" }
-    if ($gotName -ne 'op-reason') { throw "MSI ProductName is '$gotName', expected 'op-reason'" }
-    if ($gotAllUsers) { throw "MSI defines ALLUSERS='$gotAllUsers'; must be strictly per-user" }
-  } finally {
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
   }
+}
+'@
+  }
+  $gotVersion = [OpReasonMsiReader]::GetProperty($msi, 'ProductVersion')
+  $gotName = [OpReasonMsiReader]::GetProperty($msi, 'ProductName')
+  $gotAllUsers = [OpReasonMsiReader]::GetProperty($msi, 'ALLUSERS')
+  if ($gotVersion -ne $productVersion) { throw "MSI ProductVersion is '$gotVersion', expected '$productVersion'" }
+  if ($gotName -ne 'op-reason') { throw "MSI ProductName is '$gotName', expected 'op-reason'" }
+  if ($gotAllUsers) { throw "MSI defines ALLUSERS='$gotAllUsers'; must be strictly per-user" }
 
   $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower()
   [IO.File]::WriteAllText("$msi.sha256", "$hash  $name.msi`n")

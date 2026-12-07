@@ -170,7 +170,7 @@ Note on PowerShell execution policy: placing `powershell-entry` on `PATH` does n
 
 - `installer/windows/op-reason.wxs`: WiX v3 source.
 - `installer/windows/LICENSE.rtf`: RTF license text for `WixUI_FeatureTree` (dual MIT / Apache-2.0 notice + full texts).
-- `.github/scripts/windows-msi.ps1`: builds `op-reason-windows.msi` and `op-reason-windows.msi.sha256` from a built `op-reason.exe` (or staged folder), reading `ProductVersion` from `crates/op-reason-win/Cargo.toml`, locating WiX (`$env:WIX\bin` or `candle.exe`/`light.exe` on `PATH`), running `candle.exe` and `light.exe -ext WixUIExtension -sice:ICE91`, verifying the MSI summary/properties via Windows Installer COM, and writing `op-reason-windows.msi.sha256`.
+- `.github/scripts/windows-msi.ps1`: builds `op-reason-windows.msi` and `op-reason-windows.msi.sha256` from a built `op-reason.exe` (or staged folder), reading `ProductVersion` from `crates/op-reason-win/Cargo.toml`, locating WiX (`$env:WIX\bin` or `candle.exe`/`light.exe` on `PATH`), running `candle.exe` and `light.exe -ext WixUIExtension -sice:ICE91`, verifying the MSI properties via `msi.dll`, and writing `op-reason-windows.msi.sha256`.
 - `.github/workflows/windows-exe.yml`:
   - `windows` job (`windows-2025`): builds `op-reason-windows.msi` right after `windows-dist.ps1`, verifies `sha256sum -c op-reason-windows.msi.sha256`, uploads both zip and MSI in the `op-reason-windows` artifact, runs `tests/windows/msi-source.test.ps1` and `tests/windows/msi-install.test.ps1` (real `msiexec /i` and `/x` tests!).
   - `older-windows` job (`windows-2022`): tests installing and uninstalling `op-reason-windows.msi` silently in addition to checking the zip.
