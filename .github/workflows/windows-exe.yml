@@ -72,12 +72,21 @@ jobs:
       - name: The Windows zip (the script that release.yml runs; it checks the zip's entries)
         shell: pwsh
         run: ../../.github/scripts/windows-dist.ps1 -Exe target/release/op-reason.exe -Out dist
-      - name: The SHA-256 file checks with sha256sum
+      - name: Static checks for the Windows MSI source
+        shell: pwsh
+        run: ../../tests/windows/msi-source.test.ps1
+      - name: The Windows MSI (the script that release.yml runs; WiX v3 ICE checks)
+        shell: pwsh
+        run: ../../.github/scripts/windows-msi.ps1 -Exe target/release/op-reason.exe -Out dist
+      - name: The SHA-256 files check with sha256sum
         shell: bash
         working-directory: crates/op-reason-win/dist
-        run: sha256sum -c op-reason-windows.zip.sha256
-      # For trying a pull request by hand (the exe is unsigned: Smart App Control may block it).
-      - name: Upload the zip
+        run: sha256sum -c op-reason-windows.zip.sha256 op-reason-windows.msi.sha256
+      - name: MSI install, PATH, shortcuts, and uninstall tests
+        shell: pwsh
+        run: ../../tests/windows/msi-install.test.ps1 -Msi dist/op-reason-windows.msi
+      # For trying a pull request by hand (the exe and MSI are unsigned: Smart App Control may block them).
+      - name: Upload the zip and MSI
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: op-reason-windows
@@ -130,6 +139,27 @@ jobs:
           "$version / $status"
           # the expected exit code 1 of --status must not fail the step
           exit 0
+      - name: The MSI installs, adds PATH, and uninstalls cleanly
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path dist/op-reason-windows.msi).Path
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\op-reason'
+          $p = Start-Process msiexec.exe -ArgumentList @('/i', $msi, '/qn') -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "msiexec /i exited with $($p.ExitCode)" }
+          try {
+            $exe = Join-Path $dir 'op-reason.exe'
+            $version = (& $exe --version) -join "`n"
+            if ($LASTEXITCODE -ne 0 -or $version -notmatch '^op-reason \d+\.\d+\.\d+$') {
+              throw "installed op-reason.exe --version: exit $LASTEXITCODE, '$version'"
+            }
+            $userPath = ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }
+            if ($userPath -notcontains $dir) { throw "user PATH missing '$dir'" }
+            "MSI ok: $version"
+          } finally {
+            $u = Start-Process msiexec.exe -ArgumentList @('/x', $msi, '/qn') -Wait -PassThru -NoNewWindow
+            if ($u.ExitCode -ne 0) { throw "msiexec /x exited with $($u.ExitCode)" }
+          }
+          if (Test-Path -LiteralPath $dir) { throw "MSI uninstall left '$dir'" }
 
   # Only this job has write access, and it runs no code from the build: it posts the screenshots that the Windows job
   # uploaded. The three conditions: failed runs' screenshots are wanted too (always()), only pull requests have a

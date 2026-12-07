@@ -19,6 +19,7 @@ calls, [2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-bat
 | Windows executable | `crates/op-reason-win/` | `op-reason.exe`, three faces: the Windows entry (the whole call in one process: Direct2D window, WinRT toast, `op.exe`, sign-out, log, `--log`), the runner of calls from WSL (`--run`) and the SSH relay (`--ssh-agent`). A Cargo workspace of its own, on the core |
 | Launcher | `launcher/launcher.ps1` | Windows PowerShell 5.1 script, the fallback runner: started fresh for a call from WSL when `op-reason.exe` cannot run, and for every call through the PowerShell entry: window, toast, `op.exe`, sign-out, status |
 | PowerShell entry | `windows/` | `op-reason.ps1` and `op-reason.cmd` (a shim for cmd.exe and other programs): the fallback where Smart App Control blocks `op-reason.exe` |
+| Windows installer | `installer/windows/` | WiX v3 per-user MSI (`op-reason.wxs`, `LICENSE.rtf`), built by `.github/scripts/windows-msi.ps1` with the same 11 files as `op-reason-windows.zip` |
 | Fish completion | `completions/op.fish` | template printed by `op-reason --completion fish` |
 | Skill | `skill/SKILL.md` | printed by `op-reason --skill` |
 | Call table | `tests/cases/calls.json` | invocations and their expected plan, shared by the Rust tests and the Windows entry's tests |

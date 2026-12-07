@@ -60,18 +60,18 @@ PowerShell entry uses it on Windows. Details: [docs/architecture/README.md](docs
 - For the WSL side: WSL 2 with Windows interop (the Windows `PATH` is part of the WSL `PATH`, so `op.exe`,
   `op-reason.exe` and `wslpath` are found)
 - On Windows: the 1Password desktop app with **Settings → Developer → Integrate with 1Password CLI** turned on, the
-  1Password CLI (`op.exe`, for example `winget install AgileBits.1Password.CLI`), and op-reason's Windows zip (also
-  for calls from WSL: they show their window through its `op-reason.exe`)
+  1Password CLI (`op.exe`, for example `winget install AgileBits.1Password.CLI`), and op-reason on Windows (the MSI
+  installer or the Windows zip; also for calls from WSL, which show their window through `op-reason.exe`)
 - Windows PowerShell 5.1 (part of Windows), only for the fallback (`launcher.ps1` and the PowerShell entry)
 
 ## Install
 
 ### From a release
 
-Releases start with v0.1.0. Each release has static Linux executables for x86_64 and aarch64 and the Windows zip,
-each with a SHA-256 file. **On WSL, install both**: the Linux executable below, and the Windows zip as described under
-[On Windows](#on-windows) (calls from WSL show their window through its `op-reason.exe`; use the same release on both
-sides).
+Releases start with v0.1.0. Each release has static Linux executables for x86_64 and aarch64, the Windows MSI installer
+(`op-reason-windows.msi`), and the Windows zip (`op-reason-windows.zip`), each with a SHA-256 file. **On WSL, install
+both**: the Linux executable below, and op-reason on Windows as described under [On Windows](#on-windows) (calls from
+WSL show their window through its `op-reason.exe`; use the same release on both sides).
 
 ```sh
 arch=$(uname -m)   # x86_64 or aarch64
@@ -100,7 +100,15 @@ The flake also works as an input: `packages.<system>.default` and `packages.<sys
 
 ### On Windows
 
-Each release has `op-reason-windows.zip` (with a `.sha256` file):
+Each release has two Windows packages (each with a `.sha256` file) containing the same files:
+
+- **`op-reason-windows.msi`**: per-user Windows Installer (no administrator rights / UAC needed). Installs into
+  `%LOCALAPPDATA%\Programs\op-reason` by default, adds it to your user `PATH`, lets you choose optional shortcuts and
+  `powershell-entry` `PATH` priority, and removes everything it placed on uninstall.
+- **`op-reason-windows.zip`**: portable archive with the same files, for automated scripts or machines where Smart App
+  Control blocks the unsigned MSI installer.
+
+Both contain:
 
 - `op-reason.exe`: the Windows entry, one program that does the whole call itself (the reason, the lock, the window,
   `op.exe`, the sign-out and the log), and the program that shows the window of calls from WSL;
@@ -108,7 +116,55 @@ Each release has `op-reason-windows.zip` (with a `.sha256` file):
 - `powershell-entry\`: the PowerShell entry, for machines where Smart App Control blocks `op-reason.exe` (below);
 - `SKILL.md`, the READMEs and the licenses.
 
-Unpack it into one folder and add the folder to your `PATH`. In PowerShell:
+#### With the MSI installer
+
+Download `op-reason-windows.msi` and `op-reason-windows.msi.sha256` from the latest release, check the SHA-256, and run
+the installer (no administrator rights needed). In PowerShell:
+
+```powershell
+$base = 'https://github.com/pollenjp/op-reason/releases/latest/download'
+$msi = "$env:TEMP\op-reason-windows.msi"
+Invoke-WebRequest "$base/op-reason-windows.msi" -OutFile $msi -UseBasicParsing
+Invoke-WebRequest "$base/op-reason-windows.msi.sha256" -OutFile "$msi.sha256" -UseBasicParsing
+$want = (Get-Content "$msi.sha256").Split(' ')[0]
+if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $want) { throw 'the SHA-256 does not match' }
+Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"" -Wait
+```
+
+In the Custom Setup tree you can choose what to install (and change those choices later from **Settings → Apps →
+Installed apps → op-reason → Modify**):
+
+- **op-reason** (required): the files above in `%LOCALAPPDATA%\Programs\op-reason` (or another folder you pick).
+- **Add to user PATH** (on by default): adds the install folder to your user `PATH` so new terminals can run
+  `op-reason`.
+  - **Use PowerShell entry first (for Smart App Control)** (off by default): adds `<install>\powershell-entry` ahead of
+    the install folder in your user `PATH`.
+- **Start Menu shortcut** (on by default): creates `op-reason.lnk` (`op-reason.exe --settings`), matching
+  `op-reason --settings set start-menu on`.
+- **Desktop shortcut** (off by default): creates `op-reason.lnk` (`op-reason.exe --settings`) on your Desktop.
+
+For silent installation (`msiexec /qn`):
+
+```powershell
+msiexec /i "$msi" /qn                                                              # default: PATH + Start Menu
+msiexec /i "$msi" /qn ADDLOCAL=Core,PathExe,PathPowerShellEntry                    # PowerShell entry first in PATH
+msiexec /i "$msi" /qn ADDLOCAL=Core,PathExe,StartMenuShortcut,DesktopShortcut      # PATH + Start Menu + Desktop
+```
+
+- **Upgrading while the SSH relay runs**: stop the relay first (`op-reason --settings relay stop`, or from the tray icon
+  / settings window), run the new MSI, then start it again (`op-reason --settings relay start`).
+- **Uninstalling** (from **Installed apps** or `msiexec /x "$msi" /qn`) removes the installed files, the `PATH` entries
+  added by the installer, and the shortcuts placed by the installer. Your logs and settings in
+  `%LOCALAPPDATA%\op-reason` are preserved (stop and remove the SSH relay task first with
+  `op-reason --settings set relay.autostart off` if you no longer want it).
+- **Do not mix the MSI and zip extraction in the same folder**: pick one method per machine. Before switching from a
+  manual zip install to the MSI, remove any manual `PATH` entry you added for the folder so the MSI manages it cleanly.
+
+#### With the zip archive (portable / Smart App Control fallback)
+
+`op-reason-windows.msi` is not signed, so Windows 11 Smart App Control may block the installer itself. In that case (or
+for automated version-pinned deployments), unpack `op-reason-windows.zip` into one folder and add the folder to your
+`PATH`. In PowerShell:
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\op-reason"    # any folder; it is added to your PATH below
@@ -130,9 +186,9 @@ if (($userPath -split ';') -notcontains $dir) {
 
 Terminals started afterwards see the new `PATH`; WSL sees it after `wsl --shutdown` (or set `OPREASON_EXE`).
 
-- **`op-reason.exe` is not signed.** Windows may warn before it starts (SmartScreen), and with Smart App Control on it
-  may refuse to start it at all, again for each new version. Calls from WSL then fall back to `launcher.ps1` by
-  themselves (one line on stderr says so); on Windows use the PowerShell entry below.
+- **`op-reason.exe` and `op-reason-windows.msi` are not signed.** Windows may warn before they start (SmartScreen),
+  and with Smart App Control on it may refuse to start them at all, again for each new version. Calls from WSL then fall
+  back to `launcher.ps1` by themselves (one line on stderr says so); on Windows use the PowerShell entry below.
 - It is called the same way from PowerShell, cmd.exe and other programs, and the arguments reach `op` as given (`--`
   needs no quotes).
 - **Without a terminal** (a scheduled task, a double click, a shortcut), Windows 11 24H2 and later (and Windows Server
@@ -921,7 +977,9 @@ python3 docs/images/make_readme_svgs.py      # the animations of the READMEs (do
   [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md);
   the Claude Code hook: [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md);
   a batch of calls with one approval:
-  [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md).
+  [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md);
+  the Windows MSI installer:
+  [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md).
 - What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 - Where to read what: [docs/README.md](docs/README.md).
 

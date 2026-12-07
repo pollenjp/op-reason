@@ -149,7 +149,7 @@ else
 ${out}"
 fi
 assets=${out#"${want_changes}"}
-if [[ $(grep -c . <<<"${assets}") == 1 && ${assets} == *'`op-reason-<arch>-linux` is the WSL executable.'*'`.sha256` file.' ]]; then
+if [[ $(grep -c . <<<"${assets}") == 1 && ${assets} == *'`op-reason-<arch>-linux` is the WSL executable.'*'`op-reason-windows.msi`'*'`op-reason-windows.zip`'*'`.sha256` file.' ]]; then
   ok "the assets are one paragraph on one line, <arch> in code"
 else
   ng "the assets are one paragraph on one line, <arch> in code" "${assets}"
