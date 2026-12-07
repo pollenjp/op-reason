@@ -306,6 +306,26 @@ Claude Code が要ります。S40 は `op-reason-ssh` のある WSL が要りま
 | S45 | もう一度全文を開き、その本文をクリックして (フォーカスが移る)、**この呼び出しを許可** を押す。op-reason のタスクの中継でも試す | 全文のウィンドウはすぐ閉じる。承認のウィンドウが前面に出て、1Password の画面が隠れずに出る。承認すると `Hi <user>!`。「1Password が確認しています」のウィンドウは、行に字数だけを出し、ボタンは出さない。依頼が通ると、押す前に前面にいたウィンドウ (エディタ) に前面が戻る。記録の `call.root.cmd` と `client.cmd` は今までどおり 1000 字と `…` |
 | S46 | 長いコマンドをもう一度打たせ、全文を開いて 60 秒答えない。続けて表示だけのモードの中継 (端末で `op-reason.exe --ssh-agent --mode show-only`) で打たせる | 時間切れで両方のウィンドウが閉じる。記録は `timeout`。表示だけのモードでは、行に字数だけを出し、ボタンは出さない (決めるのは 1Password の画面で、その上に何も開かない) |
 
+### コーディングエージェントの hook の理由 (S47〜S54)
+
+`op-reason --hook claude` は、Claude Code の Bash と PowerShell の呼び出しの説明から `OPREASON_SSH_REASON` を埋め、ssh を
+打つと見えるコマンドに理由が無ければ止め、`hook.json` の道具には理由を渡します
+([2026-12-06-ssh-reason-hook-design.md](superpowers/specs/2026-12-06-ssh-reason-hook-design.md)、README の「コーディング
+エージェント: SSH の呼び出しごとの理由」)。S53 と S54 は `--hook codex` と `--hook agy` を確かめます。S37 の per-call の中継と、README のとおり Claude Code の設定に登録した hook (Windows は
+`op-reason.exe --hook claude`、WSL は `op-reason --hook claude`) と、WSL に 1 行 `op-reason-ssh -T git@github.com` だけの
+script `check-s47.sh` が要ります。S50 と S51 は、別のマシンでコマンドを打つ道具 (hc の `hc exec`) と、Windows に README の
+`forward` の例の `hook.json` が要ります。
+
+| # | すること | 期待 |
+| --- | --- | --- |
+| S47 | WSL で Claude Code に、説明「check S47: a script that runs ssh」で `bash check-s47.sh` を打たせる。ウィンドウを見てから **拒否** | 理由は説明で、見出しは「理由 (Bash の説明から)」(英語なら "Reason (from the Bash tool's description)")。記録は `"reason":"check S47: a script that runs ssh"`・`"reason_source":"bash-description"`。`op-reason.exe --log` に「(説明から) check S47: …」が出る |
+| S48 | WSL で Claude Code に、SSH の remote の repository で `git ls-remote origin` を打たせる (理由には触れない)。出たウィンドウで **拒否** | hook が最初の実行を止める (Claude Code の会話に「このコマンドは SSH の鍵を使います (git ls-remote) が、理由がありません …」)。Claude は `export OPREASON_SSH_REASON='…'; git ls-remote origin` で打ち直し、ウィンドウはその理由を見出し「理由」のままで出す。記録に `reason_source` は無い |
+| S49 | Windows で、`$env:SSH_AUTH_SOCK = '\\.\pipe\op-reason-ssh-agent'; ssh -T git@github.com` だけの `check-s49.ps1` を書き、Claude Code に PowerShell の tool で、説明「check S49: a PowerShell script」で `.\check-s49.ps1` を打たせる。ウィンドウを English に切り替えてから **拒否** | 日本語では「理由 (PowerShell の説明から)」、切り替えた後は "Reason (from the PowerShell tool's description)"。記録は `"reason_source":"powershell-description"` |
+| S50 | Windows で Claude Code に、説明「check S50: through hc exec」で `hc exec --on <WSL のマシン> -- bash check-s47.sh` を打たせる。**拒否** | 呼び手はプログラム (hc のサービス) でも、ウィンドウに「check S50: through hc exec」が見出し「理由 (PowerShell の説明から)」で出る (出どころも一緒に届いた)。この変更の前は「理由なし」だった |
+| S51 | S50 と同じで、理由なしで `hc exec --on <WSL のマシン> -- git ls-remote origin` | hook が最初の実行を止め、Claude は `$env:OPREASON_SSH_REASON = '…'; hc exec …` で打ち直し、ウィンドウはその理由を見出し「理由」で出す |
+| S52 | 許可の規則に `Bash(ls *)` のある Manual のモードの Claude Code で `ls -la` を打たせる | 許可の確認なしに動く。確認が出たら (前に付けた `export` で確認が出た)、Claude Code の版を控える (README は、そのときは `"describe": false` にするよう書いている) |
+| S53 | WSL で、Codex CLI の `~/.codex/hooks.json` に README のとおり `op-reason --hook codex` を登録し、`/hooks` で信頼する (Codex 0.131 以降)。`hook.json` は S50 のもの。Codex に `ssh -T git@github.com`、続けて `OPREASON_SSH_REASON='check the hook' hc exec --on <マシン> -- ssh -T git@github.com`、続けて `bash check-s47.sh` を打たせる | 1 つめは hook の文で止まり (Codex は「Command blocked by PreToolUse hook」)、Codex が理由を付けて打ち直し、見出し「理由」のまま出る。2 つめは向こうのマシンの窓に「check the hook」が出る。元のコマンドなら確認が出る所では、書き換えたコマンドでも Codex は確認を出す (hook の `allow` は許可にならない)。3 つめは「理由なし」(Codex の呼び出しに説明が無い) |
+| S54 | WSL と Windows (op-reason.exe) で、`~/.gemini/config/hooks.json` に README のとおり `op-reason --hook agy` を登録する。agy に `bash check-s47.sh` (Windows は `./check-s49.ps1`)、続けて `ssh -T git@github.com` を打たせる | 1 つめは、agy のコマンドの要約が「理由 (Antigravity のコマンドの要約から)」の見出しで出て、agy の tool の結果に hook が `CommandLine` を変えたと出る。コマンドの前に確認する設定なら、確認も出る。2 つめは hook の文で止まり、agy が理由を付けて打ち直す。`op-reason --log` は 1 つめの理由の頭に「(要約から)」を付ける |
 
 ### 2026-11-18 の結果
 

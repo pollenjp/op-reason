@@ -26,6 +26,16 @@ pub const ARG_PREFIX: &str = "-o#OPREASON_SSH_CALL=";
 pub const LINE_MAX: usize = 32_000;
 /// The reason a caller gives (read by `op-reason-ssh` on WSL, and by the relay from a Windows client).
 pub const ENV_REASON: &str = "OPREASON_SSH_REASON";
+/// Where the reason came from (design `2026-12-06-ssh-reason-hook-design.md` §4.3): unset when it was given as such,
+/// `bash-description` or `powershell-description` when op-reason's hook took it from a Claude Code tool call's
+/// description, `agy-summary` when it took it from Antigravity's summary of a command.
+pub const ENV_REASON_SOURCE: &str = "OPREASON_SSH_REASON_SOURCE";
+/// The source of a reason taken from the description of a call of Claude Code's Bash tool.
+pub const SOURCE_BASH: &str = "bash-description";
+/// The same for Claude Code's PowerShell tool.
+pub const SOURCE_POWERSHELL: &str = "powershell-description";
+/// The source of a reason taken from the summary (`toolSummary`) of a call of Antigravity CLI's `run_command`.
+pub const SOURCE_AGY: &str = "agy-summary";
 /// The `ssh.exe` that `op-reason-ssh` runs (else `ssh.exe` in `PATH`).
 pub const ENV_SSH_EXE: &str = "OPREASON_SSH_EXE";
 /// The longest call, in characters (the JSON is ASCII): what its base64 leaves within a command line of [`LINE_MAX`],
@@ -39,6 +49,8 @@ pub const CMD_MAX: usize = 1_000;
 /// The longest command line the relay holds for the full text of its window (design
 /// `2026-12-06-relay-full-command-design.md` §3.3).
 pub const FULL_MAX: usize = 32_000;
+/// The longest source of a reason kept.
+pub const SOURCE_MAX: usize = 50;
 
 /// A process on Linux: its PID, its start time (clock ticks since boot, `/proc/<pid>/stat` field 22), its `comm` and
 /// its masked command line.
@@ -77,6 +89,66 @@ pub struct WslCall {
     /// The normalized reason (`OPREASON_SSH_REASON`), empty when none was given.
     #[serde(default)]
     pub reason: String,
+    /// Where the reason came from (`OPREASON_SSH_REASON_SOURCE`), with a reason only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_source: Option<String>,
+}
+
+/// The mark of a reason written as percent-encoded UTF-8: how op-reason's hook passes a reason on through a tool that
+/// runs a command on another machine (design `2026-12-06-ssh-reason-hook-design.md` §6.1). Its characters
+/// (`[A-Za-z0-9_.%-]`) mean nothing to bash, zsh or PowerShell, inside quotes or out.
+pub const ENCODED: &str = "pct:";
+
+/// `reason` as [`ENCODED`] and percent-encoded UTF-8: letters, digits, `_`, `.` and `-` stay, every other byte is `%XX`.
+pub fn encode_reason(reason: &str) -> String {
+    let mut out = String::from(ENCODED);
+    for b in reason.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The reason in a value of `OPREASON_SSH_REASON`: an [`ENCODED`] value decoded (when it decodes to UTF-8), any other
+/// value as it is.
+pub fn decode_reason(value: &str) -> String {
+    let Some(rest) = value.strip_prefix(ENCODED) else {
+        return value.to_owned();
+    };
+    let b = rest.as_bytes();
+    let mut bytes = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        match (
+            b[i],
+            b.get(i + 1).copied().and_then(hex),
+            b.get(i + 2).copied().and_then(hex),
+        ) {
+            (b'%', Some(hi), Some(lo)) => {
+                bytes.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (c, _, _) => {
+                bytes.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| value.to_owned())
+}
+
+/// The source of a reason as it is kept: `None` without a reason or a source, else the normalized source, at most
+/// [`SOURCE_MAX`] characters.
+pub fn source_of(reason: &str, source: Option<&str>) -> Option<String> {
+    if reason.is_empty() {
+        return None;
+    }
+    let s = crate::args::normalize(source?);
+    (!s.is_empty()).then(|| clip(&s, SOURCE_MAX, "…"))
 }
 
 /// The ASCII JSON of `call`, within [`CALL_MAX`]: the root's command line whole when it fits (the full text of the
@@ -155,6 +227,7 @@ pub fn encode_within(call: &WslCall, max: usize) -> String {
         },
         session: None,
         reason: cut(&call.reason, 50),
+        reason_source: call.reason_source.clone(),
     };
     to_json(&c)
 }
@@ -293,6 +366,7 @@ impl WslCall {
             caller,
             session,
             reason,
+            reason_source,
         } = self;
         WslCall {
             v: *v,
@@ -303,6 +377,7 @@ impl WslCall {
             caller: caller.shown(),
             session: session.as_deref().map(line),
             reason: line(reason),
+            reason_source: reason_source.as_deref().map(line),
         }
     }
 }
@@ -345,6 +420,7 @@ mod tests {
             },
             session: None,
             reason: "staging の DB を入れ替える".into(),
+            reason_source: Some("bash-description".into()),
         }
     }
 
@@ -436,6 +512,63 @@ mod tests {
         assert!(back.reason.chars().count() <= REASON_MAX + 1);
         assert_eq!(back.root.pid, 4242, "the root survives");
         assert_eq!(back.shell.map(|s| s.pid), Some(4000));
+        assert_eq!(back.reason_source.as_deref(), Some("bash-description"));
+    }
+
+    #[test]
+    fn a_call_without_a_source_is_read_as_before() {
+        let mut c = call();
+        c.reason_source = None;
+        let text = encode(&c);
+        assert!(!text.contains("reason_source"), "{text}");
+        let old = text.clone();
+        assert_eq!(decode(&old).unwrap().reason_source, None);
+    }
+
+    #[test]
+    fn encoded_reasons_round_trip_through_inert_characters() {
+        for reason in [
+            "Deploy the site",
+            "it's \"$(id)\" `x` \\ ; 日本語 ‘q’ %20 pct:",
+            "",
+        ] {
+            let e = encode_reason(reason);
+            assert!(e.starts_with(ENCODED));
+            assert!(
+                e[ENCODED.len()..]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.%-".contains(&b)),
+                "{e}"
+            );
+            assert_eq!(decode_reason(&e), reason);
+        }
+        assert_eq!(encode_reason("a b/c"), "pct:a%20b%2Fc");
+        assert_eq!(decode_reason("plain reason"), "plain reason");
+        assert_eq!(
+            decode_reason("pct:100%"),
+            "100%",
+            "a % without two hex digits stays"
+        );
+        assert_eq!(
+            decode_reason("pct:%FF%FE"),
+            "pct:%FF%FE",
+            "not UTF-8: as it is"
+        );
+    }
+
+    #[test]
+    fn sources_are_kept_with_a_reason_only() {
+        assert_eq!(source_of("", Some("bash-description")), None);
+        assert_eq!(source_of("r", None), None);
+        assert_eq!(source_of("r", Some(" \t")), None);
+        assert_eq!(
+            source_of("r", Some("bash-description")).as_deref(),
+            Some("bash-description")
+        );
+        assert_eq!(
+            source_of("r", Some(&"x".repeat(80))).map(|s| s.chars().count()),
+            Some(SOURCE_MAX + 1)
+        );
     }
 
     #[test]
@@ -469,6 +602,11 @@ mod tests {
         let mut want = call();
         want.root.cmd_chars = Some(want.root.cmd.chars().count());
         assert_eq!(from_arg(&value), Some(want));
+        assert_eq!(
+            from_arg(&value).and_then(|c| c.reason_source).as_deref(),
+            Some("bash-description"),
+            "where the reason came from goes with it"
+        );
         // only right after the program: elsewhere it is the caller's word
         let mut other = vec![
             "ssh.exe".to_owned(),
@@ -566,6 +704,7 @@ mod tests {
             },
             session: Some(format!("s{rlo}")),
             reason: format!("deploy{rlo}"),
+            reason_source: Some(format!("bash-description{rlo}")),
             ..WslCall::default()
         };
         let back = decode(&to_json(&sent)).unwrap();
@@ -576,6 +715,10 @@ mod tests {
         assert_eq!(back.distro, "Ubuntu<U+202E>");
         assert_eq!(back.session.as_deref(), Some("s<U+202E>"));
         assert_eq!(back.reason, "deploy<U+202E>");
+        assert_eq!(
+            back.reason_source.as_deref(),
+            Some("bash-description<U+202E>")
+        );
         assert_eq!(back.root.pid, 1);
         // each of the two takes 7 characters more: the line still counts as cut, and a line sent whole stays whole
         assert_eq!(back.root.cmd_chars, Some(114));

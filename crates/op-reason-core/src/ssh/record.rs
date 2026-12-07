@@ -98,6 +98,10 @@ pub struct Sign {
     /// The reason, at most 500 characters (`""`: none given).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Where the reason came from (`OPREASON_SSH_REASON_SOURCE`: `bash-description`, `powershell-description`), when
+    /// the call carried one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason_source: Option<String>,
     pub client: ClientRec,
     pub key: KeyRec,
     pub purpose: PurposeRec,
@@ -288,6 +292,17 @@ mod tests {
                 .ends_with(r#""forwarded":false,"prompt":{"front":true,"seen":null,"hint":2.0}}"#),
             "{}",
             log::line(&with_prompt)
+        );
+        // a reason from a tool call's description says so next to the reason
+        let described = Sign {
+            reason_source: Some("bash-description".into()),
+            ..r.clone()
+        };
+        assert!(
+            log::line(&described)
+                .contains(r#""reason":"push","reason_source":"bash-description","client":"#),
+            "{}",
+            log::line(&described)
         );
         // a request that an earlier answer covered: that record, and its answer
         let passed = Sign {

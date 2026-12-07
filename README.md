@@ -224,6 +224,7 @@ is (`txt.exe` drawn as `exe.txt`) or hide words ([design](docs/superpowers/specs
 | `op-reason --completion fish [<command>]` | the fish completion for `op` (or `<command>`) |
 | `op-reason-log`, `op-reason --log` | the log viewer (below) |
 | `op-reason --settings …` | op-reason's settings: `list`, `get`, `set`, `check`, the SSH relay; without more words, the settings window ([Settings](#settings)) |
+| `op-reason --hook claude\|codex\|agy` | a hook for Claude Code, Codex CLI and Antigravity CLI that gives each SSH call a reason ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call)) |
 
 ### The log
 
@@ -278,7 +279,8 @@ References to read (10, from app.env.tpl):
 Agents that have not seen op-reason before should run `op-reason --skill` once: it explains how to call `op` with a
 reason and what to do when a call is denied or times out (do not retry; ask the user). To place it where Claude Code
 finds it by itself: `op-reason --settings set skill.windows on` on Windows, `set skill.wsl.<distribution> on` for a WSL
-distribution ([Settings](#settings)).
+distribution ([Settings](#settings)). For SSH keys, the hook `op-reason --hook claude|codex|agy` gives each SSH call of Claude Code,
+Codex CLI and Antigravity CLI a reason ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call)).
 
 ### Language
 
@@ -314,7 +316,9 @@ next call does).
 | `OPREASON_POWERSHELL` | WSL: the `powershell.exe` command for the launcher (default `powershell.exe`) |
 | `OP_SERVICE_ACCOUNT_TOKEN`, `OP_CONNECT_HOST` + `OP_CONNECT_TOKEN` | service account or Connect: `op` runs without the desktop app (no window, no prompt) and gets the token; desktop calls never get these variables |
 | `HERDR_ENV`, `HERDR_WORKSPACE_ID`, `HERDR_PANE_ID` | inside [herdr](https://herdr.dev/), the window shows the workspace and pane (optional) |
-| `OPREASON_SSH_REASON` | the reason of an ssh call through the [SSH relay](#ssh-keys-the-relay) (Windows clients, and `op-reason-ssh` on WSL) |
+| `OPREASON_SSH_REASON` | the reason of an ssh call through the [SSH relay](#ssh-keys-the-relay) (Windows clients, and `op-reason-ssh` on WSL); a value that starts with `pct:` is read as percent-encoded UTF-8 (how [the hook](#coding-agents-a-reason-for-each-ssh-call) passes a reason on) |
+| `OPREASON_SSH_REASON_SOURCE` | where that reason came from: `bash-description`, `powershell-description` or `agy-summary` when [the hook](#coding-agents-a-reason-for-each-ssh-call) took it from a tool call's description; unset for a reason given as such |
+| `OPREASON_HOOK_CONFIG` | the path of the hook's `hook.json` ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call)) |
 | `OPREASON_SSH_EXE` | WSL: the `ssh.exe` that `op-reason-ssh` runs (default: `ssh.exe` in `PATH`) |
 | `OPREASON_SSH_CALL` | the facts of a call from WSL, which `op-reason-ssh` hands to the relay first on `ssh.exe`'s command line (`-o#OPREASON_SSH_CALL=…`); the relay still reads the variable from an older `op-reason-ssh`. Not for you to set |
 
@@ -502,6 +506,136 @@ op-reason.exe --ssh-agent --status             # exit 0 (and its process id) whe
   then asks for each signature). Keep `op-reason-ssh` and `op-reason.exe` at the same release: an older relay reads the
   facts from the environment only, and shows the argument in the ssh command.
 
+### Coding agents: a reason for each SSH call
+
+Agents rarely set `OPREASON_SSH_REASON` by themselves, and a command that runs ssh further down (a script, `make
+deploy`) gives them no cue that it is needed. `op-reason --hook <agent>` is a hook that a coding agent runs before each
+shell command, and it gives each call a reason
+([design](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md)):
+
+| `--hook` | Agent | The description as the reason | An explicit reason for a visible ssh | Commands for another machine |
+| --- | --- | --- | --- | --- |
+| `claude` | Claude Code (the Bash and PowerShell tools) | the tool call's description | yes | yes |
+| `codex` | Codex CLI (0.131 or later) | no: its calls carry no description | yes | yes, a reason the agent wrote |
+| `agy` | Antigravity CLI (`run_command`) | its summary of the command (`toolSummary`, a few words) | yes | yes |
+
+- **The description as the reason.** A command that does not mention `OPREASON_SSH_REASON` gets the description of the
+  tool call (what the agent wrote about the command) as its reason, in front of it:
+  `export OPREASON_SSH_REASON='<description>' OPREASON_SSH_REASON_SOURCE=bash-description; <command>` (PowerShell:
+  `$env:OPREASON_SSH_REASON = '<description>'; $env:OPREASON_SSH_REASON_SOURCE = 'powershell-description'; <command>`).
+  Variables are inherited, so the reason reaches the ssh under git, ansible and scripts alike. The relay's window labels
+  such a reason "Reason (from the Bash tool's description)", its record says `reason_source`, and `op-reason --log`
+  starts it with "(description)". From agy the source is `agy-summary`, the label "Reason (from Antigravity's summary
+  of the command)" and the mark "(summary)". A reason given as such keeps the plain label.
+- **An explicit reason for a visible ssh.** A command that visibly signs (`ssh`, `scp`, `sftp`, `rsync` to a host,
+  `git push`, `pull`, `fetch`, `clone`, `ls-remote`, `remote update`, `submodule update`, `ansible`,
+  `ansible-playbook`, `op-reason-ssh`; also behind `env`, `sudo`, `timeout`, `xargs`, `nix develop --command`,
+  `bash -c '…'` and the like) without `OPREASON_SSH_REASON` is denied, with a message that tells the agent to run it again
+  with a reason (what for, and where to) and points to `op-reason --skill`. Quoted text, here-documents, comments and
+  arguments (`grep ssh ~/.ssh/config`) do not count. What the hook cannot see, such as ssh inside a script, gets the
+  description.
+- **Commands for another machine.** A tool that runs a command on another machine, such as hc's
+  `hc exec --on <machine> -- <command>`, starts it there as a child of its own service: a variable set here does not
+  travel with it. List such tools in `hook.json` (below), and the hook adds the reason and its source to their command
+  line, in the form each takes. The reason goes percent-encoded (`pct:Deploy%20the%20site`), in characters that no
+  shell reads as more than text, and `op-reason-ssh` and the relay on the other side decode it (op-reason of this
+  version or later there). A reason given in the command goes on when it is a quoted string; one made of variables does
+  not.
+
+Register the hook for Claude Code in its settings (`~/.claude/settings.json`), in exec form so that no shell reads the
+command:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [{ "type": "command", "command": "op-reason", "args": ["--hook", "claude"], "timeout": 10 }]
+      }
+    ]
+  }
+}
+```
+
+On Windows the command is `op-reason.exe` (its full path when it is not in `PATH`); add `"onFailure": "continue"`, so
+that a failed hook does not block the call on a Windows without Git Bash.
+
+For Codex, in `~/.codex/hooks.json` (`%USERPROFILE%\.codex\hooks.json`); Codex runs it only after you trust it in
+`/hooks`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "op-reason --hook codex", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+For agy, in `~/.gemini/config/hooks.json` (or a trusted workspace's `.agents/hooks.json`); the top-level key is the
+hook's name:
+
+```json
+{
+  "op-reason": {
+    "PreToolUse": [
+      { "matcher": "run_command", "hooks": [{ "type": "command", "command": "op-reason --hook agy", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+Codex and agy read the command as a string. On Windows, give op-reason.exe's full path when it is not in `PATH`, in the
+form their shell reads (their commands run in PowerShell there, so the words in front are the `$env:` ones):
+
+- Codex reads it with PowerShell: `"commandWindows": "& 'C:\\path\\to\\op-reason.exe' --hook codex"`
+- agy reads it with `cmd /c`: `"command": "\"C:\\path\\to\\op-reason.exe\" --hook agy"`
+
+`hook.json` is optional: `${XDG_CONFIG_HOME:-~/.config}/op-reason/hook.json` on WSL, `%LOCALAPPDATA%\op-reason\hook.json`
+on Windows, or the path in `OPREASON_HOOK_CONFIG`. op-reason reads it on each call and never writes it.
+
+```json
+{
+  "describe": true,
+  "require": true,
+  "ssh-commands": ["deploy-ssh"],
+  "forward": [
+    { "command": ["hc", "exec"], "env": ["--env", "{name}={value}"] },
+    { "command": ["hc", "run"], "env": ["--env", "{name}={value}"] }
+  ]
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `describe` | `true` | fill the reason from the description |
+| `require` | `true` | deny a command that visibly runs ssh without a reason |
+| `ssh-commands` | `[]` | more programs that count as ssh (wrappers of ssh of your own) |
+| `forward` | `[]` | tools that run a command elsewhere. `command`: the words their commands start with (the program, then the words that follow it exactly); `env`: the arguments to add for each variable, with `{name}` and `{value}`, made of letters, digits and `_ = : . / + - %` only. The hook adds them right after the `command` words. The words after `--` are the command run elsewhere, which counts as a visible ssh as well |
+
+With this example, `hc exec --on m -- make deploy` with the description "Deploy the site" runs, after the words in
+front, as
+`hc exec --env OPREASON_SSH_REASON=pct:Deploy%20the%20site --env OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy`,
+and `OPREASON_SSH_REASON='deploy the fix to web1' hc exec --on m -- git push` as
+`OPREASON_SSH_REASON='deploy the fix to web1' hc exec --env OPREASON_SSH_REASON=pct:deploy%20the%20fix%20to%20web1 --on m -- git push`.
+
+- **It never approves a call.** To Claude Code it returns the changed command without a permission decision; Codex
+  and agy take a change only with `allow`, which approves nothing in them (agy's approval is `auto_approve`, which the
+  hook never returns). The agent's permission rules and mode apply to the changed command as they would to its own
+  command, the words in front included. If a changed command asks for approval where the command alone did not, turn
+  the first part off (`"describe": false`).
+- It does nothing in Claude Code's `plan` and `dontAsk` permission modes, where nobody could approve what it changes.
+  Codex and agy send no such mode.
+- A program under the call that sets its own `OPREASON_SSH_REASON` should also set or clear
+  `OPREASON_SSH_REASON_SOURCE`; otherwise its reason is shown as the description.
+- A Windows command that runs Linux commands through `wsl.exe` does not pass the variables into WSL (that takes
+  `WSLENV`). Other agents (Gemini CLI, …) are not covered (their hooks take other input); the variables are the same for
+  them. In Codex, what is typed into a running session does not pass the hook.
+- Do not combine it with another hook that changes the same tool calls: none of the agents says clearly whose change
+  wins.
+
 ### The records
 
 Every signature is recorded in `%LOCALAPPDATA%\op-reason\ssh-log.jsonl` (rotated at 4 MiB, two old files), never with
@@ -515,7 +649,8 @@ Time      Result       Secs  Caller           Reason              Command
 
 A signature that an earlier answer let through or refused refers to that answer's record (`decision`) and names the answer
 (`by`: `allow`, `allow-ssh`, `allow-terminal`, `deny`); the line says "(this ssh)" or "(terminal)" after the result
-when that answer, or the click, covered one ssh or the terminal.
+when that answer, or the click, covered one ssh or the terminal. A reason that the hook took from a tool call's
+description has `reason_source` next to it, and the line starts it with "(description)".
 
 The window and the records mask command lines with the rules of `op` calls (the values of `--session` and
 `--secret-key`, and of `name=value`), also inside the command lines that an argument holds (`bash -c "…"`, `eval '…'`, a
@@ -698,7 +833,8 @@ python3 docs/images/make_readme_svgs.py      # the animations of the READMEs (do
   [docs/superpowers/specs/2026-11-22-front-after-allow-design.md](docs/superpowers/specs/2026-11-22-front-after-allow-design.md);
   the settings: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md);
   the characters that hide text, the values inside command lines and how the facts of an ssh call reach the relay:
-  [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md).
+  [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md);
+  the Claude Code hook: [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md).
 - What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 - Where to read what: [docs/README.md](docs/README.md).
 

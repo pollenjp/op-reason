@@ -1,5 +1,5 @@
 {
-  "about": "Invocations and their expected plan. Read by the Rust core tests (crates/op-reason-core/tests/calls.rs) and by the Windows CI against the PowerShell entry. action: usage | version | skill | completion | log | error | refuse | run. Fields missing from expect are not checked.",
+  "about": "Invocations and their expected plan. Read by the Rust core tests (crates/op-reason-core/tests/calls.rs) and by the Windows CI against the PowerShell entry. action: usage | version | skill | completion | log | settings | hook | error | refuse | run. Fields missing from expect are not checked.",
   "cases": [
     {
       "name": "no arguments prints the wrapper usage",
@@ -422,6 +422,44 @@
       ],
       "expect": {
         "action": "settings"
+      }
+    },
+    {
+      "name": "--hook is the wrapper's option",
+      "invokedAs": "op-reason",
+      "argv": [
+        "--hook",
+        "claude"
+      ],
+      "expect": {
+        "action": "hook"
+      }
+    },
+    {
+      "name": "--hook is the wrapper's option, also under op",
+      "invokedAs": "op",
+      "argv": [
+        "--hook",
+        "claude"
+      ],
+      "expect": {
+        "action": "hook"
+      }
+    },
+    {
+      "name": "--hook after a reason goes to op",
+      "invokedAs": "op",
+      "argv": [
+        "--reason",
+        "X",
+        "--hook"
+      ],
+      "expect": {
+        "action": "run",
+        "mode": "desktop",
+        "opArgs": [
+          "--hook"
+        ]
       }
     },
     {

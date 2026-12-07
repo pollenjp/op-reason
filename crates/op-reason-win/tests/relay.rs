@@ -253,6 +253,7 @@ impl Sandbox {
             .arg(self.pipe())
             .args(steps)
             .env_remove("OPREASON_SSH_REASON")
+            .env_remove("OPREASON_SSH_REASON_SOURCE")
             .env_remove("OPREASON_SSH_CALL")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -553,7 +554,10 @@ fn a_signature_waits_for_the_window_and_an_unanswered_one_is_not_remembered() {
     for round in 0..2 {
         let t0 = Instant::now();
         let child = sb
-            .client(Some("check the time-out"), &["list", "sign"])
+            // percent-encoded, as op-reason's hook passes a reason on through hc exec and the like: decoded
+            .client(Some("pct:check%20the%20time-out"), &["list", "sign"])
+            // where the reason came from: op-reason's hook, from a PowerShell tool call's description
+            .env("OPREASON_SSH_REASON_SOURCE", "powershell-description")
             .spawn()
             .unwrap();
         assert!(
@@ -574,6 +578,7 @@ fn a_signature_waits_for_the_window_and_an_unanswered_one_is_not_remembered() {
     assert_eq!(s["result"], "timeout");
     assert_eq!(s["mode"], "per-call");
     assert_eq!(s["reason"], "check the time-out");
+    assert_eq!(s["reason_source"], "powershell-description");
     assert_eq!(s["key"]["fp"], KEY_FP);
     assert_eq!(
         s["key"]["comment"], "test key",
@@ -900,7 +905,8 @@ fn a_wsl_call_brings_its_facts_and_a_direct_one_is_alone() {
                    "herdr": {"workspace": "w1", "label": "deploy", "pane": "w1:p2"},
                    "cwd": "~/src/r", "repo": "me/r", "branch": "main"},
         "session": null,
-        "reason": "deploy the fix"
+        "reason": "deploy the fix",
+        "reason_source": "bash-description"
     });
     let through = |env: Option<&str>| {
         let mut c = Command::new(wsl.join("wsl.exe"));
@@ -910,6 +916,7 @@ fn a_wsl_call_brings_its_facts_and_a_direct_one_is_alone() {
             .arg(sb.pipe())
             .arg("sign")
             .env_remove("OPREASON_SSH_REASON")
+            .env_remove("OPREASON_SSH_REASON_SOURCE")
             .env_remove("OPREASON_SSH_CALL")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -934,6 +941,7 @@ fn a_wsl_call_brings_its_facts_and_a_direct_one_is_alone() {
     assert_eq!(s["caller"]["herdr"]["label"], "deploy");
     assert_eq!(s["caller"]["repo"], "me/r");
     assert_eq!(s["reason"], "deploy the fix");
+    assert_eq!(s["reason_source"], "bash-description");
     let d = &signs[1];
     assert_eq!(
         d["call"]["rule"], "alone",
@@ -975,6 +983,8 @@ fn a_wsl_call_brings_its_facts_on_ssh_exe_s_command_line() {
         },
         session: None,
         reason: "deploy the fix".into(),
+        // where the reason came from: op-reason's hook, from a Bash tool call's description
+        reason_source: Some("bash-description".into()),
     };
     let arg = call::arg(&facts, &wsl.join("ssh.exe").display().to_string(), &[]).unwrap();
     let out = Command::new(wsl.join("wsl.exe"))
@@ -986,6 +996,7 @@ fn a_wsl_call_brings_its_facts_on_ssh_exe_s_command_line() {
         // session-bind first, as an OpenSSH of 8.9 or later sends it (an ssh.exe that signs before it is `unbound`)
         .env("FAKE_SSH_STEPS", "bind sign")
         .env_remove("OPREASON_SSH_REASON")
+        .env_remove("OPREASON_SSH_REASON_SOURCE")
         .env_remove("OPREASON_SSH_CALL")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1004,6 +1015,10 @@ fn a_wsl_call_brings_its_facts_on_ssh_exe_s_command_line() {
     );
     assert_eq!(s["call"]["root"]["pid"], 4343, "{s}");
     assert_eq!(s["reason"], "deploy the fix", "{s}");
+    assert_eq!(
+        s["reason_source"], "bash-description",
+        "where the reason came from, in the facts on the command line: {s}"
+    );
     assert_eq!(
         s["client"]["cmd"], "ssh.exe -T git@github.com",
         "the facts are not part of the command shown: {s}"

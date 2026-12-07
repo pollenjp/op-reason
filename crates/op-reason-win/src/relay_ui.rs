@@ -18,7 +18,7 @@
 
 use op_reason_core::contract::{Herdr, Place};
 use op_reason_core::lang::Lang;
-use op_reason_core::ssh::call::{CMD_MAX, FULL_MAX};
+use op_reason_core::ssh::call::{self, CMD_MAX, FULL_MAX};
 use op_reason_core::ssh::decide::Answer;
 use op_reason_core::ssh::wire::Purpose;
 use op_reason_core::{args, invisible};
@@ -238,6 +238,9 @@ pub struct Facts {
     pub place: Option<Place>,
     /// The reason; empty when none was given.
     pub reason: String,
+    /// Where the reason came from (`OPREASON_SSH_REASON_SOURCE`), with a reason only: the label above it says so for a
+    /// tool call's description (design `2026-12-06-ssh-reason-hook-design.md` §7).
+    pub reason_source: Option<String>,
     /// The client's command line (masked, at most 300 characters).
     pub command: String,
     /// Where the client connects (from its command line).
@@ -287,6 +290,7 @@ impl Facts {
             distro,
             place,
             reason,
+            reason_source,
             command,
             destination,
             host_key,
@@ -319,6 +323,7 @@ impl Facts {
             distro: opt(distro),
             place: place.as_ref().map(Place::shown),
             reason: line(reason),
+            reason_source: opt(reason_source),
             command: line(command),
             destination: opt(destination),
             host_key: opt(host_key),
@@ -383,6 +388,12 @@ struct Table {
     title_asking: &'static str,
     wsl: &'static str,
     reason: &'static str,
+    /// The label of a reason that op-reason's hook took from the description of a call of Claude Code's Bash tool.
+    reason_bash: &'static str,
+    /// The same for the PowerShell tool.
+    reason_powershell: &'static str,
+    /// The same for the summary of a command of Antigravity CLI.
+    reason_agy: &'static str,
     no_reason: &'static str,
     command: &'static str,
     destination: &'static str,
@@ -477,6 +488,9 @@ const EN: Table = Table {
     title_asking: "SSH key: 1Password is asking",
     wsl: "WSL",
     reason: "Reason",
+    reason_bash: "Reason (from the Bash tool's description)",
+    reason_powershell: "Reason (from the PowerShell tool's description)",
+    reason_agy: "Reason (from Antigravity's summary of the command)",
     no_reason: "no reason given",
     command: "Command",
     destination: "Destination",
@@ -554,6 +568,9 @@ const JA: Table = Table {
     title_asking: "SSH の鍵: 1Password が確認しています",
     wsl: "WSL",
     reason: "理由",
+    reason_bash: "理由 (Bash の説明から)",
+    reason_powershell: "理由 (PowerShell の説明から)",
+    reason_agy: "理由 (Antigravity のコマンドの要約から)",
     no_reason: "理由なし",
     command: "コマンド",
     destination: "接続先",
@@ -850,7 +867,7 @@ fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
         .to_owned(),
         time,
         date,
-        reason_label: t.reason.to_owned(),
+        reason_label: reason_label(t, f).to_owned(),
         reason: if f.reason.is_empty() {
             Reason::Missing(t.no_reason.to_owned())
         } else {
@@ -959,6 +976,18 @@ fn whole(
         header,
         line: line.text.clone(),
         label: root.map(|_| t.whole_label.to_owned()),
+    }
+}
+
+/// The label above the reason: where a reason from a tool call's description came from; a reason given as such keeps
+/// the plain label.
+fn reason_label<'t>(t: &'t Table, f: &Facts) -> &'t str {
+    match f.reason_source.as_deref() {
+        _ if f.reason.is_empty() => t.reason,
+        Some(call::SOURCE_BASH) => t.reason_bash,
+        Some(call::SOURCE_POWERSHELL) => t.reason_powershell,
+        Some(call::SOURCE_AGY) => t.reason_agy,
+        _ => t.reason,
     }
 }
 
@@ -1386,6 +1415,7 @@ mod tests {
                 cwd: r"~\src\r".into(),
             }),
             reason: "push the fix".into(),
+            reason_source: None,
             command: r#"ssh.exe git@github.com "git-receive-pack 'me/r.git'""#.into(),
             destination: Some("git@github.com".into()),
             host_key: Some("SHA256:h".into()),
@@ -2055,6 +2085,47 @@ mod tests {
             "SSH の鍵: 1Password が確認しています"
         );
         assert_eq!(both(&facts(), Phase::Ask).ja, ja);
+    }
+
+    #[test]
+    fn the_label_says_where_a_description_came_from() {
+        let mut f = facts();
+        f.reason_source = Some("bash-description".into());
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::En).reason_label,
+            "Reason (from the Bash tool's description)"
+        );
+        assert_eq!(
+            view(&f, Phase::Asking, Lang::Ja).reason_label,
+            "理由 (Bash の説明から)"
+        );
+        f.reason_source = Some("powershell-description".into());
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::En).reason_label,
+            "Reason (from the PowerShell tool's description)"
+        );
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::Ja).reason_label,
+            "理由 (PowerShell の説明から)"
+        );
+        f.reason_source = Some("agy-summary".into());
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::En).reason_label,
+            "Reason (from Antigravity's summary of the command)"
+        );
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::Ja).reason_label,
+            "理由 (Antigravity のコマンドの要約から)"
+        );
+        f.reason_source = Some("something else".into());
+        assert_eq!(view(&f, Phase::Ask, Lang::En).reason_label, "Reason");
+        f.reason_source = Some("bash-description".into());
+        f.reason = String::new();
+        assert_eq!(
+            view(&f, Phase::Ask, Lang::En).reason_label,
+            "Reason",
+            "no reason: nothing to tell"
+        );
     }
 
     #[test]

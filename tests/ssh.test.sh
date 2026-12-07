@@ -15,10 +15,12 @@
 #     arguments unchanged (spaces, an empty one, --, -V, non-ASCII); binary stdin comes out whole on stdout, stderr is
 #     ssh.exe's alone, and the exit code is ssh.exe's
 #   - nothing of op-reason's in ssh.exe's environment (SendEnv could send it to the server): no OPREASON_SSH_CALL, no
-#     OPREASON_SSH_REASON, and WSLENV keeps the caller's items without the OPREASON_ ones
+#     OPREASON_SSH_REASON or OPREASON_SSH_REASON_SOURCE, and WSLENV keeps the caller's items without the OPREASON_ ones
 #   - the facts from a fake /proc (OPREASON_PROC_ROOT, OPREASON_PROC_START): the rule, the root and the shell with their
 #     PIDs and start times, the caller (a person, or Claude Code with its PID and session), herdr's workspace label and
-#     pane, the repository and branch, the distribution and the normalized reason; ASCII JSON
+#     pane, the repository and branch, the distribution and the normalized reason, and where the reason came from
+#     (OPREASON_SSH_REASON_SOURCE, kept with a reason only); a reason that the hook passed on (pct:…) decoded before
+#     it is shown (a U+202E in it as <U+202E>); ASCII JSON
 #   - the root's line whole, masked, with its length (cmd_chars), for the relay's full text; a line too long for the
 #     command line (the facts at most 24000 characters, some 23,900 here) cut to fit, longer than the records' 1000
 #     characters
@@ -44,14 +46,15 @@ trap 'rm -rf "${work}"' EXIT
 mkdir -p "${work}/bin" "${work}/rec" "${work}/other"
 ln -s "${bin}" "${work}/bin/op-reason-ssh"
 
-# The fake ssh.exe: records its arguments (NUL after each), WSLENV, OPREASON_SSH_CALL and OPREASON_SSH_REASON, copies
-# stdin to stdout, writes one line on stderr and exits with FAKE_RC.
+# The fake ssh.exe: records its arguments (NUL after each), WSLENV, OPREASON_SSH_CALL, OPREASON_SSH_REASON and
+# OPREASON_SSH_REASON_SOURCE, copies stdin to stdout, writes one line on stderr and exits with FAKE_RC.
 fake "${work}/bin/ssh.exe" <<'EOF'
 dir=${FAKE_SSH_DIR:?}
 printf '%s\0' "$@" >"${dir}/args"
 printf '%s' "${WSLENV-<unset>}" >"${dir}/wslenv"
 printf '%s' "${OPREASON_SSH_CALL-<unset>}" >"${dir}/env-call"
 printf '%s' "${OPREASON_SSH_REASON-<unset>}" >"${dir}/env-reason"
+printf '%s' "${OPREASON_SSH_REASON_SOURCE-<unset>}" >"${dir}/env-source"
 echo "${FAKE_SSH_NAME:-ssh.exe}" >"${dir}/which"
 cat
 echo "FAKE-SSH-ERR" >&2
@@ -120,6 +123,7 @@ run() {
   (
     cd "${repo}/sub" || exit 99
     env -u OPREASON_SSH_CALL -u OPREASON_SSH_REASON -u OPREASON_SSH_EXE -u CLAUDE_CODE_SESSION_ID -u HERDR_ENV -u WSLENV \
+      -u OPREASON_SSH_REASON_SOURCE \
       PATH="${work}/bin:${PATH}" FAKE_SSH_DIR="${work}/rec" HOME="${work}" WSL_DISTRO_NAME=Ubuntu-Test \
       "${envs[@]}" "${work}/bin/op-reason-ssh" "$@" <"${work}/in" >"${work}/stdout" 2>"${work}/stderr"
   )
@@ -202,6 +206,29 @@ check "the repository and branch" test "$(call_field '"\(.caller.repo) \(.caller
 # shellcheck disable=SC2088 # the literal ~ that op-reason-ssh writes for the home directory
 check "the directory with ~" test "$(call_field .caller.cwd)" = '~/repo/sub'
 check "the reason, normalized" test "$(call_field .reason)" = 'push the fix to review'
+check "a reason given as such has no source" test "$(call_field .reason_source)" = null
+unset detail
+
+echo "== where the reason came from"
+run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 OPREASON_SSH_REASON='Deploy the site' \
+  OPREASON_SSH_REASON_SOURCE=bash-description -- host
+detail=$(cat "${work}/rec/call")
+check "the source next to the reason" \
+  test "$(call_field '"\(.reason) / \(.reason_source)"')" = 'Deploy the site / bash-description'
+check "in the facts on the command line, not in ssh.exe's environment" \
+  test "$(cat "${work}/rec/env-reason") $(cat "${work}/rec/env-source")" = '<unset> <unset>'
+run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 OPREASON_SSH_REASON_SOURCE=bash-description -- host
+detail=$(cat "${work}/rec/call")
+check "no reason: no source either" test "$(call_field .reason_source)" = null
+run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 \
+  OPREASON_SSH_REASON='pct:Deploy%20the%20site%20%E3%81%A0' OPREASON_SSH_REASON_SOURCE=bash-description -- host
+detail=$(cat "${work}/rec/call")
+check "a reason passed on by the hook (pct:) is decoded" test "$(call_field .reason)" = 'Deploy the site だ'
+# U+202E (right-to-left override) percent-encoded: decoded first, then shown as its code point
+run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 \
+  OPREASON_SSH_REASON='pct:Deploy%20%E2%80%AEgnp.exe' OPREASON_SSH_REASON_SOURCE=bash-description -- host
+detail=$(cat "${work}/rec/call")
+check "a passed-on reason that reverses text shows <U+202E>" test "$(call_field .reason)" = 'Deploy <U+202E>gnp.exe'
 unset detail
 
 echo "== The facts of Claude Code's command"

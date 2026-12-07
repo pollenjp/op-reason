@@ -40,6 +40,27 @@
   loses its `OPREASON_…` items. Update `op-reason.exe` with it: an older relay finds no facts (the call is asked as a WSL
   ssh without `op-reason-ssh`) and shows the argument in the ssh command; the relay still reads `OPREASON_SSH_CALL`
   from an older `op-reason-ssh`.
+- **`op-reason --hook claude|codex|agy`: a reason for each SSH call from Claude Code, Codex CLI and Antigravity CLI.**
+  A hook that the agent runs before each shell command (Claude Code's Bash and PowerShell tools, Codex's shell tool,
+  agy's `run_command`), in the WSL executable and in `op-reason.exe`. A command that does not mention
+  `OPREASON_SSH_REASON` gets the tool call's description (agy: its summary of the command; Codex's calls carry none) as
+  its reason, put in front of it with `OPREASON_SSH_REASON_SOURCE` (`bash-description`, `powershell-description`,
+  `agy-summary`), so that ssh run by scripts, git and
+  ansible says what it is for. A command that visibly runs ssh (`ssh`, `scp`, `sftp`, `rsync` to a host, git `push`,
+  `pull`, `fetch`, `clone`, `ls-remote`, ansible, `op-reason-ssh`, also behind wrappers and `bash -c`) without a reason
+  is denied, with a message that tells the agent how to give one; quoted text, here-documents, comments and arguments
+  do not count. `hook.json` (`forward`, empty by default) names the tools that run a command on another machine and
+  how they take a variable, such as `hc exec --env K=V`, and the hook passes the reason on to them, percent-encoded
+  (`pct:…`) so that only characters no shell reads as more than text go into the command. The hook never approves a
+  call, and does nothing in the `plan` and `dontAsk` permission modes.
+- **The SSH relay says where a reason came from**: "Reason (from the Bash tool's description)" (or the PowerShell
+  tool's) above a reason that the hook took from a description. `op-reason-ssh` carries `OPREASON_SSH_REASON_SOURCE`
+  in the facts of the call on `ssh.exe`'s command line (`reason_source`, optional: the facts stay version 1; not in
+  `ssh.exe`'s environment), `ssh-sign` records have `reason_source`, and `op-reason --log` starts such a reason with
+  "(description)". `op-reason-ssh` and the relay read a value of `OPREASON_SSH_REASON` that starts with `pct:` as
+  percent-encoded UTF-8.
+- The guide for agents (`op-reason --skill`) says how to give ssh a reason (what for, and where to) and what the hook
+  does.
 
 ## 0.9.1 — 2026-12-04
 
