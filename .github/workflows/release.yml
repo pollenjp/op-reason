@@ -41,10 +41,11 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # op-reason-windows.zip: op-reason.exe (crates/op-reason-win, a Cargo workspace of its own; not signed) and the
-  # PowerShell fallback (launcher.ps1, op-reason.ps1, op-reason.cmd), with SKILL.md, the READMEs and the licenses.
+  # op-reason-windows.zip and op-reason-windows.msi: op-reason.exe (crates/op-reason-win, a Cargo workspace of its own;
+  # not signed) and the PowerShell fallback (launcher.ps1, op-reason.ps1, op-reason.cmd), with SKILL.md, the READMEs and
+  # the licenses.
   windows:
-    name: Windows zip
+    name: Windows zip and MSI
     runs-on: windows-2025
     defaults:
       run:
@@ -55,13 +56,15 @@ jobs:
         run: rustup toolchain install
       - name: Build (the C runtime linked statically, see crates/op-reason-win/.cargo/config.toml)
         run: cargo build --locked --release -p op-reason-win
-      # windows-exe.yml runs the same script on every pull request
+      # windows-exe.yml runs the same scripts on every pull request
       - name: Assets
         shell: pwsh
-        run: ../../.github/scripts/windows-dist.ps1 -Exe target/release/op-reason.exe -Out dist
+        run: |
+          ../../.github/scripts/windows-dist.ps1 -Exe target/release/op-reason.exe -Out dist
+          ../../.github/scripts/windows-msi.ps1 -Exe target/release/op-reason.exe -Out dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-zip
+          name: windows-dist
           path: crates/op-reason-win/dist/*
           if-no-files-found: error
 

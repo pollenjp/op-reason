@@ -573,6 +573,19 @@ checks' preparation (started in a terminal with `$exe`). In the commands, `\xe2\
 | H6 (optional) | With an `op-reason-ssh` of 0.9.1 or older (from its release) and this relay: S3's command with `check H6: an older op-reason-ssh` | The window has the WSL line, the caller and the reason as before (the relay still reads `OPREASON_SSH_CALL`) |
 | H7 | In WSL: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`. Click **Show full text** under the box; read the text; **Deny** | The row under the box gives the line's length (some 1,300 chars) and the button. The full text shows the command first, `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`, then "The root's whole command line:" and the `bash -c "…"` line, masked the same: no `h7-not-a-secret` anywhere, nothing drawn from right to left |
 
+## Checks of the Windows MSI installer (M1–M4)
+
+The interactive wizard (`WixUI_FeatureTree`), SmartScreen / Smart App Control behavior, Start Menu search, and
+**Installed apps** Modify/Uninstall ([2026-12-07-windows-installer-design.md](superpowers/specs/2026-12-07-windows-installer-design.md)).
+CI runs silent install/uninstall (`tests/windows/msi-install.test.ps1`); these checks cover the GUI on a real desktop
+using `op-reason-windows.msi` from the release or pull request artifact.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| M1 | Double click `op-reason-windows.msi` and finish with the default selections | No UAC prompt. License screen shows the dual MIT / Apache-2.0 text; Custom Setup shows `op-reason`, `Add to user PATH` (on), `Use PowerShell entry first (for Smart App Control)` (off), `Start Menu shortcut` (on), `Desktop shortcut` (off). A new PowerShell or cmd terminal runs `op-reason --version`, Windows Search finds **op-reason** (opens the settings window), and `op-reason --settings get start-menu` reports `on` |
+| M2 | Open **Settings → Apps → Installed apps → op-reason → Modify**, enable **Desktop shortcut** and **Use PowerShell entry first (for Smart App Control)**, finish | Desktop gets `op-reason.lnk` (opens the settings window). In a new cmd terminal, `where op-reason` lists `powershell-entry\op-reason.cmd` before `op-reason.exe` |
+| M3 | Open **Settings → Apps → Installed apps → op-reason → Uninstall** | `%LOCALAPPDATA%\Programs\op-reason`, both shortcuts, and the installer's user `PATH` entries are gone; `%LOCALAPPDATA%\op-reason` (logs and `settings.json`) remains intact |
+| M4 | (On a machine with Smart App Control on) Double click `op-reason-windows.msi` | Note whether Smart App Control blocks the unsigned MSI; if blocked, confirm the `op-reason-windows.zip` fallback in README works |
 ## Open question: does plain `signout` close only one process's session?
 
 op-reason ends each call with `op.exe signout --all`, which also closes sessions of other processes (for example an

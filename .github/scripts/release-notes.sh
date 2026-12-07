@@ -78,8 +78,9 @@ unwrap() {
 ## Assets
 
 See the [README](https://github.com/pollenjp/op-reason#readme) for installation. `op-reason-<arch>-linux` is the WSL
-executable. `op-reason-windows.zip` holds `op-reason.exe` (the Windows entry, and the window of calls from WSL; not
-signed) and the PowerShell fallback for machines where Smart App Control blocks `op-reason.exe`. Install both on a WSL
-machine. Each asset has a `.sha256` file.
+executable. `op-reason-windows.msi` is the per-user Windows installer (adds `PATH` and optional shortcuts; not signed),
+and `op-reason-windows.zip` holds the same files (`op-reason.exe`, `launcher.ps1` and the PowerShell fallback for
+machines where Smart App Control blocks `op-reason.exe` or the unsigned installer). Install both on a WSL machine. Each
+asset has a `.sha256` file.
 EOF
 } | unwrap

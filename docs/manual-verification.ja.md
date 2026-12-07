@@ -559,6 +559,19 @@ Windows のアプリのモードが暗いとき・明るいときの、`op-reaso
 | H6 (任意) | 0.9.1 以前の `op-reason-ssh` (その Release のもの) とこの中継で: S3 のコマンドを `check H6: an older op-reason-ssh` で | ウィンドウに WSL の行・呼び手・理由が前と同じく出る (中継は `OPREASON_SSH_CALL` も読む) |
 | H7 | WSL で: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`。枠の下の **全文を表示** を押し、全文を読んで **拒否** | 枠の下の行に、行の全体の字数 (約 1,300 字) とボタンが出る。全文は、先に包みの中のコマンド `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`、続けて「起点のコマンド行の全体:」と `bash -c "…"` の行を、同じ伏せ字で出す。どこにも `h7-not-a-secret` は無く、右から左に描かれる所も無い |
 
+## Windows MSI インストーラーを確かめること (M1〜M4)
+
+対話ウィザード (`WixUI_FeatureTree`)・SmartScreen / Smart App Control の挙動・スタートメニューの検索・**インストールされているアプリ** の
+変更 / アンインストール ([2026-12-07-windows-installer-design.md](superpowers/specs/2026-12-07-windows-installer-design.md))。
+CI はサイレント導入・削除 (`tests/windows/msi-install.test.ps1`) を流します。ここでは Release または PR の成果物の
+`op-reason-windows.msi` で、実機の GUI を確かめます。
+
+| # | すること | 期待すること |
+| --- | --- | --- |
+| M1 | `op-reason-windows.msi` をダブルクリックし、既定の選択のまま進める | UAC の確認は出ない。ライセンス画面に MIT / Apache-2.0 の文が出、Custom Setup に `op-reason`・`Add to user PATH` (オン)・`Use PowerShell entry first (for Smart App Control)` (オフ)・`Start Menu shortcut` (オン)・`Desktop shortcut` (オフ) が並ぶ。新しく開いた PowerShell や cmd で `op-reason --version` が通り、スタート検索で **op-reason** (設定ウィンドウ) が見つかり、`op-reason --settings get start-menu` が `on` になる |
+| M2 | **設定 → アプリ → インストールされているアプリ → op-reason → 変更** を開き、**Desktop shortcut** と **Use PowerShell entry first (for Smart App Control)** をオンにして進める | デスクトップに `op-reason.lnk` (設定ウィンドウを開く) ができる。新しく開いた cmd で `where op-reason` の先頭が `powershell-entry\op-reason.cmd` になる |
+| M3 | **設定 → アプリ → インストールされているアプリ → op-reason → アンインストール** を選ぶ | `%LOCALAPPDATA%\Programs\op-reason`・両方のショートカット・インストーラーが足したユーザーの `PATH` の行が消え、`%LOCALAPPDATA%\op-reason` (記録と `settings.json`) はそのまま残る |
+| M4 | (Smart App Control がオンのマシンで) `op-reason-windows.msi` をダブルクリックする | 未署名の MSI が Smart App Control に止められるかを控え、止められた場合は README の `op-reason-windows.zip` 経路で入れられることを確かめる |
 ## まだ分かっていないこと: `--all` の無い `signout` は 1 つのプロセスの session だけを閉じるか
 
 op-reason は呼び出しの終わりに `op.exe signout --all` を打ち、これはほかのプロセスの session (別のタブで手で打った `op`

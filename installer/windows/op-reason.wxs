@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Per-user Windows Installer (MSI) for op-reason (WiX Toolset v3).
+  Design: docs/superpowers/specs/2026-12-07-windows-installer-design.md
+
+  Built by .github/scripts/windows-msi.ps1 with:
+    candle.exe -arch x64 -dProductVersion=<X.Y.Z> -dStageDir=<stage> -dLicenseRtf=<rtf> installer\windows\op-reason.wxs
+    light.exe -ext WixUIExtension -sice:ICE91 -out <out>\op-reason-windows.msi op-reason.wixobj
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="op-reason"
+           Language="1033"
+           Version="$(var.ProductVersion)"
+           Manufacturer="pollenjp"
+           UpgradeCode="7B94B729-8D4C-469E-A8F6-71A79E160354">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perUser"
+             Description="op-reason Windows installer"
+             Comments="Unofficial wrapper for the 1Password CLI on Windows and WSL" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  Schedule="afterInstallInitialize" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Default level 100: Level 1 features install by default; Level 1000 features are opt-in. -->
+    <Property Id="INSTALLLEVEL" Value="100" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/pollenjp/op-reason" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/pollenjp/op-reason#readme" />
+
+    <!--
+      Remember Property Pattern for INSTALLFOLDER so uninstall, modify, repair, and upgrade restore
+      a custom install directory (and RemoveEnvironmentStrings removes the exact PATH entries added),
+      while still honoring an explicit command-line INSTALLFOLDER=... override.
+    -->
+    <Property Id="REMEMBERED_INSTALLFOLDER">
+      <RegistrySearch Id="RememberedInstallFolderSearch"
+                      Root="HKCU"
+                      Key="Software\pollenjp\op-reason"
+                      Name="InstallDir"
+                      Type="raw"
+                      Win64="yes" />
+    </Property>
+    <CustomAction Id="SaveCmdLineInstallFolder"
+                  Property="CMDLINE_INSTALLFOLDER"
+                  Value="[INSTALLFOLDER]"
+                  Execute="firstSequence" />
+    <CustomAction Id="RestoreRememberedInstallFolder"
+                  Property="INSTALLFOLDER"
+                  Value="[REMEMBERED_INSTALLFOLDER]"
+                  Execute="firstSequence" />
+    <CustomAction Id="RestoreCmdLineInstallFolder"
+                  Property="INSTALLFOLDER"
+                  Value="[CMDLINE_INSTALLFOLDER]"
+                  Execute="firstSequence" />
+
+    <InstallUISequence>
+      <Custom Action="SaveCmdLineInstallFolder" Before="AppSearch">INSTALLFOLDER</Custom>
+      <Custom Action="RestoreRememberedInstallFolder" After="AppSearch">REMEMBERED_INSTALLFOLDER AND NOT CMDLINE_INSTALLFOLDER</Custom>
+      <Custom Action="RestoreCmdLineInstallFolder" After="RestoreRememberedInstallFolder">CMDLINE_INSTALLFOLDER</Custom>
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <Custom Action="SaveCmdLineInstallFolder" Before="AppSearch">INSTALLFOLDER</Custom>
+      <Custom Action="RestoreRememberedInstallFolder" After="AppSearch">REMEMBERED_INSTALLFOLDER AND NOT CMDLINE_INSTALLFOLDER</Custom>
+      <Custom Action="RestoreCmdLineInstallFolder" After="RestoreRememberedInstallFolder">CMDLINE_INSTALLFOLDER</Custom>
+    </InstallExecuteSequence>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="op-reason">
+            <Directory Id="POWERSHELLENTRYDIR" Name="powershell-entry" />
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <Feature Id="Core"
+             Title="op-reason"
+             Description="Installs op-reason.exe, launcher.ps1, powershell-entry, SKILL.md, READMEs, and licenses."
+             Level="1"
+             Absent="disallow"
+             AllowAdvertise="no"
+             ConfigurableDirectory="INSTALLFOLDER"
+             Display="expand">
+      <ComponentGroupRef Id="CoreComponents" />
+
+      <Feature Id="PathExe"
+               Title="Add to user PATH"
+               Description="Adds the install folder (op-reason.exe) to your user PATH so new terminals can run op-reason."
+               Level="1"
+               AllowAdvertise="no"
+               Display="expand">
+        <ComponentRef Id="PathExeEnv" />
+
+        <Feature Id="PathPowerShellEntry"
+                 Title="Use PowerShell entry first (for Smart App Control)"
+                 Description="Adds powershell-entry ahead of the install folder in your user PATH so op-reason runs through PowerShell where Smart App Control blocks op-reason.exe."
+                 Level="1000"
+                 AllowAdvertise="no">
+          <ComponentRef Id="PathPowerShellEntryEnv" />
+        </Feature>
+      </Feature>
+
+      <Feature Id="StartMenuShortcut"
+               Title="Start Menu shortcut"
+               Description="Adds an op-reason shortcut (opens the settings window) to your Start Menu."
+               Level="1"
+               AllowAdvertise="no">
+        <ComponentRef Id="StartMenuShortcutComp" />
+      </Feature>
+
+      <Feature Id="DesktopShortcut"
+               Title="Desktop shortcut"
+               Description="Adds an op-reason shortcut (opens the settings window) to your Desktop."
+               Level="1000"
+               AllowAdvertise="no">
+        <ComponentRef Id="DesktopShortcutComp" />
+      </Feature>
+    </Feature>
+
+    <UIRef Id="WixUI_FeatureTree" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+  </Product>
+
+  <Fragment>
+    <!-- Exact 1:1 file parity with op-reason-windows.zip (.github/scripts/windows-dist.ps1). -->
+    <ComponentGroup Id="CoreComponents">
+      <ComponentRef Id="CoreExeComp" />
+      <ComponentRef Id="CoreTopFilesComp" />
+      <ComponentRef Id="CorePsEntryFilesComp" />
+    </ComponentGroup>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="CoreExeComp" Guid="5E65063D-9B0D-4F18-B7E9-55033DFD2D71">
+        <File Id="OpReasonExe" Source="$(var.StageDir)\op-reason.exe" KeyPath="no" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\pollenjp\op-reason"
+                       Name="InstallDir"
+                       Type="string"
+                       Value="[INSTALLFOLDER]"
+                       KeyPath="yes" />
+      </Component>
+
+      <Component Id="CoreTopFilesComp" Guid="8E5D64B0-A1E3-48A0-A373-74E7BF69B24F">
+        <File Id="LauncherPs1" Source="$(var.StageDir)\launcher.ps1" KeyPath="no" />
+        <File Id="SkillMd" Source="$(var.StageDir)\SKILL.md" KeyPath="no" />
+        <File Id="ReadmeMd" Source="$(var.StageDir)\README.md" KeyPath="no" />
+        <File Id="ReadmeJaMd" Source="$(var.StageDir)\README.ja.md" KeyPath="no" />
+        <File Id="LicenseMit" Source="$(var.StageDir)\LICENSE-MIT" KeyPath="no" />
+        <File Id="LicenseApache" Source="$(var.StageDir)\LICENSE-APACHE" KeyPath="no" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\pollenjp\op-reason"
+                       Name="TopFiles"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+
+      <Component Id="PathExeEnv" Guid="2F6E7F8A-4929-424C-AEBA-71B0E82E5D36">
+        <Environment Id="UserPathExe"
+                     Name="PATH"
+                     Value="[INSTALLFOLDER]"
+                     Permanent="no"
+                     Part="last"
+                     Action="set"
+                     System="no" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\pollenjp\op-reason"
+                       Name="PathExe"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="POWERSHELLENTRYDIR">
+      <Component Id="CorePsEntryFilesComp" Guid="B37C3A9E-7C64-4821-8892-F64B7B542E1B">
+        <File Id="PsEntryOpReasonPs1" Source="$(var.StageDir)\powershell-entry\op-reason.ps1" KeyPath="no" />
+        <File Id="PsEntryOpReasonCmd" Source="$(var.StageDir)\powershell-entry\op-reason.cmd" KeyPath="no" />
+        <File Id="PsEntryLauncherPs1" Source="$(var.StageDir)\powershell-entry\launcher.ps1" KeyPath="no" />
+        <File Id="PsEntrySkillMd" Source="$(var.StageDir)\powershell-entry\SKILL.md" KeyPath="no" />
+        <RemoveFolder Id="RemovePowerShellEntryDir" Directory="POWERSHELLENTRYDIR" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\pollenjp\op-reason"
+                       Name="PowerShellEntryFiles"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+
+      <Component Id="PathPowerShellEntryEnv" Guid="D1C42D53-9B3E-4C17-93C8-8F0644F8C46A">
+        <Environment Id="UserPathPowerShellEntry"
+                     Name="PATH"
+                     Value="[POWERSHELLENTRYDIR]"
+                     Permanent="no"
+                     Part="first"
+                     Action="set"
+                     System="no" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\pollenjp\op-reason"
+                       Name="PathPowerShellEntry"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Matches crates/op-reason-win/src/win/settings/shortcut.rs (op-reason.lnk opens the settings window). -->
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcutComp" Guid="C9A7A50C-D9B8-4D9F-B9DF-2381974D15B2">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="op-reason"
+                  Description="op-reason settings"
+                  Target="[INSTALLFOLDER]op-reason.exe"
+                  Arguments="--settings"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Show="minimized"
+                  Advertise="no" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\pollenjp\op-reason"
+                       Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcutComp" Guid="A7F31E61-1064-4895-9331-72A65AD62D4E">
+        <Shortcut Id="DesktopShortcut"
+                  Name="op-reason"
+                  Description="op-reason settings"
+                  Target="[INSTALLFOLDER]op-reason.exe"
+                  Arguments="--settings"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Show="minimized"
+                  Advertise="no" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\pollenjp\op-reason"
+                       Name="DesktopShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

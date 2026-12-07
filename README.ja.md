@@ -58,18 +58,18 @@ launcher `launcher.ps1` が新しい `powershell.exe` で同じ仕事をしま�
 - WSL の側: Windows の interop が使える WSL 2 (Windows の `PATH` が WSL の `PATH` に入っていて、`op.exe`・`op-reason.exe`・
   `wslpath` が見つかること)
 - Windows に、**設定 → 開発者 → 1Password CLI と連携** を入れた 1Password のデスクトップアプリ、1Password CLI
-  (`op.exe`。たとえば `winget install AgileBits.1Password.CLI`)、op-reason の Windows の zip (WSL からの呼び出しも、その
-  `op-reason.exe` でウィンドウを出します)
+  (`op.exe`。たとえば `winget install AgileBits.1Password.CLI`)、Windows 向けの op-reason (MSI インストーラーまたは
+  Windows の zip。WSL からの呼び出しも、その `op-reason.exe` でウィンドウを出します)
 - Windows PowerShell 5.1 (Windows に入っています)。回避経路 (`launcher.ps1` と PowerShell の入口) だけが使います
 
 ## 入れ方
 
 ### Release から
 
-Release は v0.1.0 から始まります。各 Release に、x86_64 と aarch64 の Linux の静的な実行ファイルと Windows の zip が、
-それぞれ SHA-256 のファイルつきであります。**WSL では両方を入れてください**: 下の Linux の実行ファイルと、
-[Windows で](#windows-で) に書いた Windows の zip です (WSL からの呼び出しは、その `op-reason.exe` でウィンドウを出します。両方とも
-同じ版にしてください)。
+Release は v0.1.0 から始まります。各 Release に、x86_64 と aarch64 の Linux の静的な実行ファイル、Windows の MSI
+インストーラー (`op-reason-windows.msi`)、Windows の zip (`op-reason-windows.zip`) が、それぞれ SHA-256 のファイルつきで
+あります。**WSL では両方を入れてください**: 下の Linux の実行ファイルと、[Windows で](#windows-で) に書いた Windows 向けの
+op-reason です (WSL からの呼び出しは、その `op-reason.exe` でウィンドウを出します。両方とも同じ版にしてください)。
 
 ```sh
 arch=$(uname -m)   # x86_64 か aarch64
@@ -98,7 +98,15 @@ flake の input にもできます: `packages.<system>.default` と `packages.<s
 
 ### Windows で
 
-各 Release に `op-reason-windows.zip` (と `.sha256`) があります:
+各 Release に、同じ中身が入った 2 つの Windows 向けパッケージ (それぞれ `.sha256` つき) があります:
+
+- **`op-reason-windows.msi`**: ユーザー単位の Windows インストーラー (管理者権限・UAC 不要)。既定で
+  `%LOCALAPPDATA%\Programs\op-reason` に入れ、ユーザーの `PATH` に足します。ショートカットや `powershell-entry` の `PATH`
+  優先も選べ、アンインストールで入れたものをまとめて外せます。
+- **`op-reason-windows.zip`**: 同じ中身の zip。自動配布スクリプト向け、または未署名の MSI 自体が Smart App Control に
+  止められるマシン向けです。
+
+どちらも中身は同じです:
 
 - `op-reason.exe`: Windows の入口です。理由・lock・ウィンドウ・`op.exe`・sign out・記録まで、1 回の呼び出しを 1 つの program で
   こなします。WSL からの呼び出しのウィンドウを出すのもこれです。
@@ -106,7 +114,54 @@ flake の input にもできます: `packages.<system>.default` と `packages.<s
 - `powershell-entry\`: PowerShell の入口です。Smart App Control に `op-reason.exe` を止められるマシン向けです (下)。
 - `SKILL.md`・README・ライセンス。
 
-展開して 1 つのフォルダーに置き、そのフォルダーを `PATH` に足します。PowerShell で:
+#### MSI インストーラーで入れる
+
+最新の Release から `op-reason-windows.msi` と `op-reason-windows.msi.sha256` を落とし、SHA-256 を確かめて実行します
+(管理者権限は要りません)。PowerShell で:
+
+```powershell
+$base = 'https://github.com/pollenjp/op-reason/releases/latest/download'
+$msi = "$env:TEMP\op-reason-windows.msi"
+Invoke-WebRequest "$base/op-reason-windows.msi" -OutFile $msi -UseBasicParsing
+Invoke-WebRequest "$base/op-reason-windows.msi.sha256" -OutFile "$msi.sha256" -UseBasicParsing
+$want = (Get-Content "$msi.sha256").Split(' ')[0]
+if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $want) { throw 'SHA-256 が合いません' }
+Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"" -Wait
+```
+
+Custom Setup のツリーで入れる項目を選べます (入れたあとも **設定 → アプリ → インストールされているアプリ → op-reason → 変更**
+から付け外しできます):
+
+- **op-reason** (必須): 上のファイル一式を `%LOCALAPPDATA%\Programs\op-reason` (または指定したフォルダー) に置きます。
+- **Add to user PATH** (既定でオン): インストール先のフォルダーをユーザーの `PATH` に足し、これから開く端末から `op-reason`
+  を呼べるようにします。
+  - **Use PowerShell entry first (for Smart App Control)** (既定でオフ): `<インストール先>\powershell-entry` をインストール先より
+    前にユーザーの `PATH` へ足します。
+- **Start Menu shortcut** (既定でオン): スタートメニューに `op-reason.lnk` (`op-reason.exe --settings`) を置きます
+  (`op-reason --settings set start-menu on` と同じ形です)。
+- **Desktop shortcut** (既定でオフ): デスクトップに `op-reason.lnk` (`op-reason.exe --settings`) を置きます。
+
+サイレント導入 (`msiexec /qn`) の例:
+
+```powershell
+msiexec /i "$msi" /qn                                                              # 既定: PATH + スタートメニュー
+msiexec /i "$msi" /qn ADDLOCAL=Core,PathExe,PathPowerShellEntry                    # PowerShell の入口を PATH の先頭に
+msiexec /i "$msi" /qn ADDLOCAL=Core,PathExe,StartMenuShortcut,DesktopShortcut      # PATH + スタートメニュー + デスクトップ
+```
+
+- **SSH の中継が動いているときの版上げ**: 先に中継を止め (`op-reason --settings relay stop`、またはトレイのアイコン /
+  設定ウィンドウから)、新しい MSI を流したあとに起こし直してください (`op-reason --settings relay start`)。
+- **アンインストール** (**インストールされているアプリ** または `msiexec /x "$msi" /qn`) で、入れたファイル・インストーラーが足した
+  `PATH`・インストーラーが置いたショートカットが外れます。`%LOCALAPPDATA%\op-reason` の記録と設定は残ります (SSH の中継のタスクが
+  不要なら、先に `op-reason --settings set relay.autostart off` で外してください)。
+- **同じフォルダーで MSI と zip 展開を混ぜない**: マシンごとにどちらか一方にしてください。手動の zip から MSI へ切り替えるときは、
+  手で足した `PATH` の行を先に外しておくと、アンインストールまで MSI がきれいに管理できます。
+
+#### zip で入れる (ポータブル / Smart App Control の回避経路)
+
+`op-reason-windows.msi` には署名が無いため、Windows 11 の Smart App Control にインストーラー自体が止められることがあります。
+その場合 (や、自動配布スクリプトで版を固定したい場合) は、`op-reason-windows.zip` を展開して 1 つのフォルダーに置き、そのフォルダーを
+`PATH` に足します。PowerShell で:
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\op-reason"    # どのフォルダーでもよい (下で PATH に足す)
@@ -128,9 +183,9 @@ if (($userPath -split ';') -notcontains $dir) {
 
 新しい `PATH` は、これから開く端末に効きます。WSL に効くのは `wsl --shutdown` の後です (か、`OPREASON_EXE` を入れます)。
 
-- **`op-reason.exe` には署名がありません。** 起こす前に Windows が警告を出すことがあり (SmartScreen)、Smart App Control が
-  オンだと起こすこと自体を断ることがあります (新しい版でもまた断られえます)。そのとき WSL からの呼び出しは、ひとりでに
-  `launcher.ps1` へ回ります (stderr に 1 行そう出ます)。Windows では下の PowerShell の入口を使ってください。
+- **`op-reason.exe` と `op-reason-windows.msi` には署名がありません。** 起こす前に Windows が警告を出すことがあり (SmartScreen)、
+  Smart App Control がオンだと起こすこと自体を断ることがあります (新しい版でもまた断られえます)。そのとき WSL からの呼び出しは、
+  ひとりでに `launcher.ps1` へ回ります (stderr に 1 行そう出ます)。Windows では下の PowerShell の入口を使ってください。
 - PowerShell・cmd.exe・ほかの program のどれからも同じように呼べ、引数はそのまま `op` に届きます (`--` も引用符なしで
   届きます)。
 - **端末の外から起こすと** (タスク スケジューラーのタスク・ダブルクリック・ショートカット)、Windows 11 24H2 以降
@@ -876,7 +931,9 @@ python3 docs/images/make_readme_svgs.py      # README の動く図 (docs/images/
   文字を隠す字・コマンド行の中の値・ssh の呼び出しの事実の渡し方は
   [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) (英語)、
   Claude Code の hook は [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md) (英語)、
-  まとめて 1 回で承認する呼び出しは [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md) (英語)
+  まとめて 1 回で承認する呼び出しは [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md) (英語)、
+  Windows MSI インストーラーは
+  [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md) (英語)
 - 版ごとに変わったこと: [CHANGELOG.md](CHANGELOG.md) (英語)
 - どこに何があるか: [docs/README.md](docs/README.md)
 
