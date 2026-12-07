@@ -55,9 +55,10 @@
   call, and does nothing in the `plan` and `dontAsk` permission modes.
 - **The SSH relay says where a reason came from**: "Reason (from the Bash tool's description)" (or the PowerShell
   tool's) above a reason that the hook took from a description. `op-reason-ssh` carries `OPREASON_SSH_REASON_SOURCE`
-  in `OPREASON_SSH_CALL` (`reason_source`, optional: the call stays version 1), `ssh-sign` records have
-  `reason_source`, and `op-reason --log` starts such a reason with "(description)". `op-reason-ssh` and the relay
-  read a value of `OPREASON_SSH_REASON` that starts with `pct:` as percent-encoded UTF-8.
+  in the facts of the call on `ssh.exe`'s command line (`reason_source`, optional: the facts stay version 1; not in
+  `ssh.exe`'s environment), `ssh-sign` records have `reason_source`, and `op-reason --log` starts such a reason with
+  "(description)". `op-reason-ssh` and the relay read a value of `OPREASON_SSH_REASON` that starts with `pct:` as
+  percent-encoded UTF-8.
 - The guide for agents (`op-reason --skill`) says how to give ssh a reason (what for, and where to) and what the hook
   does.
 

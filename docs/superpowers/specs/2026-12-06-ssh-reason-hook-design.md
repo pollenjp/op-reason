@@ -7,7 +7,8 @@
   design and the implementer's decisions. Codex CLI and Antigravity CLI were added before the merge, at the user's
   request: the word after `--hook` names the agent, §3)
 - Builds on: `2026-11-17-ssh-relay-design.md` §7 (`op-reason-ssh` and `OPREASON_SSH_CALL`) and §9 (the records),
-  `2026-11-27-relay-process-tree-design.md` (the relay's window)
+  `2026-11-27-relay-process-tree-design.md` (the relay's window), `2026-12-06-shown-text-and-ssh-facts-design.md` (the
+  characters shown as their code points, §2; the facts on `ssh.exe`'s command line, §4)
 
 ## 1. The problem
 
@@ -135,7 +136,8 @@ The hook rewrites the command when all of these hold:
 - the command does not mention `OPREASON_SSH_REASON` as a word (not followed by a letter, digit or `_`; any case in
   PowerShell): the agent gave a reason, or does something with the variable, and the hook leaves it to the agent;
 - the description is not empty after the reason's normalization (control characters to spaces, runs of spaces folded,
-  trimmed), cut to 500 characters as the relay keeps reasons;
+  trimmed; the characters that change the direction of text or are not drawn as their code points, `<U+202E>`), cut
+  to 500 characters as the relay keeps reasons;
 - the command is not denied by part 2;
 - `describe` is not turned off in the configuration (§6);
 - for PowerShell, the script does not start with `using` or `param` (they must be its first statements).
@@ -178,11 +180,14 @@ $env:OPREASON_SSH_REASON = '<description>'; $env:OPREASON_SSH_REASON_SOURCE = 'p
 | `bash-description` | the description of a call of Claude Code's Bash tool, put there by the hook |
 | `powershell-description` | the same for Claude Code's PowerShell tool |
 
-- `op-reason-ssh` reads it next to the reason and puts it into `OPREASON_SSH_CALL` as `reason_source` (only with a
-  reason; normalized, at most 50 characters). The call stays version 1: older relays ignore the field, and a newer relay
-  reads a call without it as a reason given as such.
-- The relay reads it from the client's environment (Windows) or from `OPREASON_SSH_CALL` (WSL), records it in the
-  `ssh-sign` record as `reason_source` (omitted when unset), and shows it above the reason (§7).
+- `op-reason-ssh` reads it next to the reason and puts it into the facts of the call as `reason_source` (only with a
+  reason; normalized, at most 50 characters), which go first on `ssh.exe`'s command line
+  (`-o#OPREASON_SSH_CALL=<base64>`); like the reason, it is left out of `ssh.exe`'s environment. The facts stay
+  version 1: older relays ignore the field, and a newer relay reads facts without it as a reason given as such.
+- The relay reads it from the client's environment (Windows) or from the facts of a WSL call (on `ssh.exe`'s command
+  line, or `OPREASON_SSH_CALL` in the environment of an older `op-reason-ssh`), makes it visible like the other facts
+  (code points for the characters that hide text), records it in the `ssh-sign` record as `reason_source` (omitted
+  when unset), and shows it above the reason (§7).
 - A program under the call that sets its own `OPREASON_SSH_REASON` should also set (or clear)
   `OPREASON_SSH_REASON_SOURCE`; otherwise its reason is shown as the description.
 
@@ -399,12 +404,16 @@ and the command is a string, run by `sh -c` (`cmd /c` on Windows):
 - Core unit tests: each agent's JSON in and out (Codex's `allow` with the command alone, agy's decision in every answer,
   the shell by platform); the Bash and PowerShell lexers (spans, literals, nesting, here-documents, every false positive of
   §5.2), the detection of §5.1, quoting, the rewrite, `forward` (inert values, literals only, and what is added after
-  the words in front is inert for the shapes the review found), the configuration, the JSON in and out, random input.
+  the words in front is inert for the shapes the review found), a description or summary with characters that hide
+  text (their code points in the reason), the configuration, the JSON in and out, random input; `reason_source` in the
+  facts on `ssh.exe`'s command line, made visible when they are decoded.
 - Black-box tests (`tests/hook.test.sh`): the WSL executable on JSON calls; the rewritten commands run in bash and in
   pwsh, and the variables they see compared with the descriptions; a fake `hc` gets the encoded reason; a description
-  full of command substitutions, with the shapes the review found, runs nothing in bash. `op-reason-ssh` carries
-  `reason_source` and decodes `pct:`.
-- The relay (Windows CI): a WSL call with `reason_source` and a Windows client with `OPREASON_SSH_REASON_SOURCE` are
-  recorded with it; the window's label in both languages (portable test).
+  full of command substitutions, with the shapes the review found, runs nothing in bash. `op-reason-ssh`
+  (`tests/ssh.test.sh`) carries `reason_source` in the facts on `ssh.exe`'s command line, not in its environment, and
+  decodes `pct:` before it shows the reason (a U+202E as `<U+202E>`).
+- The relay (Windows CI): a WSL call with `reason_source` (in the facts on `ssh.exe`'s command line, and in
+  `OPREASON_SSH_CALL` of an older `op-reason-ssh`) and a Windows client with `OPREASON_SSH_REASON_SOURCE` are recorded
+  with it; the window's label in both languages (portable test).
 - By hand: [manual-verification.md](../../manual-verification.md), S47–S52 (the labels, a denial and the second run,
   PowerShell, `hc exec`, Manual mode with an allow rule), S53 (Codex) and S54 (agy).
