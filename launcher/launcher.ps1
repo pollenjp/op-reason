@@ -167,12 +167,55 @@ function Get-Text($v) {
   return [string]$v
 }
 
+# The code points that are not drawn as themselves (Unicode's format characters and default ignorable code points:
+# the marks that change the direction of text, zero-width spaces and joiners, variation selectors, tags), as pairs of
+# first and last: the same table as crates/op-reason-core/src/invisible.rs (INVISIBLE), which a test compares with
+# this one and with the PowerShell entry's.
+$script:Invisible = @(
+  0x00AD, 0x00AD, 0x034F, 0x034F, 0x0600, 0x0605, 0x061C, 0x061C, 0x06DD, 0x06DD, 0x070F, 0x070F, 0x0890, 0x0891,
+  0x08E2, 0x08E2, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180F, 0x200B, 0x200F, 0x202A, 0x202E, 0x2060, 0x206F,
+  0x3164, 0x3164, 0xFE00, 0xFE0F, 0xFEFF, 0xFEFF, 0xFFA0, 0xFFA0, 0xFFF0, 0xFFFB, 0x110BD, 0x110BD, 0x110CD, 0x110CD,
+  0x13430, 0x1343F, 0x1BCA0, 0x1BCA3, 0x1D173, 0x1D17A, 0xE0000, 0xE0FFF
+)
+
+function Test-Invisible([int]$u) {
+  for ($i = 0; $i -lt $script:Invisible.Length; $i += 2) {
+    if ($u -lt $script:Invisible[$i]) { return $false }
+    if ($u -le $script:Invisible[$i + 1]) { return $true }
+  }
+  return $false
+}
+
+# A JSON value as text on one line that shows what it holds (crates/op-reason-core/src/invisible.rs, line): a space
+# for each control character, U+2028 and U+2029; <U+202E> for each character that is not drawn as itself. The window
+# and the toast show the facts this way, whichever entry wrote them.
+function Get-Shown($v) {
+  $s = Get-Text $v
+  if ($s -notmatch '[^\x20-\x7E]') { return $s }
+  $sb = New-Object System.Text.StringBuilder
+  $k = 0
+  while ($k -lt $s.Length) {
+    $c = $s[$k]
+    $u = [int]$c
+    $n = 1
+    if ([char]::IsHighSurrogate($c) -and $k + 1 -lt $s.Length -and [char]::IsLowSurrogate($s[$k + 1])) {
+      $u = [char]::ConvertToUtf32($c, $s[$k + 1])
+      $n = 2
+    }
+    if ($u -lt 32 -or ($u -ge 127 -and $u -le 159) -or $u -eq 0x2028 -or $u -eq 0x2029) { [void]$sb.Append(' ') }
+    elseif (Test-Invisible $u) { [void]$sb.Append('<U+').Append($u.ToString('X4')).Append('>') }
+    else { [void]$sb.Append($s, $k, $n) }
+    $k += $n
+  }
+  return $sb.ToString()
+}
+
 # The short caller (Claude Code or a person, and the herdr label) for the toast and the holder file.
 function Get-CallerShort($facts, $T) {
   $short = $T.humanShort
   if ($null -ne $facts -and $null -ne $facts.caller -and (Get-Text $facts.caller.type) -eq 'claude') { $short = 'Claude Code' }
   if ($null -ne $facts -and $null -ne $facts.herdr) {
-    $label = Get-Text $facts.herdr.label
+    $label = Get-Shown $facts.herdr.label
     if ($label) { $short = $short + ' · ' + $label }
   }
   return $short
@@ -302,14 +345,14 @@ function Build-RefLines($refs, $T, [string]$account) {
   foreach ($src in @($refs.from)) {
     if ($null -eq $src) { continue }
     $kind = Get-Text $src.kind
-    $name = Get-Text $src.name
+    $name = Get-Shown $src.name
     if ($kind -eq 'args') { [void]$from.Add($T.refsArgs) }
     elseif ($kind -eq 'stdin') { [void]$from.Add($T.refsStdin) }
     elseif (($kind -eq 'file' -or $kind -eq 'env-file') -and $name) { [void]$from.Add($name) }
   }
   $fromText = '?'
   if ($from.Count -gt 0) { $fromText = $from.ToArray() -join $T.refsSep }
-  $list = @(@($refs.list) | Where-Object { $null -ne $_ } | ForEach-Object { Get-Text $_ })
+  $list = @(@($refs.list) | Where-Object { $null -ne $_ } | ForEach-Object { Get-Shown $_ })
   $total = 0
   if ($null -ne $refs.total) { $total = [int]$refs.total }
   if ($list.Count -gt $total) { $total = $list.Count }
@@ -366,12 +409,12 @@ function Build-Ui($facts, [string]$lang, [string]$account) {
     $callerDesc = $T.human
     $short = $T.humanShort
   }
-  if ($null -ne $caller -and $caller.detail) { $callerDesc = $callerDesc + ' · ' + (Get-Text $caller.detail) }
+  if ($null -ne $caller -and $caller.detail) { $callerDesc = $callerDesc + ' · ' + (Get-Shown $caller.detail) }
   [void]$lines.Add(@($T.caller, $callerDesc))
 
   if ($null -ne $facts.herdr) {
-    $label = Get-Text $facts.herdr.label
-    $pane = Get-Text $facts.herdr.pane
+    $label = Get-Shown $facts.herdr.label
+    $pane = Get-Shown $facts.herdr.pane
     $labelShown = $label
     if (-not $labelShown) { $labelShown = '?' }
     if (-not $pane) { $pane = '?' }
@@ -379,15 +422,17 @@ function Build-Ui($facts, [string]$lang, [string]$account) {
     if ($label) { $short = $short + ' · ' + $label }
   }
 
-  $place = Get-Text $facts.place.cwd
+  $place = Get-Shown $facts.place.cwd
   if ($facts.place.repo) {
-    $branch = Get-Text $facts.place.branch
+    $branch = Get-Shown $facts.place.branch
     if (-not $branch) { $branch = '?' }
-    $place = (Get-Text $facts.place.repo) + ' (' + $branch + ') · ' + $place
+    $place = (Get-Shown $facts.place.repo) + ' (' + $branch + ') · ' + $place
   }
+  $reason = Get-Shown $facts.reason
+  $command = Get-Shown $facts.command
   [void]$lines.Add(@($T.place, $place))
-  [void]$lines.Add(@($T.reason, (Get-Text $facts.reason)))
-  [void]$lines.Add(@($T.command, (Get-Text $facts.command)))
+  [void]$lines.Add(@($T.reason, $reason))
+  [void]$lines.Add(@($T.command, $command))
   $refsAt = $lines.Count
   $refs = $null
   if ($null -ne $facts.refs -and @(@($facts.refs.list) | Where-Object { $null -ne $_ }).Count -gt 0) {
@@ -397,13 +442,13 @@ function Build-Ui($facts, [string]$lang, [string]$account) {
     if ($null -eq $note) { continue }
     $kind = Get-Text $note.kind
     if ($kind -eq 'shared-cleared') { [void]$lines.Add(@($T.note, $T.sharedCleared)) }
-    elseif ($kind -eq 'lock-skipped') { [void]$lines.Add(@($T.note, ($T.lockSkipped -f (Get-Text $note.holderReason)))) }
+    elseif ($kind -eq 'lock-skipped') { [void]$lines.Add(@($T.note, ($T.lockSkipped -f (Get-Shown $note.holderReason)))) }
   }
 
   $toast = @(
     $T.title,
-    ($T.toastReason -f (Get-Clip (Get-Text $facts.reason) 100)),
-    ($short + ' · ' + (Get-Clip (Get-Text $facts.command) 80))
+    ($T.toastReason -f (Get-Clip $reason 100)),
+    ($short + ' · ' + (Get-Clip $command 80))
   )
   $ui = [ordered]@{
     title  = $T.title
@@ -790,7 +835,7 @@ function Get-ChosenLang {
 function Get-HolderLine($T) {
   try {
     $h = [System.IO.File]::ReadAllText((Join-Path (Get-StateDir) 'holder.json')) | ConvertFrom-Json
-    return ($T.holderLine -f (Get-Text $h.time), (Get-Text $h.caller), (Get-Text $h.reason), (Get-Text $h.command))
+    return ($T.holderLine -f (Get-Shown $h.time), (Get-Shown $h.caller), (Get-Shown $h.reason), (Get-Shown $h.command))
   } catch {
     return $T.unknown
   }

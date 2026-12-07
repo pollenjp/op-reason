@@ -1,7 +1,8 @@
 //! Command lines as the relay shows and records them: a Windows command line split into arguments, masked with the
-//! rules of `op` calls (`name=value` → `name=***`; design §9), and ssh's destination read from them.
+//! rules of `op` calls (`name=value` → `name=***`; design §9), also inside the command lines that an argument holds
+//! ([`super::shell`]), and ssh's destination read from them.
 
-use crate::args;
+use crate::{args, invisible};
 
 /// Splits a Windows command line into arguments the way `CommandLineToArgvW` and the C runtime do: the program up to
 /// the first space or tab (or between the first pair of quotes), then arguments separated by spaces and tabs, where
@@ -67,48 +68,20 @@ pub fn split_windows(line: &str) -> Vec<String> {
     out
 }
 
-/// The arguments (without the program) as the window and the records show them: the rules of `op` calls (the values of
-/// `--session` and `--secret-key`, and of `name=value`, become `***`; options and `op://` references stay), applied
-/// to each word of an argument that holds spaces (a remote command), and without the rule for what follows `--`.
+/// The arguments (without the program, which is not known here) as the window and the records show them: the rules of
+/// `op` calls (the values of `--session` and `--secret-key`, and of `name=value`, become `***`; options and `op://`
+/// references stay), and inside every argument that holds blanks (a shell's `-c` string, a remote command, `eval`'s
+/// words, however deep) the same rules word by word as a shell splits them ([`super::shell::mask_args`]); no rule for
+/// what follows `--`. [`shown`] knows the program, which tells which arguments are command lines.
 pub fn mask(args: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(args.len());
-    let mut secret_next = false;
-    for a in args {
-        if secret_next {
-            out.push("***".to_owned());
-            secret_next = false;
-        } else if a == "--session" || a == "--secret-key" {
-            out.push(a.clone());
-            secret_next = true;
-        } else if a.contains([' ', '\t']) {
-            out.push(a.split(' ').map(mask_word).collect::<Vec<_>>().join(" "));
-        } else {
-            out.push(mask_word(a));
-        }
-    }
-    out
-}
-
-/// One word by the rules of `op` calls.
-fn mask_word(a: &str) -> String {
-    if let Some(name) = ["--session=", "--secret-key="]
-        .into_iter()
-        .find(|p| a.starts_with(p))
-    {
-        return format!("{name}***");
-    }
-    if a.starts_with('-') || a.starts_with("op://") {
-        return a.to_owned();
-    }
-    match a.split_once('=') {
-        Some((name, _)) => format!("{name}=***"),
-        None => a.to_owned(),
-    }
+    super::shell::mask_args(None, args)
 }
 
 /// The program's file name, then the arguments: as they are when they hold only `[A-Za-z0-9_./:=@%+,*?\\-]` (a
 /// Windows path stays as it was typed), otherwise in double quotes with `"` escaped as on a Windows command line;
-/// control characters as spaces.
+/// control characters (and U+2028, U+2029) as spaces, and the characters that change the direction of text or are not
+/// drawn as their code points, `<U+202E>` ([`crate::invisible::line`]): the window, its full text and the records
+/// show what the line holds, never a line that reads as another.
 pub fn display(args: &[String]) -> String {
     let Some((program, rest)) = args.split_first() else {
         return String::new();
@@ -124,10 +97,7 @@ pub fn display(args: &[String]) -> String {
 
 /// One argument as [`display`] shows it.
 fn word(arg: &str) -> String {
-    let a: String = arg
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let a = invisible::line(arg);
     let plain = !a.is_empty()
         && a.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_./:=@%+,*?-\\".contains(&b));
@@ -138,14 +108,15 @@ fn word(arg: &str) -> String {
     }
 }
 
-/// [`display`] of the program and the masked arguments, whole: the line that the window, its full text and the records
-/// show (design `2026-12-06-relay-full-command-design.md` §4.1).
+/// [`display`] of the program and the masked arguments ([`super::shell::mask_args`], which reads the program's
+/// command-line arguments as command lines), whole: the line that the window, its full text and the records show
+/// (design `2026-12-06-relay-full-command-design.md` §4.1).
 pub fn masked(args: &[String]) -> String {
     let Some((program, rest)) = args.split_first() else {
         return String::new();
     };
     let mut all = vec![program.clone()];
-    all.extend(mask(rest));
+    all.extend(super::shell::mask_args(Some(program), rest));
     display(&all)
 }
 
@@ -280,6 +251,82 @@ mod tests {
         assert_eq!(
             mask(&v(&["--session", "s3cret", "--secret-key=k", "op://v/i/f"])),
             v(&["--session", "***", "--secret-key=***", "op://v/i/f"])
+        );
+    }
+
+    #[test]
+    fn the_shown_line_masks_values_inside_the_command_lines_it_holds() {
+        // the root of a call: a shell's string, op inside it (WSL's /proc and Windows' command lines alike)
+        let root = v(&[
+            "/bin/bash",
+            "-c",
+            "op read --session s3cret op://v/i/f > /tmp/x",
+        ]);
+        assert_eq!(
+            shown(&root, 1000),
+            r#"bash -c "op read --session *** op://v/i/f > /tmp/x""#
+        );
+        // the line whole for the full text, masked the same, with the code point of a character that reverses text
+        assert_eq!(masked(&root), shown(&root, usize::MAX));
+        let rlo = '\u{202E}';
+        assert_eq!(
+            masked(&v(&[
+                "bash",
+                "-c",
+                &format!("op read --session s3cret && git push origin fix/{rlo}x"),
+            ])),
+            r#"bash -c "op read --session *** && git push origin fix/<U+202E>x""#
+        );
+        // Claude Code's Bash tool wraps the command in eval: the masked line keeps the wrapper as it was written
+        let claude = v(&[
+            "/bin/bash",
+            "-c",
+            "-l",
+            "source /home/me/.claude/shell-snapshots/snapshot-bash-1.sh && eval 'op read --session s3cret op://v/i/f' \\< /dev/null && pwd -P >| /tmp/claude-1-cwd",
+        ]);
+        let s = shown(&claude, 1000);
+        assert!(
+            s.contains(r"eval 'op read --session *** op://v/i/f' \< /dev/null")
+                && !s.contains("s3cret"),
+            "{s}"
+        );
+        // cmd.exe and PowerShell on Windows, ssh's remote command
+        for (line, secret) in [
+            (
+                v(&[
+                    r"C:\Windows\System32\cmd.exe",
+                    "/d",
+                    "/s",
+                    "/c",
+                    "op read --session=k1 x",
+                ]),
+                "k1",
+            ),
+            (
+                v(&[
+                    "pwsh.exe",
+                    "-NoProfile",
+                    "-Command",
+                    "op read --secret-key 'k 2' x",
+                ]),
+                "k 2",
+            ),
+            (v(&["ssh.exe", "host", "TOKEN=k3 ./deploy.sh"]), "k3"),
+            (
+                v(&["ssh.exe", "host", "sh -c \"eval 'op read --session k4'\""]),
+                "k4",
+            ),
+        ] {
+            let s = shown(&line, 1000);
+            assert!(!s.contains(secret) && s.contains("***"), "{s}");
+        }
+        // a value in an assignment that holds blanks, outside a command line: masked whole
+        assert_eq!(
+            shown(
+                &v(&["docker", "run", "-e", "PASSWORD=my secret", "img"]),
+                1000
+            ),
+            "docker run -e PASSWORD=*** img"
         );
     }
 

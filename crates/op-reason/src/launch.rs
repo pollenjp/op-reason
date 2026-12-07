@@ -125,6 +125,17 @@ pub fn wslenv_plus(items: &[&str]) -> String {
     value
 }
 
+/// The caller's `WSLENV` without empty items and without op-reason's own variables (`OPREASON_…`), for `ssh.exe`:
+/// what reaches it through the environment, `SendEnv` in an ssh configuration could send to the server.
+pub fn wslenv_without_opreason() -> String {
+    std::env::var("WSLENV")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|i| !i.is_empty() && !i.starts_with("OPREASON_"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 /// The caller's `WSLENV` without empty items and without items that start with `OP_` (1Password settings), for the
 /// watchdog's direct `op.exe` calls.
 pub fn wslenv_without_op() -> String {

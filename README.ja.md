@@ -207,6 +207,10 @@ process id、または人)・herdr の workspace と pane・repository と branc
 モード (設定 → 個人用設定 → 色) の暗い・明るいに合わせ、ウィンドウが開いている間に変えてもついてきます。PowerShell の launcher のウィンドウ
 (代わりの道) は、前の飾りの無い見た目のままです。
 
+op-reason のウィンドウ・トースト・通知 (と `op-reason --log`) は、文字の向きを変える字と描かれない字を、右から左への上書きなら
+`<U+202E>`、ゼロ幅の空白なら `<U+200B>` のように code point で見せ、改行は空白にします。コマンド・理由・パスが別のものに
+読めたり (`exe.txt` が `txt.exe` と描かれる)、語を隠したりしないためです ([設計](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) (英語))。
+
 ### wrapper の option (最初の引数のときだけ)
 
 | コマンド | すること |
@@ -231,8 +235,9 @@ op-reason-log --json       # 1 呼び出し 1 行の JSON (理由とコマンド
 
 記録は WSL では `${XDG_STATE_HOME:-~/.local/state}/op-reason/log.jsonl`、Windows では `%LOCALAPPDATA%\op-reason\log.jsonl`
 です (1 MiB で `log.1.jsonl` へ回します。Windows の `op-reason --log` も同じ option を取ります)。`op` の出力と
-token は書かず、`--session`・`--secret-key` と `name=value` の引数の値は伏せます。記録の形は
-[docs/architecture/README.md](docs/architecture/README.md) にあります。
+token は書かず、`--session`・`--secret-key` と `name=value` の引数の値は伏せます。文字の向きを変える字と描かれない字は
+JSON の escape (`\u202e`) で書きます。JSON として読めば値は元のままで、ファイルをそのまま見ても字は働きません。表では
+`<U+202E>` と出ます。記録の形は [docs/architecture/README.md](docs/architecture/README.md) にあります。
 
 ### 読む参照
 
@@ -303,7 +308,7 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 | `HERDR_ENV`・`HERDR_WORKSPACE_ID`・`HERDR_PANE_ID` | [herdr](https://herdr.dev/) の中では、ウィンドウに workspace と pane を出します (任意) |
 | `OPREASON_SSH_REASON` | [SSH の中継](#ssh-の鍵-中継) を通す ssh の呼び出しの理由 (Windows の client と、WSL の `op-reason-ssh`) |
 | `OPREASON_SSH_EXE` | WSL: `op-reason-ssh` が起こす `ssh.exe` (既定は `PATH` の `ssh.exe`) |
-| `OPREASON_SSH_CALL` | `op-reason-ssh` が中継のために置く (WSL からの呼び出しの事実)。自分では置きません |
+| `OPREASON_SSH_CALL` | WSL からの呼び出しの事実。`op-reason-ssh` が `ssh.exe` のコマンド行の先頭 (`-o#OPREASON_SSH_CALL=…`) に置いて中継に渡します。中継は、古い `op-reason-ssh` が置いたこの名前の変数も読みます。自分では置きません |
 
 接頭辞が `OP_` でなく `OPREASON_` なのは、1Password CLI 自身が `OP_…` の変数を多く読むためです。
 
@@ -365,8 +370,8 @@ Ctrl+A ですべて選択)。起点の行は、包みの中のコマンドを先
 開き (中をクリックすると前面に出ます)、承認のウィンドウとそのボタンをそのままにし、答えたとき・承認のウィンドウが閉じたとき・
 Esc で閉じます。閉じた直後は、承認のウィンドウのボタンが一瞬押下を受けません。ボタンを出すのは聞くウィンドウだけで、1Password が
 確認している間 (答えた後・表示だけのモード) は、行に字数だけを出します。中継は、どの行もほかと同じ伏せ字をかけたまま
-32,000 字まで持ちます。WSL の起点の行は `op-reason-ssh` が全文で送ります (古い `op-reason-ssh` は先頭 1000 字までしか送らず、
-行には「1,000 字より長い」と出ます)。
+32,000 字まで持ちます。WSL の起点の行は、`ssh.exe` のコマンド行に収まる限り `op-reason-ssh` が全文で送ります (短い ssh の
+コマンドで約 23,900 字。古い `op-reason-ssh` は先頭 1000 字までしか送らず、行には「1,000 字より長い」と出ます)。
 
 聞くウィンドウでは、木の上の囲みで、ボタンごとに許可が効く範囲を示します: **この呼び出し** (起点から下)、端末で打ったコマンドなら
 **このターミナル** (shell から下)。PowerShell なら **この ssh** と **この呼び出し**。塗りのボタンの囲みは実線、枠だけのボタンの
@@ -465,9 +470,13 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
 - **WSL**: `ssh.exe` の代わりに `op-reason-ssh` (その名前の WSL の実行ファイル) を打ちます。たとえば
   `GIT_SSH_COMMAND=op-reason-ssh`、ansible なら `ansible_ssh_executable=op-reason-ssh`。理由は `OPREASON_SSH_REASON` です。
   `op-reason-ssh` は Linux の側で呼び出しの起点を見つけ、`op` と同じように呼び手 (Claude Code・herdr・repository) を集め、
-  ディストリビューションと理由とあわせて `OPREASON_SSH_CALL` に入れて (`WSLENV` を通して) 中継に渡し、引数・stdin・
-  stdout・stderr をそのままに `ssh.exe` を起こします (`ssh.exe` は Windows の `~/.ssh/config` を読むので、上の `IdentityAgent`
-  の行は WSL にも効きます)。集められなくても `ssh.exe` は起こします (そのとき中継は署名ごとに聞きます)。
+  ディストリビューションと理由とあわせて `ssh.exe` の最初の引数 `-o#OPREASON_SSH_CALL=<base64>` として中継に渡します。
+  OpenSSH はこれを注釈として読み飛ばし、中継はコマンドを見せる・記録する前に外します。その後ろに引数をそのまま続け、
+  stdin・stdout・stderr もそのままに `ssh.exe` を起こします (`ssh.exe` は Windows の `~/.ssh/config` を読むので、上の
+  `IdentityAgent` の行は WSL にも効きます)。`ssh.exe` の環境には op-reason のものを何も置きません。`SendEnv` が `*` のような
+  pattern だと、環境の変数は接続先へ送られるためです (`WSLENV` からも `OPREASON_…` を外します)。事実を集められない・コマンド行に
+  収まらないときも `ssh.exe` は起こします (そのとき中継は署名ごとに聞きます)。`op-reason-ssh` と `op-reason.exe` は同じ版に
+  してください。古い中継は事実を環境からしか読まず、引数を ssh のコマンドの中に見せます。
 
 ### 記録
 
@@ -484,10 +493,18 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
 `deny`) を書きます。その答えか、押した答えが 1 つの ssh かターミナルに効くものなら、行の結果の後ろに「(この ssh)」か
 「(ターミナル)」が付きます。
 
+ウィンドウと記録は、コマンド行を `op` の呼び出しと同じ規則で伏せます (`--session`・`--secret-key` の値と `name=value` の値)。
+引数が抱えるコマンド行 (`bash -c "…"`・`eval '…'`・遠隔のコマンド) の中も、シェルが分けるとおりに語ごとに伏せ、引用が閉じない
+行は、値になりうる最初の語から末尾まで伏せます。前の規則 (空白で区切った片ごと) で伏せていたものは、今も伏せます。この規則の外の値 (`--password abc` や素の引数の token) は見えるので、秘密を
+コマンド行に書かないでください。
+
 ### 止められないもの
 
-- 自分のアカウントのプログラムが、中継をくぐろうとすること: `OPREASON_SSH_CALL` を偽る・許可した起点の下で動く・クリックを
+- 自分のアカウントのプログラムが、中継をくぐろうとすること: `op-reason-ssh` が渡す事実を偽る・許可した起点の下で動く・クリックを
   送る。`op` と同じく、op-reason が見せるのは事実で、証明ではありません。
+- **Windows の `SendEnv`。** 自分で起こした Windows の `ssh.exe` は、ssh の設定の `SendEnv` が名指す変数を接続先へ送ります。
+  `*` のような pattern なら `OPREASON_SSH_REASON` も送ります。その `ssh.exe` は op-reason が起こすものではないので、`SendEnv` には
+  変数を 1 つずつ書いてください (WSL からは、`op-reason-ssh` が op-reason の変数を `ssh.exe` に渡しません)。
 - 1Password のパイプに直につなぐ client。1Password が確認するのは、ロックしてからまだ承認していないアプリ
   (「アプリケーションおよびターミナルセッション」なら、アプリとターミナルセッションの組) からの依頼で、1Password がアプリと
   見るのは client ではなく、それを動かしている端末のプログラムです。そのため「アプリケーション」では、中継を承認したあと、
@@ -639,7 +656,9 @@ python3 docs/images/make_readme_svgs.py      # README の動く図 (docs/images/
   SSH の中継は [docs/superpowers/specs/2026-11-17-ssh-relay-design.md](docs/superpowers/specs/2026-11-17-ssh-relay-design.md) (英語)、
   中継のトースト・ウィンドウの出る画面・通知は [docs/superpowers/specs/2026-11-18-pass-toasts-design.md](docs/superpowers/specs/2026-11-18-pass-toasts-design.md) (英語)、
   許可の後に前面に出る中継のウィンドウと、伏せた画面の待つ所は [docs/superpowers/specs/2026-11-22-front-after-allow-design.md](docs/superpowers/specs/2026-11-22-front-after-allow-design.md) (英語)、
-  設定は [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md) (英語)
+  設定は [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md) (英語)、
+  文字を隠す字・コマンド行の中の値・ssh の呼び出しの事実の渡し方は
+  [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) (英語)
 - 版ごとに変わったこと: [CHANGELOG.md](CHANGELOG.md) (英語)
 - どこに何があるか: [docs/README.md](docs/README.md)
 

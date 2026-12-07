@@ -482,6 +482,24 @@ Windows のアプリのモードが暗いとき・明るいときの、`op-reaso
 | V5 | 画面の拡大率を 150% にし (設定 → システム → ディスプレイ)、`op --reason "check V5: この拡大率でウィンドウの 2〜3 行を占めるように長く長く書いた理由で、配置を見るためのもの" vault list >/dev/null` を承認する。拡大率を戻す | 150% でもウィンドウの字がにじまない。理由が折り返され、切り替えや帯に重ならず、ウィンドウは画面の中に収まる |
 | V6 | S20 の 4 つのコマンドを、暗いモードと明るいモードで 1 回ずつ | カードはウィンドウと同じ色: 暗い (明るい) 地に細い枠、緑の「通過」とチェック、等幅の字のコマンドと接続先。場所・大きさ・時間は前のまま |
 
+## op-reason が見せるもの・渡すものを確かめること (H1〜H7)
+
+文字の向きを変える字と描かれない字、シェルの文字列の中の値、`op-reason-ssh` が中継に渡す事実
+([superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md)、英語)。約 15 分で、
+承認の画面が何回か出ます (どれも拒否)。pull request の Windows の zip と WSL の実行ファイル、SSH の中継の確認の用意の中継
+(`$exe` で端末から起こしたもの) を使います。コマンドの `\xe2\x80\xae` (bash) と `[char]0x202E` (PowerShell) は U+202E
+(右から左への上書き) で、その後ろの字は右から左に描かれます。
+
+| # | すること | 期待すること |
+| --- | --- | --- |
+| H1 | WSL で: `op --reason $'check H1: fix \xe2\x80\xaegnp.exe' item get $'x\xe2\x80\x8by'`。拒否する。次に `op-reason-log` と `grep -c $'\xe2\x80\xae' ~/.local/state/op-reason/log.jsonl` | ウィンドウの理由は `check H1: fix <U+202E>gnp.exe` と読め (`exe.png` の逆さにならない)、コマンドは `op item get "x<U+200B>y"`。トーストと通知も同じ。`op-reason-log` も同じに出て、`grep` は 0 を数える (記録は escape で持つ) |
+| H2 | PowerShell で: `op-reason.exe --reason ("check H2: fix " + [char]0x202E + "gnp.exe") vault list`。拒否する。次に WSL で: `OPREASON_RUNNER=launcher op --reason $'check H2: the launcher \xe2\x80\xaeabc' vault list`。拒否する | どちらのウィンドウ (`op-reason.exe` のものと launcher の WPF のもの) とトーストも、その字の所に `<U+202E>` と出る |
+| H3 | WSL で: `OPREASON_SSH_REASON=$'check H3: \xe2\x80\xaereversed' op-reason-ssh -T git@github.com`。ウィンドウを見て **拒否** | 理由は `check H3: <U+202E>reversed` と読める。小さい字の ssh のコマンドに `-o#OPREASON_SSH_CALL=…` は無い |
+| H4 | WSL で: `bash -c "true --session h4-not-a-secret; OPREASON_SSH_REASON='check H4' op-reason-ssh -T git@github.com"`。ウィンドウの枠を見て **拒否**。次に PowerShell で `& $exe --log --since 30m` | 枠に `true --session ***; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com` と出る。ウィンドウにも記録にも `h4-not-a-secret` は無い |
+| H5 | `%USERPROFILE%\.ssh\config` の先頭に 2 行 `Host *` と `  SendEnv *` を足す。WSL で: `OPREASON_SSH_REASON='check H5: SendEnv' op-reason-ssh -v -T git@github.com 2>&1 \| grep -i 'sending env'`。**この呼び出しを許可** し、承認する。終わったら 2 行を外す | `Sending env` の行に `OPREASON_SSH_CALL` も `OPREASON_SSH_REASON` も出ない (ほかの変数は出てよい。`SendEnv *` はそうするもの)。ウィンドウには WSL の行・呼び手・理由が出ていた (事実はコマンド行で届いた) |
+| H6 (任意) | 0.9.1 以前の `op-reason-ssh` (その Release のもの) とこの中継で: S3 のコマンドを `check H6: an older op-reason-ssh` で | ウィンドウに WSL の行・呼び手・理由が前と同じく出る (中継は `OPREASON_SSH_CALL` も読む) |
+| H7 | WSL で: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`。枠の下の **全文を表示** を押し、全文を読んで **拒否** | 枠の下の行に、行の全体の字数 (約 1,300 字) とボタンが出る。全文は、先に包みの中のコマンド `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`、続けて「起点のコマンド行の全体:」と `bash -c "…"` の行を、同じ伏せ字で出す。どこにも `h7-not-a-secret` は無く、右から左に描かれる所も無い |
+
 ## まだ分かっていないこと: `--all` の無い `signout` は 1 つのプロセスの session だけを閉じるか
 
 op-reason は呼び出しの終わりに `op.exe signout --all` を打ち、これはほかのプロセスの session (別のタブで手で打った `op`

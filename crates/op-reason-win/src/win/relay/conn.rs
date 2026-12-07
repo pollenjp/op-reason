@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use op_reason_core::args;
 use op_reason_core::contract::{Herdr, Place};
 use op_reason_core::log::{self, Caller as LogCaller};
 use op_reason_core::place;
@@ -26,6 +25,7 @@ use op_reason_core::ssh::record::{
 use op_reason_core::ssh::roots::{self, Node, Os, Rule};
 use op_reason_core::ssh::wire::{self, Purpose, SessionBind, SignRequest};
 use op_reason_core::time;
+use op_reason_core::{args, invisible};
 
 use super::ask::{self, Outcome, Shown, Ticket};
 use super::{Shared, peer, pipe};
@@ -782,14 +782,11 @@ fn unknown(why: Unknown) -> Who {
     }
 }
 
-/// A value from another process for the window and the records: control characters as spaces, at most [`VALUE_MAX`]
+/// A value from another process for the window and the records: control characters as spaces, the characters that
+/// change the direction of text or are not drawn as their code points ([`invisible::line`]), at most [`VALUE_MAX`]
 /// characters.
 fn tidy(text: &str) -> String {
-    let flat: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    args::clip(&flat, VALUE_MAX, "…")
+    args::clip(&invisible::line(text), VALUE_MAX, "…")
 }
 
 fn tidy_purpose(p: Purpose) -> Purpose {
@@ -838,6 +835,13 @@ fn identify(pid: Option<u32>) -> Who {
                 .unwrap_or_default(),
         })
         .collect();
+    // the facts that op-reason-ssh puts first on ssh.exe's command line (an option OpenSSH skips as a comment): not part
+    // of the command that the window and the records show, nor of what the rules read; the client's are the call's, and
+    // an ssh.exe above it (one that started it for ProxyJump) loses its own too
+    let facts_arg = call::take_arg(&mut nodes[0].args);
+    for node in nodes.iter_mut().skip(1) {
+        call::take_arg(&mut node.args);
+    }
     // C:\Windows\System32\bash.exe starts WSL: it is an interop host, not a shell
     if let Some(parent) = chain.get(1)
         && parent.name.eq_ignore_ascii_case("bash.exe")
@@ -880,7 +884,12 @@ fn identify(pid: Option<u32>) -> Who {
         pid: Some(l.pid),
     };
     if found.rule == Rule::Wsl {
-        return match inside.var(call::ENV_CALL).and_then(call::decode) {
+        // on the command line (op-reason-ssh of this release), else in the environment (of an older one)
+        let facts = match facts_arg.as_deref() {
+            Some(value) => call::from_arg(value),
+            None => inside.var(call::ENV_CALL).and_then(call::decode),
+        };
+        return match facts {
             Some(c) => from_wsl(base, c, tree_proc(first)),
             None => Who {
                 caller: Caller::Unknown(Unknown::WslDirect),

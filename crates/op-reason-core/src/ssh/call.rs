@@ -1,23 +1,37 @@
-//! `OPREASON_SSH_CALL`: the facts of a call from WSL (design §7). `op-reason-ssh` collects them on Linux, puts them
-//! into the environment of `ssh.exe` (through `WSLENV`), and the relay reads them from that process. ASCII JSON, at
-//! most [`CALL_MAX`] characters.
+//! `OPREASON_SSH_CALL`: the facts of a call from WSL (design §7). `op-reason-ssh` collects them on Linux and puts them
+//! first on the command line of `ssh.exe`, as an option that OpenSSH reads as a comment ([`ARG_PREFIX`]); the relay
+//! reads them from that process's command line, or from its environment when an older `op-reason-ssh` put them there.
+//! ASCII JSON, at most [`CALL_MAX`] characters.
+//!
+//! Not the environment (design `2026-12-06-shown-text-and-ssh-facts-design.md` §4): `SendEnv` in an ssh configuration
+//! sends the variables it names to the server, and a pattern such as `*` would send these too. Nothing on the command
+//! line can take them out of it: OpenSSH reads `-o` before its configuration files, and `SendEnv -<pattern>` removes
+//! the patterns that match, never a name from a pattern (checked with OpenSSH 10.5 and the sources of Windows OpenSSH
+//! 8.1, 9.5 and 10.4).
 
 use serde::{Deserialize, Serialize};
 
 use crate::args::clip;
-use crate::json;
 use crate::log::Caller;
+use crate::{base64, json};
 
-/// The facts of a call from WSL.
+/// The facts of a call from WSL: the name of the argument ([`ARG_PREFIX`]), and of the variable an older
+/// `op-reason-ssh` set.
 pub const ENV_CALL: &str = "OPREASON_SSH_CALL";
+/// The first argument of `ssh.exe` that carries the facts (base64 of their JSON follows): `-o` with a configuration
+/// line that starts with `#`, which OpenSSH skips as a comment (every version: `process_config_line` in `readconf.c`).
+pub const ARG_PREFIX: &str = "-o#OPREASON_SSH_CALL=";
+/// The longest command line of `ssh.exe` that `op-reason-ssh` makes with the facts, in UTF-16 units: `CreateProcessW`
+/// takes 32,767 with the NUL, and the rest leaves room for how WSL writes the path of `ssh.exe`.
+pub const LINE_MAX: usize = 32_000;
 /// The reason a caller gives (read by `op-reason-ssh` on WSL, and by the relay from a Windows client).
 pub const ENV_REASON: &str = "OPREASON_SSH_REASON";
 /// The `ssh.exe` that `op-reason-ssh` runs (else `ssh.exe` in `PATH`).
 pub const ENV_SSH_EXE: &str = "OPREASON_SSH_EXE";
-/// The longest `OPREASON_SSH_CALL`, in characters (the JSON is ASCII): `OPREASON_PAYLOAD` of `op` calls passes as much
-/// through `WSLENV`, and a Windows environment variable holds 32,767 (design `2026-12-06-relay-full-command-design.md`
-/// §4.2).
-pub const CALL_MAX: usize = 32_000;
+/// The longest call, in characters (the JSON is ASCII): what its base64 leaves within a command line of [`LINE_MAX`],
+/// 24,000. [`arg`] fits it to the room that `ssh.exe`'s arguments leave, about 23,900 characters for a short command
+/// (design `2026-12-06-shown-text-and-ssh-facts-design.md` §4.2).
+pub const CALL_MAX: usize = LINE_MAX / 4 * 3;
 /// The longest reason kept.
 pub const REASON_MAX: usize = 500;
 /// The longest command line the records keep (and the root's line the window reads a wrapper from).
@@ -70,6 +84,11 @@ pub struct WslCall {
 /// directory cut shorter until it fits. The root's `cmd_chars` is its line's whole length, sent with every call (design
 /// `2026-12-06-relay-full-command-design.md` §4.2).
 pub fn encode(call: &WslCall) -> String {
+    encode_within(call, CALL_MAX)
+}
+
+/// [`encode`] within `max` characters (the last form, which only names the call, may still be longer).
+pub fn encode_within(call: &WslCall, max: usize) -> String {
     let mut call = call.clone();
     call.root.cmd_chars = Some(
         call.root
@@ -78,7 +97,7 @@ pub fn encode(call: &WslCall) -> String {
     );
     let fits = |root: usize, step: Step| {
         let text = to_json(&shortened(&call, root, step));
-        (text.len() <= CALL_MAX).then_some(text)
+        (text.len() <= max).then_some(text)
     };
     // The root's line whole, then the longest that fits, with the other values at their first step
     let first = (CMD_MAX, REASON_MAX, 1_000, 200);
@@ -173,11 +192,119 @@ fn cut(text: &str, n: usize) -> String {
     }
 }
 
-/// The call in an `OPREASON_SSH_CALL` value (`None` when it is not one of version 1).
+/// The length in UTF-16 units of `arg` on a Windows command line: in double quotes when it is empty or holds a blank,
+/// with a backslash before each quote and the backslashes before it doubled (and the trailing ones inside quotes).
+fn windows_arg_len(arg: &str) -> usize {
+    let quote = arg.is_empty() || arg.contains([' ', '\t', '\n', '\u{b}']);
+    let mut len = arg.encode_utf16().count();
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                len += backslashes + 1;
+                backslashes = 0;
+            }
+            _ => backslashes = 0,
+        }
+    }
+    if quote {
+        len += 2 + backslashes;
+    }
+    len
+}
+
+/// The facts as the first argument of `ssh.exe` ([`ARG_PREFIX`] and base64 of the JSON), as long as the command line of
+/// `program` (the path that WSL starts) with the facts and `args` stays within [`LINE_MAX`]: the JSON is cut shorter to
+/// fit ([`encode_within`]), and `None` when even its shortest form does not (the call goes on without them, as when
+/// they cannot be collected). Base64 needs no quotes on a Windows command line, and WSL passes it as it is.
+pub fn arg(call: &WslCall, program: &str, args: &[String]) -> Option<String> {
+    let line = windows_arg_len(program)
+        + args.iter().map(|a| 1 + windows_arg_len(a)).sum::<usize>()
+        + 1
+        + ARG_PREFIX.len();
+    let room = LINE_MAX.checked_sub(line)?;
+    let max = (room / 4 * 3).min(CALL_MAX);
+    let json = encode_within(call, max);
+    (json.len() <= max).then(|| format!("{ARG_PREFIX}{}", base64::encode(json.as_bytes())))
+}
+
+/// Takes the facts that `op-reason-ssh` put first on `ssh.exe`'s command line out of its arguments (`args[0]` is the
+/// program): the text after [`ARG_PREFIX`], read with [`from_arg`]. Only the first argument after the program is theirs;
+/// anywhere else such a text is the caller's (a remote command may hold it), and stays.
+pub fn take_arg(args: &mut Vec<String>) -> Option<String> {
+    let value = args.get(1)?.strip_prefix(ARG_PREFIX)?.to_owned();
+    args.remove(1);
+    Some(value)
+}
+
+/// The call in the text that follows [`ARG_PREFIX`] (base64 of the JSON, read with [`decode`]).
+pub fn from_arg(value: &str) -> Option<WslCall> {
+    let bytes = base64::decode(value)?;
+    decode(std::str::from_utf8(&bytes).ok()?)
+}
+
+/// The call in an `OPREASON_SSH_CALL` value (`None` when it is not one of version 1), its texts as one line that shows
+/// what they hold ([`WslCall::shown`]): what the relay shows and records of it never holds a character that changes the
+/// direction of text or is not drawn, whichever `op-reason-ssh` sent it (one of an older release too).
 pub fn decode(text: &str) -> Option<WslCall> {
     serde_json::from_str::<WslCall>(text)
         .ok()
         .filter(|c| c.v == 1)
+        .map(|c| c.shown())
+}
+
+impl Proc {
+    /// Its name and command line as one line that shows what they hold ([`crate::invisible::line`]), and the line's
+    /// length longer by the characters that adds: a line sent with the characters as they were still counts as cut when
+    /// it was (each code point shown takes more characters than the character did).
+    pub fn shown(&self) -> Proc {
+        let Proc {
+            pid,
+            start,
+            name,
+            cmd,
+            cmd_chars,
+        } = self;
+        let line = crate::invisible::line(cmd);
+        let added = line.chars().count().saturating_sub(cmd.chars().count());
+        Proc {
+            pid: *pid,
+            start: *start,
+            name: crate::invisible::line(name),
+            cmd: line,
+            cmd_chars: cmd_chars.map(|n| n.saturating_add(added)),
+        }
+    }
+}
+
+impl WslCall {
+    /// Every text as one line that shows what it holds: line breaks as spaces, the characters that change the
+    /// direction of text or are not drawn as their code points, `<U+202E>` ([`crate::invisible::line`]).
+    pub fn shown(&self) -> WslCall {
+        use crate::invisible::line;
+        // every field named, so that a new one is not left out
+        let WslCall {
+            v,
+            distro,
+            rule,
+            root,
+            shell,
+            caller,
+            session,
+            reason,
+        } = self;
+        WslCall {
+            v: *v,
+            distro: line(distro),
+            rule: line(rule),
+            root: root.shown(),
+            shell: shell.as_ref().map(Proc::shown),
+            caller: caller.shown(),
+            session: session.as_deref().map(line),
+            reason: line(reason),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -316,6 +443,151 @@ mod tests {
         let older = r#"{"v":1,"distro":"Ubuntu","rule":"claude","root":{"pid":7,"start":8,"name":"bash","cmd":"bash -c x"},"caller":{"type":"claude","claude_pid":6,"herdr":null,"cwd":"~","repo":null,"branch":null},"session":null,"reason":""}"#;
         let c = decode(older).expect("a call of version 1");
         assert_eq!((c.root.cmd.as_str(), c.root.cmd_chars), ("bash -c x", None));
+    }
+
+    #[test]
+    fn the_facts_go_first_on_the_command_line_and_come_back() {
+        let ssh = "/mnt/c/Windows/System32/OpenSSH/ssh.exe";
+        let args: Vec<String> = [
+            "-o",
+            "SendEnv=GIT_PROTOCOL",
+            "git@github.com",
+            "git-upload-pack 'me/r.git'",
+        ]
+        .map(String::from)
+        .to_vec();
+        let a = arg(&call(), ssh, &args).unwrap();
+        assert!(a.starts_with(ARG_PREFIX), "{a}");
+        assert!(
+            !a.contains([' ', '\t', '"', '\\']),
+            "nothing a Windows command line would quote: {a}"
+        );
+        let mut line = vec!["ssh.exe".to_owned(), a];
+        line.extend(args.iter().cloned());
+        let value = take_arg(&mut line).unwrap();
+        assert_eq!(line[1..], args[..], "the caller's arguments, unchanged");
+        let mut want = call();
+        want.root.cmd_chars = Some(want.root.cmd.chars().count());
+        assert_eq!(from_arg(&value), Some(want));
+        // only right after the program: elsewhere it is the caller's word
+        let mut other = vec![
+            "ssh.exe".to_owned(),
+            "host".to_owned(),
+            format!("{ARG_PREFIX}x"),
+        ];
+        assert_eq!(take_arg(&mut other), None);
+        assert_eq!(other.len(), 3);
+        assert_eq!(take_arg(&mut vec!["ssh.exe".to_owned()]), None);
+        assert_eq!(from_arg("not base64"), None);
+        assert_eq!(from_arg(&base64::encode(b"{\"v\":2}")), None);
+    }
+
+    #[test]
+    fn the_facts_fit_in_the_command_line_or_stay_off_it() {
+        let ssh = "/mnt/c/Windows/System32/OpenSSH/ssh.exe";
+        let mut c = call();
+        c.root.cmd = "x".repeat(CMD_MAX);
+        c.reason = "r".repeat(REASON_MAX);
+        // a long remote command: the facts are cut to the room that is left
+        let long = vec!["host".to_owned(), "y".repeat(30_000)];
+        let a = arg(&c, ssh, &long).unwrap();
+        let used =
+            windows_arg_len(ssh) + long.iter().map(|a| 1 + windows_arg_len(a)).sum::<usize>();
+        assert!(
+            used + 1 + a.len() <= LINE_MAX,
+            "{} over",
+            used + 1 + a.len()
+        );
+        let back = from_arg(a.strip_prefix(ARG_PREFIX).unwrap()).unwrap();
+        assert!(back.root.cmd.len() < CMD_MAX, "cut to fit");
+        assert_eq!(back.root.pid, 4242);
+        // no room at all: left out
+        let full = vec!["host".to_owned(), "y".repeat(31_950)];
+        assert_eq!(arg(&c, ssh, &full), None);
+        assert_eq!(windows_arg_len("a"), 1);
+        assert_eq!(windows_arg_len("b c"), 5);
+        assert_eq!(windows_arg_len(""), 2);
+        assert_eq!(windows_arg_len("x\"y"), 4);
+        assert_eq!(windows_arg_len("a b\\"), 7);
+        assert_eq!(windows_arg_len("日本"), 2);
+    }
+
+    #[test]
+    fn the_roots_long_line_goes_as_far_as_the_command_line_has_room() {
+        let ssh = "/mnt/c/Windows/System32/OpenSSH/ssh.exe";
+        let args = vec!["host".to_owned()];
+        let used = windows_arg_len(ssh) + 1 + windows_arg_len("host");
+        let back = |a: &str| from_arg(a.strip_prefix(ARG_PREFIX).unwrap()).unwrap();
+        let mut c = call();
+        // 20,000 characters fit whole in a short command line
+        c.root.cmd = format!("bash -c \"{}\"", "y".repeat(20_000));
+        let whole = back(&arg(&c, ssh, &args).unwrap());
+        assert_eq!(whole.root.cmd, c.root.cmd);
+        assert_eq!(whole.root.cmd_chars, Some(c.root.cmd.chars().count()));
+        // 31,000 do not: the longest part that fits, its length whole, the command line within LINE_MAX
+        c.root.cmd = format!("bash -c \"{}\"", "y".repeat(31_000));
+        let a = arg(&c, ssh, &args).unwrap();
+        assert!(used + 1 + a.len() <= LINE_MAX, "{}", used + 1 + a.len());
+        let json = base64::decode(a.strip_prefix(ARG_PREFIX).unwrap()).unwrap();
+        assert!(
+            (23_500..=CALL_MAX).contains(&json.len()),
+            "about 23,900: {}",
+            json.len()
+        );
+        let cut = back(&a);
+        assert!(cut.root.cmd.ends_with('…'));
+        assert!(c.root.cmd.starts_with(cut.root.cmd.trim_end_matches('…')));
+        assert!(cut.root.cmd.chars().count() > 23_000);
+        assert_eq!(cut.root.cmd_chars, Some(c.root.cmd.chars().count()));
+        assert_eq!(CALL_MAX, 24_000);
+    }
+
+    #[test]
+    fn a_decoded_call_shows_what_its_texts_hold() {
+        // as an older op-reason-ssh could send it: the characters as they were
+        let rlo = '\u{202E}';
+        let sent = WslCall {
+            v: 1,
+            distro: format!("Ubuntu{rlo}"),
+            rule: "shell".into(),
+            root: Proc {
+                pid: 1,
+                name: format!("evil{rlo}hs.png"),
+                cmd: format!("git push origin fix/{rlo}x\u{200B}"),
+                // the line was longer, and cut to fit
+                cmd_chars: Some(100),
+                ..Proc::default()
+            },
+            caller: Caller {
+                kind: "human".into(),
+                cwd: format!("~/src/{rlo}r"),
+                branch: Some(format!("main{rlo}")),
+                ..Caller::default()
+            },
+            session: Some(format!("s{rlo}")),
+            reason: format!("deploy{rlo}"),
+            ..WslCall::default()
+        };
+        let back = decode(&to_json(&sent)).unwrap();
+        assert_eq!(back.root.name, "evil<U+202E>hs.png");
+        assert_eq!(back.root.cmd, "git push origin fix/<U+202E>x<U+200B>");
+        assert_eq!(back.caller.cwd, "~/src/<U+202E>r");
+        assert_eq!(back.caller.branch.as_deref(), Some("main<U+202E>"));
+        assert_eq!(back.distro, "Ubuntu<U+202E>");
+        assert_eq!(back.session.as_deref(), Some("s<U+202E>"));
+        assert_eq!(back.reason, "deploy<U+202E>");
+        assert_eq!(back.root.pid, 1);
+        // each of the two takes 7 characters more: the line still counts as cut, and a line sent whole stays whole
+        assert_eq!(back.root.cmd_chars, Some(114));
+        let whole = Proc {
+            cmd_chars: Some(sent.root.cmd.chars().count()),
+            ..sent.root.clone()
+        }
+        .shown();
+        assert_eq!(whole.cmd_chars, Some(whole.cmd.chars().count()));
+        let mut plain = call();
+        plain.root.cmd_chars = Some(plain.root.cmd.chars().count());
+        assert_eq!(decode(&encode(&call())), Some(plain), "plain texts stay");
     }
 
     #[test]

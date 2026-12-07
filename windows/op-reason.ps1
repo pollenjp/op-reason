@@ -237,13 +237,57 @@ function Get-ShimArgs {
   return , [string[]]@()
 }
 
-function Get-Normalized([string]$s) {
-  $chars = $s.ToCharArray()
-  for ($k = 0; $k -lt $chars.Length; $k++) {
-    $c = [int]$chars[$k]
-    if ($c -lt 32 -or $c -eq 127) { $chars[$k] = ' ' }
+# The code points that are not drawn as themselves (Unicode's format characters and default ignorable code points:
+# the marks that change the direction of text, zero-width spaces and joiners, variation selectors, tags), as pairs of
+# first and last: the same table as crates/op-reason-core/src/invisible.rs (INVISIBLE), which a test compares with
+# this one and with the launcher's.
+$script:Invisible = @(
+  0x00AD, 0x00AD, 0x034F, 0x034F, 0x0600, 0x0605, 0x061C, 0x061C, 0x06DD, 0x06DD, 0x070F, 0x070F, 0x0890, 0x0891,
+  0x08E2, 0x08E2, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180F, 0x200B, 0x200F, 0x202A, 0x202E, 0x2060, 0x206F,
+  0x3164, 0x3164, 0xFE00, 0xFE0F, 0xFEFF, 0xFEFF, 0xFFA0, 0xFFA0, 0xFFF0, 0xFFFB, 0x110BD, 0x110BD, 0x110CD, 0x110CD,
+  0x13430, 0x1343F, 0x1BCA0, 0x1BCA3, 0x1D173, 0x1D17A, 0xE0000, 0xE0FFF
+)
+
+function Test-Invisible([int]$u) {
+  for ($i = 0; $i -lt $script:Invisible.Length; $i += 2) {
+    if ($u -lt $script:Invisible[$i]) { return $false }
+    if ($u -le $script:Invisible[$i + 1]) { return $true }
   }
-  $t = (New-Object string (, $chars)) -replace ' +', ' '
+  return $false
+}
+
+# Whether code point $u breaks a line or drives a terminal: a control character (C0, DEL, C1), U+2028 or U+2029.
+function Test-Break([int]$u) {
+  return ($u -lt 32 -or ($u -ge 127 -and $u -le 159) -or $u -eq 0x2028 -or $u -eq 0x2029)
+}
+
+# Text as one line that shows what it holds (crates/op-reason-core/src/invisible.rs, line): a space for each control
+# character, U+2028 and U+2029; <U+202E> for each character that is not drawn as itself.
+function Get-Shown([string]$s) {
+  if ($null -eq $s) { return '' }
+  if ($s -notmatch '[^\x20-\x7E]') { return $s }
+  $sb = New-Object System.Text.StringBuilder
+  $k = 0
+  while ($k -lt $s.Length) {
+    $c = $s[$k]
+    $u = [int]$c
+    $n = 1
+    if ([char]::IsHighSurrogate($c) -and $k + 1 -lt $s.Length -and [char]::IsLowSurrogate($s[$k + 1])) {
+      $u = [char]::ConvertToUtf32($c, $s[$k + 1])
+      $n = 2
+    }
+    if (Test-Break $u) { [void]$sb.Append(' ') }
+    elseif (Test-Invisible $u) { [void]$sb.Append('<U+').Append($u.ToString('X4')).Append('>') }
+    else { [void]$sb.Append($s, $k, $n) }
+    $k += $n
+  }
+  return $sb.ToString()
+}
+
+# The reason (crates/op-reason-core/src/args.rs, normalize): control characters, U+2028 and U+2029 become spaces, the
+# characters that are not drawn their code points; runs of spaces become one, and spaces at both ends go.
+function Get-Normalized([string]$s) {
+  $t = (Get-Shown $s) -replace ' +', ' '
   return $t.Trim(' ')
 }
 
@@ -311,10 +355,8 @@ function Get-Display([string[]]$masked) {
   $sb = New-Object System.Text.StringBuilder
   [void]$sb.Append('op')
   foreach ($a in $masked) {
-    # Control characters (newline, tab, escape, ...) become spaces
-    $chars = $a.ToCharArray()
-    for ($k = 0; $k -lt $chars.Length; $k++) { if ([char]::IsControl($chars[$k])) { $chars[$k] = ' ' } }
-    $t = New-Object string (, $chars)
+    # Control characters (newline, tab, escape, ...) become spaces, the characters that are not drawn <U+202E>
+    $t = Get-Shown $a
     [void]$sb.Append(' ')
     if ($t.Length -gt 0 -and $t -cmatch '^[A-Za-z0-9_./:=@%+,*?-]+$') {
       [void]$sb.Append($t)
@@ -391,18 +433,11 @@ function Get-EnvFileRefs([string]$text) {
   return $out.ToArray()
 }
 
-# A reference as the window and the log show it: control characters and the marks that change the direction of text
-# become spaces; spaces at both ends go.
+# A reference as the window and the log show it: control characters become spaces, the marks that change the direction
+# of text and the other characters that are not drawn their code points (<U+202E>); spaces at both ends go.
 function Get-ShownRef([string]$r) {
   if ($null -eq $r) { return '' }
-  $chars = $r.ToCharArray()
-  for ($k = 0; $k -lt $chars.Length; $k++) {
-    $n = [int]$chars[$k]
-    if ([char]::IsControl($chars[$k]) -or $n -eq 0x200E -or $n -eq 0x200F -or ($n -ge 0x202A -and $n -le 0x202E) -or ($n -ge 0x2066 -and $n -le 0x2069)) {
-      $chars[$k] = ' '
-    }
-  }
-  return (New-Object string (, $chars)).Trim(' ')
+  return (Get-Shown $r).Trim(' ')
 }
 
 # What the arguments say about the sources (pflag's rules): the subcommand, the template file of op inject, the env
@@ -720,7 +755,7 @@ function Get-CallerInfo([string]$lang) {
         if ($json) {
           try { $label = [string](($json | ConvertFrom-Json).result.workspace.label) } catch { $label = '' }
           if ($null -eq $label) { $label = '' }
-          $label = -join @($label.ToCharArray() | ForEach-Object { if ([char]::IsControl($_)) { ' ' } else { $_ } })
+          $label = Get-Shown $label
         }
       }
     }
@@ -825,8 +860,32 @@ function Get-StateDir {
   return (Join-Path $base 'op-reason')
 }
 
+# One record as one line of JSON. The characters that JSON leaves as they are and a terminal or an editor would not show
+# as themselves (DEL, C1 controls, U+2028, U+2029, the characters that are not drawn) become \u escapes (both halves of
+# a surrogate pair): the same value for a JSON reader (crates/op-reason-core/src/invisible.rs, json).
 function ConvertTo-JsonLine($obj) {
-  return ($obj | ConvertTo-Json -Compress -Depth 6)
+  $json = ($obj | ConvertTo-Json -Compress -Depth 6)
+  if ($json -notmatch '[^\x00-\x7E]') { return $json }
+  $sb = New-Object System.Text.StringBuilder
+  $k = 0
+  while ($k -lt $json.Length) {
+    $c = $json[$k]
+    $u = [int]$c
+    $n = 1
+    if ([char]::IsHighSurrogate($c) -and $k + 1 -lt $json.Length -and [char]::IsLowSurrogate($json[$k + 1])) {
+      $u = [char]::ConvertToUtf32($c, $json[$k + 1])
+      $n = 2
+    }
+    if ($u -ge 127 -and ((Test-Break $u) -or (Test-Invisible $u))) {
+      for ($j = 0; $j -lt $n; $j++) {
+        [void]$sb.Append([char]92).Append('u').Append(([int]$json[$k + $j]).ToString('x4'))
+      }
+    } else {
+      [void]$sb.Append($json, $k, $n)
+    }
+    $k += $n
+  }
+  return $sb.ToString()
 }
 
 # Append one record under log.lock (opened for reading and writing; waits up to 5 seconds, then writes anyway) and

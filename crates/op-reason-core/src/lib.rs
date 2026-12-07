@@ -1,6 +1,8 @@
 //! Core of op-reason: the parts that do not depend on WSL, so that they build for Linux and Windows.
 //!
 //! - [`args`]: the wrapper's options, the reason, the mode, masking (the call table keeps the PowerShell entry in step)
+//! - [`invisible`]: the characters that are not drawn as themselves (the marks that change the direction of text,
+//!   zero-width ones, tags), shown as `<U+202E>`, and line breaks shown as spaces
 //! - [`contract`]: the payload the entry passes to the runner and the status the runner writes back
 //! - [`log`]: log records and appending with rotation; [`logview`]: the log viewer
 //! - [`place`]: the repository and branch of a directory, read from git files
@@ -14,6 +16,7 @@
 pub mod args;
 pub mod base64;
 pub mod contract;
+pub mod invisible;
 pub mod json;
 pub mod lang;
 pub mod log;

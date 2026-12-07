@@ -110,6 +110,78 @@ pub struct Facts {
     pub refs: Option<Refs>,
 }
 
+impl Facts {
+    /// The facts with every text as one line that shows what it holds: line breaks as spaces, the characters that
+    /// change the direction of text or are not drawn as their code points, `<U+202E>` ([`crate::invisible::line`]).
+    /// The window, the toast and the notification are built from these, whichever entry built the facts (one of an
+    /// older release too).
+    pub fn shown(&self) -> Facts {
+        use crate::invisible::line;
+        let opt = |s: &Option<String>| s.as_deref().map(line);
+        // every field named, so that a new one is not left out
+        let Facts {
+            time,
+            caller,
+            herdr,
+            place,
+            reason,
+            command,
+            notes,
+            refs,
+        } = self;
+        let FactsCaller {
+            kind,
+            pid,
+            session,
+            detail,
+        } = caller;
+        Facts {
+            time: line(time),
+            caller: FactsCaller {
+                kind: line(kind),
+                pid: *pid,
+                session: opt(session),
+                detail: opt(detail),
+            },
+            herdr: herdr.as_ref().map(Herdr::shown),
+            place: place.shown(),
+            reason: line(reason),
+            command: line(command),
+            notes: notes
+                .iter()
+                .map(
+                    |Note {
+                         kind,
+                         holder_reason,
+                     }| Note {
+                        kind: line(kind),
+                        holder_reason: opt(holder_reason),
+                    },
+                )
+                .collect(),
+            refs: refs.as_ref().map(
+                |Refs {
+                     total,
+                     from,
+                     list,
+                     account,
+                 }| Refs {
+                    total: *total,
+                    from: from
+                        .iter()
+                        .map(|RefSource { kind, name }| RefSource {
+                            kind: line(kind),
+                            name: opt(name),
+                        })
+                        .collect(),
+                    list: list.iter().map(|r| line(r)).collect(),
+                    account: opt(account),
+                },
+            ),
+        }
+    }
+}
+
 /// The `op://` references of a call: `facts.refs` (the first 8) and the log's `start.refs` (all, up to 1000).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Refs {
@@ -161,6 +233,22 @@ pub struct Herdr {
     pub pane: String,
 }
 
+impl Herdr {
+    /// Each text as one line that shows what it holds ([`crate::invisible::line`]).
+    pub fn shown(&self) -> Herdr {
+        let Herdr {
+            workspace,
+            label,
+            pane,
+        } = self;
+        Herdr {
+            workspace: crate::invisible::line(workspace),
+            label: crate::invisible::line(label),
+            pane: crate::invisible::line(pane),
+        }
+    }
+}
+
 /// Where a call runs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Place {
@@ -170,6 +258,18 @@ pub struct Place {
     pub branch: Option<String>,
     /// The current directory, `~` for the home directory.
     pub cwd: String,
+}
+
+impl Place {
+    /// Each text as one line that shows what it holds ([`crate::invisible::line`]).
+    pub fn shown(&self) -> Place {
+        let Place { repo, branch, cwd } = self;
+        Place {
+            repo: repo.as_deref().map(crate::invisible::line),
+            branch: branch.as_deref().map(crate::invisible::line),
+            cwd: crate::invisible::line(cwd),
+        }
+    }
 }
 
 /// An extra line in the window.
@@ -297,6 +397,58 @@ pub fn payload_json(payload: &Payload) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_facts_show_what_every_text_holds() {
+        let rlo = '\u{202E}';
+        let f = Facts {
+            time: "2026-12-06 10:00:00".into(),
+            caller: FactsCaller {
+                kind: "claude".into(),
+                pid: Some(7),
+                session: Some(format!("s{rlo}1")),
+                detail: Some("a\u{200B}b ← c".into()),
+            },
+            herdr: Some(Herdr {
+                workspace: "w1".into(),
+                label: format!("de{rlo}ploy\n"),
+                pane: "w1:p2".into(),
+            }),
+            place: Place {
+                repo: Some(format!("me/r{rlo}")),
+                branch: Some("main\u{2066}".into()),
+                cwd: format!("~/src/{rlo}gnp.exe"),
+            },
+            reason: format!("r{rlo}"),
+            command: format!("op read \"op://v/i/{rlo}f\""),
+            notes: vec![Note {
+                kind: "lock-skipped".into(),
+                holder_reason: Some(format!("h{rlo}")),
+            }],
+            refs: Some(Refs {
+                total: 1,
+                from: vec![RefSource {
+                    kind: "file".into(),
+                    name: Some(format!("a{rlo}.env")),
+                }],
+                list: vec![format!("op://v/i/{rlo}f")],
+                account: None,
+            }),
+        };
+        let s = f.shown();
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains(rlo) && !json.contains('\u{200B}'), "{json}");
+        assert_eq!(s.place.cwd, "~/src/<U+202E>gnp.exe");
+        assert_eq!(s.herdr.as_ref().unwrap().label, "de<U+202E>ploy ");
+        assert_eq!(s.caller.detail.as_deref(), Some("a<U+200B>b ← c"));
+        assert_eq!(s.refs.as_ref().unwrap().list, ["op://v/i/<U+202E>f"]);
+        assert_eq!(s.caller.pid, Some(7));
+        let plain = Facts {
+            reason: "plain".into(),
+            ..Facts::default()
+        };
+        assert_eq!(plain.shown(), plain, "nothing to show: the same facts");
+    }
 
     #[test]
     fn status_parses_objects_only() {

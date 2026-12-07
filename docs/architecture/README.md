@@ -203,12 +203,15 @@ no GPU, no swap chain, no wait for the display's refresh); the windows of `op` c
    (`ProcessCommandLineInformation`), and the client's environment and directory (from its PEB). The root by the rules
    of `tests/cases/roots.json`: a `claude.exe` ancestor's child; else an interactive shell's child (a shell whose
    arguments run no command and no script; this rule also gives the shell, for the terminal answer); else the client's
-   parent. A client whose parent is `wsl.exe`, `wslhost.exe` or `C:\Windows\System32\bash.exe` is a WSL call: its root,
-   caller, place and reason come from `OPREASON_SSH_CALL` in its environment, or it has none (each signature a call of
-   its own). Windows clients give their reason in `OPREASON_SSH_REASON`. A root or shell whose start time cannot be read
-   is not remembered. The terminal answer is offered only for a root among `ssh`, `scp`, `sftp`, `rsync`, `git`,
-   `ssh-keygen`, `ssh-add`, `sshfs`, `mosh`, `ansible*` and `op-reason-ssh`, under a shell whose command line could be
-   read. No 1Password agent: the request fails at once (`no-upstream`).
+   parent. The facts that `op-reason-ssh` puts first on `ssh.exe`'s command line (`-o#OPREASON_SSH_CALL=<base64>`,
+   which OpenSSH skips as a comment) are taken off the arguments of the client and of the processes above it before
+   anything reads or shows them. A client
+   whose parent is `wsl.exe`, `wslhost.exe` or `C:\Windows\System32\bash.exe` is a WSL call: its root, caller, place and
+   reason come from those facts, else from `OPREASON_SSH_CALL` in its environment (an older `op-reason-ssh`), or it has
+   none (each signature a call of its own). Windows clients give their reason in `OPREASON_SSH_REASON`. A root or shell
+   whose start time cannot be read is not remembered. The terminal answer is offered only for a root among `ssh`, `scp`,
+   `sftp`, `rsync`, `git`, `ssh-keygen`, `ssh-add`, `sshfs`, `mosh`, `ansible*` and `op-reason-ssh`, under a shell whose
+   command line could be read. No 1Password agent: the request fails at once (`no-upstream`).
 3. **per-call**: the mark is the root (scope, PID, start time), the key's fingerprint and the reason (a forwarded
    request, one without a root, and one from an `ssh.exe` connection that signs before any `session-bind@openssh.com`
    (OpenSSH before 8.9: rule `unbound`) are each a call of their own). A request of a call whose request is in its
@@ -224,7 +227,7 @@ no GPU, no swap chain, no wait for the display's refresh); the windows of `op` c
    `OPREASON_LOCK_WAIT` seconds; `lock-timeout`), writes `holder.json`, shows the window with its buttons, the bar of
    the seconds left to answer and the toast, and keeps the count of waiting calls current. The window shows the call's
    process tree from the chain (`win/relay/conn.rs` hands the caller above the root, the processes between and the
-   client; for a WSL call what `OPREASON_SSH_CALL` carries, then a row for the unseen processes on Linux;
+   client; for a WSL call what `op-reason-ssh`'s facts carry, then a row for the unseen processes on Linux;
    `relay_ui::tree_view` makes the rows and `look::between` folds more than four between), with the box on the row of
    the process whose words it shows: the root's command under the root's row, with the wrappers of a shell and of
    Claude Code's Bash tool taken off when they match exactly (from the record's line of up to 1000 characters;
@@ -232,8 +235,9 @@ no GPU, no swap chain, no wait for the display's refresh); the windows of `op` c
    command under the client's row (told in `win/relay/conn.rs` from the root's own arguments, for a call of Claude Code:
    `look::claude_powershell`). Frames on the tree show what each button covers, and the window says how long an answer
    lasts with its name; on a screen too short for the tree, the window shows the command section as before it. For the PowerShell tool the window asks for this ssh: Allow this ssh, Allow this call, Deny.
-   The relay also hands the window the root's and the client's command lines in full, masked, up to 32,000 characters
-   (`relay_ui::Line`: from the chain, or from `OPREASON_SSH_CALL` with its `cmd_chars`); under a line it shows in part
+   The relay also hands the window the root's and the client's command lines in full, masked as the box's line
+   (`cmdline::masked`) and made visible with the other facts (`relay_ui::Facts::shown`), up to 32,000 characters
+   (`relay_ui::Line`: from the chain, or from the facts of a WSL call with its `cmd_chars`); under a line it shows in part
    (the box at 200 characters of the line or the record's 1000 that a wrapper is read from, the ssh command at 300, a box
    cut to fit the screen) a row gives the line's length and a button that opens the line in the full-text window
    (`look::Whole` builds its text when the button is pressed; `win/whole.rs`: a read-only edit control in a window that
@@ -286,21 +290,36 @@ the record with that answer.
 | `ssh-sign` | `v`, `id`, `time`, `epoch`, `mode` (`per-call`, `show-only`), `result` (`allowed`, `passed`, `denied`, `timeout`, `dismissed`, `gone`, `signed`, `failed` (1Password refused), `no-answer`, `no-upstream`, `lock-timeout`, `no-window`, `malformed`), `seconds` (to a tenth), `answer` (`allow`, `allow-ssh`, `allow-terminal`, `deny`), `decision` (the `id` of the record whose answer covered it; then the call's facts are there), `by` (with `decision`: that record's answer), `call` (`rule`: `claude`, `shell`, `parent`, `alone`, `unbound`; `root` and `shell`: `pid`, `start`, `name`, `cmd`; `distro`), `caller` (as in `start`; `type` also `program`), `session`, `reason` (≤ 500), `client` (`pid`, `exe`, `cmd` masked, ≤ 1000), `key` (`fp`, `comment`, `type`), `purpose` (`kind`: `userauth` with `user`, `sshsig` with `namespace`, `other`), `host` (`name` from the command line, `fp`, and `onward` for a forwarded connection), `forwarded`, `prompt` (after a click that allows: `front`, whether the window came to the front; `seen`, the seconds to 1Password's prompt or null; `hint`, the seconds to the guide (the window lit up, and the pointer at the tray) or null) |
 | `ssh-relay` | `v`, `id`, `time`, `epoch`, `what` (`start`, `exit`, `no-prompt`, `no-parent`, `parent-ended`, `window-stuck`, `window-unstuck`), `mode`, `pipe`, `upstream`, `limit` (seconds), `pid`, `parent`, `detail` (`start`: the console it had, `console: none`, `console: own` or `console: shared`; `window-stuck`: the step its thread waits in, one of `factories`, `layout`, `create`, `show`, `target`, `draw`, `holder`, `toast`; `window-unstuck`: `after <seconds> s`) |
 
-Command lines are masked with the rules of `op` calls, word by word inside a remote command, without the rule for what
-follows `--`.
+Command lines are masked with the rules of `op` calls, without the rule for what follows `--`, and inside every argument
+that holds blanks (a shell's `-c` string, `eval`'s words, a remote command, `cmd /c`, `pwsh -Command`) word by word as a
+POSIX shell splits it, however deep the lines are wrapped (`ssh::shell`); text that is not known to be a command line is
+split at spaces only. Only the values change, and a value covers the words glued to it; a value whose characters the
+quoting splits puts its word in single quotes again; a line whose quote does not close is masked from the first word
+that could hold a value to its end; an assignment that holds blanks is masked whole unless it stands in a command line
+(after a shell's `-c`, `eval`, ssh's destination, `cmd /c`, `pwsh -Command`). What the earlier masking (each piece
+between spaces) hid is masked as well
+([design](../superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) §3).
+
+The window, its toasts and notifications, and the records show the characters that change the direction of text or are
+not drawn as their code points (`<U+202E>`): the facts are made visible before any text is built
+(`relay_ui::Facts::shown`, and the facts of a WSL call when they are decoded), and the command lines and reasons are
+built that way (§2 of the same design).
 
 ### op-reason-ssh (WSL)
 
 The WSL executable under the name `op-reason-ssh` walks `/proc` from itself (stat and cmdline; a parent that started
 after its child ends the chain), applies the same rules to find the root (`claude`, an interactive shell, the parent),
 collects the caller as the wrapper does (Claude Code, `CLAUDE_CODE_SESSION_ID`, herdr's workspace with its label within
-a second, the place), `WSL_DISTRO_NAME` and `OPREASON_SSH_REASON` (normalized), and puts them into `OPREASON_SSH_CALL`
-(ASCII JSON, at most 32,000 characters: the root's masked command line whole as far as it fits, at least its first 1000
-characters, with its length `cmd_chars`; then the command lines, the reason and the directory are cut shorter until it
-fits; version 1, which a relay that knows no `cmd_chars` reads as before) with
-`OPREASON_SSH_CALL` added to `WSLENV`. Then it `exec`s `ssh.exe` (`OPREASON_SSH_EXE`, else `ssh.exe` in `PATH`) with
-the arguments and streams unchanged. When `/proc` cannot be read it runs `ssh.exe` without the variable; no `ssh.exe`:
-127.
+a second, the place), `WSL_DISTRO_NAME` and `OPREASON_SSH_REASON` (normalized), and puts them first on `ssh.exe`'s
+command line as `-o#OPREASON_SSH_CALL=<base64 of the ASCII JSON>`, an option that every OpenSSH skips as a comment
+(the JSON is at most 24,000 characters, and short enough that the command line stays within 32,000: the root's masked
+command line whole as far as it fits, with its length `cmd_chars`; then the command lines, the reason and the directory
+are cut shorter until it fits; with no room at all it is left out; version 1). Then it `exec`s `ssh.exe`
+(`OPREASON_SSH_EXE`, else `ssh.exe` in `PATH`) with the arguments after it and the streams unchanged, without
+`OPREASON_SSH_CALL` and `OPREASON_SSH_REASON` in its environment and with `WSLENV` without its `OPREASON_…` items: an
+ssh configuration's `SendEnv` sends the environment's variables that it names to the server, and nothing on the command
+line can take a name out of a pattern such as `*` ([design](../superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md) §4). When `/proc` cannot be read it runs
+`ssh.exe` without the facts; no `ssh.exe`: 127.
 
 ## Language
 
@@ -410,7 +429,11 @@ code, 127 when `op.exe` is missing, 75 when the mutex wait runs out, 1 for other
 ## Log
 
 `${XDG_STATE_HOME:-~/.local/state}/op-reason/log.jsonl` on WSL (`%LOCALAPPDATA%\op-reason\log.jsonl` on Windows), one
-JSON object per line, renamed to `log.1.jsonl` at 1 MiB. Appends take `log.lock`.
+JSON object per line, renamed to `log.1.jsonl` at 1 MiB. Appends take `log.lock`. Every record (`ssh-log.jsonl` and the
+settings' too) writes C1 controls, U+2028, U+2029 and the characters that change the direction of text or are not drawn
+as JSON escapes (`\u202e`, `log::line`, `ConvertTo-JsonLine` in the PowerShell entry): the value stays, the file shows
+none of them. The reason and the command are stored as the window shows them, those characters as `<U+202E>`;
+`op-reason --log` shows the others so too, and `--json` escapes them.
 
 | `event` | Fields |
 | --- | --- |
@@ -461,21 +484,21 @@ is never shown. Older Windows ignore the element. So:
 
 | Test | What it covers |
 | --- | --- |
-| `cargo test --workspace` | the core (including the call table, the reference table and the root table; the agent protocol, command lines, `OPREASON_SSH_CALL`, the decision book and the queue, the SSH records and their lines in the viewer) and the WSL helpers (the `/proc` chain) |
+| `cargo test --workspace` | the core (including the call table, the reference table and the root table; the invisible characters and how they are shown and recorded; the agent protocol, command lines and the masking inside the command lines they hold, `OPREASON_SSH_CALL` and its argument, the decision book and the queue, the SSH records and their lines in the viewer) and the WSL helpers (the `/proc` chain) |
 | `tests/wrapper.test.sh` | the executable with fake `op-reason.exe`, `powershell.exe`, `op.exe`, `wslpath` and `herdr`, including the runner choice and every fallback case (`op.exe` counted: never twice) |
 | `tests/launcher.test.sh` | the launcher on PowerShell 7 for Linux with a fake `op` |
 | `tests/e2e.test.sh` | the executable and the real launcher together (`-File`), and a fallback from an exe that writes nothing |
 | `tests/log.test.sh` | the log viewer |
-| `tests/ssh.test.sh` | `op-reason-ssh` with a fake `ssh.exe`, a fake `herdr` and a fake `/proc`: arguments, stdin, stderr and the exit code unchanged, `WSLENV`, `OPREASON_SSH_CALL` (rule, root, shell, caller, herdr, place, distribution, reason; the root's long line whole and masked with its length, a line too long cut to fit), a `/proc` it cannot read, `OPREASON_SSH_EXE`, no `ssh.exe` |
+| `tests/ssh.test.sh` | `op-reason-ssh` with a fake `ssh.exe`, a fake `herdr` and a fake `/proc`: the facts first (rule, root, shell, caller, herdr, place, distribution, reason; the root's long line whole and masked with its length, a line too long cut to fit the command line; the root's line masked inside `bash -c`, a U+202E in it and in the reason shown as `<U+202E>`), then the arguments, stdin, stderr and the exit code unchanged; nothing of op-reason's in `ssh.exe`'s environment (`WSLENV` without `OPREASON_…`); no room for the facts, a `/proc` it cannot read, `OPREASON_SSH_EXE`, no `ssh.exe` |
 | `tests/completion.test.sh` | the fish completion with the real fish |
 | `tests/settings.test.sh` | `op-reason --settings` on WSL with a fake `op-reason.exe` and `wslpath`: arguments, exit code, the caller in `WSLENV`, folders as Windows paths, the copy of the language |
 | `tests/windows/entry-plan.test.ps1` | the call table and the reference table against the Windows entry (Windows PowerShell 5.1 in CI, PowerShell 7 on Linux) |
 | `tests/windows/launcher.test.ps1` | the launcher on Windows PowerShell 5.1 with a fake `op.exe` (arguments, binary stdin, the mutex, stderr scan, the references and the account copy, the window and its screenshots; on CI, a real click on a link with a temporary `onepassword:` handler) |
 | `tests/windows/entry.test.ps1` | `op-reason.ps1` and `op-reason.cmd` end to end on Windows PowerShell 5.1 |
 | `cargo test` in `crates/op-reason-win` (Linux) | the exe's window and toast texts against `launcher.ps1` (the block of references too), the view of a call's window, the palettes (every text color at 4.5:1 on its background in both modes), the colored words of a command, the rows of chips and the switch's pill, its usage, the payload and status of `--run`, the command-line length, the account copy and the item URL |
-| `cargo test` in `crates/op-reason-win` (Linux): the relay | its options, the view of its window (both phases, both languages, the root command with the wrappers taken off, the process tree and its frames, the window for one ssh, how long an answer lasts, the band while 1Password asks) and toasts, its usage, the toasts of signatures that pass (their texts, one card per call, the fourth card and `+N`, the opacity, the times, the counts, no motion), when the window stays behind (the program that started the relay in front), when the watchdog records a window stuck and going on, the watch for 1Password's prompt after Allow (seen, the pointer after two seconds, a prompt that comes later; a menu or a tooltip never counts), the taskbar's edge from its rectangle and where the pointer goes for a taskbar at each edge, the texts of the window after Allow and of the pointer; the rows of the commands it shows in part (their counts in both languages, a wrapper read from the record's 1000 characters, one row when the root is the client, a line of unknown length or held cut), the full texts, masked, and where the full-text window opens |
+| `cargo test` in `crates/op-reason-win` (Linux): the relay | its options, the view of its window (both phases, both languages, the root command with the wrappers taken off, the process tree and its frames, the window for one ssh, how long an answer lasts, the band while 1Password asks) and toasts, its usage, the toasts of signatures that pass (their texts, one card per call, the fourth card and `+N`, the opacity, the times, the counts, no motion), when the window stays behind (the program that started the relay in front), when the watchdog records a window stuck and going on, the watch for 1Password's prompt after Allow (seen, the pointer after two seconds, a prompt that comes later; a menu or a tooltip never counts), the taskbar's edge from its rectangle and where the pointer goes for a taskbar at each edge, the texts of the window after Allow and of the pointer; the rows of the commands it shows in part (their counts in both languages, a wrapper read from the record's 1000 characters, one row when the root is the client, a line of unknown length or held cut), the full texts, masked (inside a shell's string too) and with code points (the counts of a line that came in with the characters as they were), and where the full-text window opens |
 | `cargo test` in `crates/op-reason-win` (Windows): the full-text window | in this process on the desktop: the rows of a window with cut commands; a click on a row opens the full-text window, owned by the approval window, not active, at its left, its text the line in full; the buttons in their places and no answer; the other row puts its line there; closing it arms the buttons again; an answer and the approval window's end close it; Ctrl+A and Esc; a short command's row only on a short screen |
-| `crates/op-reason-win/tests/relay.rs` (Windows) | `op-reason.exe --ssh-agent` with the fake agent, client and `wsl.exe` of `fake-ssh`: messages unchanged, a signature waiting for the window, an unanswered one not remembered, Allow and Deny (real clicks on CI) covering the call, two requests of a call and one answer, the time limit, no agent, the pipe's DACL and a name taken first, one relay per session, `--status`, op-reason's lock, a WSL call with and without `OPREASON_SSH_CALL`, a call of Claude Code's PowerShell tool told by its launcher (and, on CI, a window for each of its two ssh with Allow this ssh, each covering only its own ssh's later signature, and Allow this call covering both), show-only and its toast, a forwarded connection, a slow answer, no answer, a parent that ends; on CI, a long ssh command line opened in full (the row's button found by clicking down the column of the rows' buttons, the full-text window owned by the approval window and not in front, its text masked, Deny closing both), the toast of signatures that pass (one card, layered, click-through, at the top left of the work area, gone after four seconds; four calls: three cards and `+1`), the window's notification in the notification center (removed with its window, left after a time-out; nothing is checked where the runner keeps no notification history), the icon in the notification area (added, hidden and shown again at once by `relay.tray-icon`, Hide this icon recorded `from: tray`, none when the setting is off), and the front (with a plain window of `fake-ssh front` in front: the window opens behind, Deny leaves the front, after Allow the window is in front while the agent answers and then gives the front back; with that window's process as the relay's parent, the window stays behind; no record of the watchdog of the windows), and after Allow the pointer to the tray (it comes after two seconds without a prompt, click-through and never active, and goes with the request; with a window of the fake agent in front, standing for 1Password's prompt, none comes; the records' `prompt`) |
+| `crates/op-reason-win/tests/relay.rs` (Windows) | `op-reason.exe --ssh-agent` with the fake agent, client and `wsl.exe` of `fake-ssh`: messages unchanged, a signature waiting for the window, an unanswered one not remembered, Allow and Deny (real clicks on CI) covering the call, two requests of a call and one answer, the time limit, no agent, the pipe's DACL and a name taken first, one relay per session, `--status`, op-reason's lock, a WSL call with its facts on `ssh.exe`'s command line (not in the command recorded; their invisible characters recorded as `<U+202E>`), with `OPREASON_SSH_CALL` and without either, a call of Claude Code's PowerShell tool told by its launcher (and, on CI, a window for each of its two ssh with Allow this ssh, each covering only its own ssh's later signature, and Allow this call covering both), show-only and its toast, a forwarded connection, a slow answer, no answer, a parent that ends; on CI, a long ssh command line opened in full (the row's button found by clicking down the column of the rows' buttons, the full-text window owned by the approval window and not in front, its text masked inside the remote command's shell string too and its U+202E shown as `<U+202E>`, Deny closing both), the toast of signatures that pass (one card, layered, click-through, at the top left of the work area, gone after four seconds; four calls: three cards and `+1`), the window's notification in the notification center (removed with its window, left after a time-out; nothing is checked where the runner keeps no notification history), the icon in the notification area (added, hidden and shown again at once by `relay.tray-icon`, Hide this icon recorded `from: tray`, none when the setting is off), and the front (with a plain window of `fake-ssh front` in front: the window opens behind, Deny leaves the front, after Allow the window is in front while the agent answers and then gives the front back; with that window's process as the relay's parent, the window stays behind; no record of the watchdog of the windows), and after Allow the pointer to the tray (it comes after two seconds without a prompt, click-through and never active, and goes with the request; with a window of the fake agent in front, standing for 1Password's prompt, none comes; the records' `prompt`) |
 | `crates/op-reason-win/tests/settings.rs` (Windows) | `op-reason.exe --settings`: the skill on Windows and in a chosen folder with a temporary profile (a foreign `SKILL.md` and a junction refused), a WSL distribution through the fake `wsl.exe` of `fake-ssh`, the Start menu shortcut in a temporary `APPDATA`; on CI, the settings window (`op-reason --settings` returns at once and one window opens, a double click opens it, its controls place the skill and write `lang`, no console window for the programs it starts), op-reason's task under a test name (made, its relay answering, a stop refused while the lock is held, a stop that outlasts the trigger of every minute, a start, a mode change that starts the relay again, removal; no console window and a relay without a console at the task's start, a restart and the icon's restart) and a relay started outside the task, never stopped |
 | `crates/op-reason-win/tests/exe.rs` (Windows) | `op-reason.exe` end to end with a fake `op.exe`: arguments, stdin, stderr, exit codes, the mutex and the holder, refusals and records, the window, `--` from PowerShell, the log viewer; `--run` in every mode (the first write, the lock time-out, `lock: skipped`, bad payloads, an unwritable status file); killing the exe ends `op.exe` (Job Object); the manifest's console allocation policy, a call started as WSL starts one without a terminal (`CREATE_NO_WINDOW` and pipes) and as a program without a console starts one (`DETACHED_PROCESS` and pipes): no console window for `op.exe`; a call under a pseudoconsole (as from a terminal); the chosen language in both faces and `chosenLang`; the references (`ui.refs`, a template on stdin, files), the account copy from whoami; a desktop call's notification removed when its window closes (where the runner keeps notification history); on CI, a real click on the language switch (the caption switches, `settings.json` is written, the focus stays) and on a link (a temporary `onepassword:` handler gets the item's URL, the window stays inactive) |
 | `.github/scripts/windows-exe-shots.ps1` | screenshots and timings of `op-reason.exe` (both faces) and the PowerShell entry on the Windows runner, and the SSH relay's window (per-call and show-only; for a call of Claude Code's PowerShell tool, asking for this ssh; after Allow, lit with the pointer to the tray and the whole screen, and with a stand-in for 1Password's prompt in front) and toasts, in Windows' dark app mode and, for a call's window with references, the relay's windows (the lit one after Allow too) and the toasts, in the light mode too |

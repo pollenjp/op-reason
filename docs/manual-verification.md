@@ -496,6 +496,24 @@ your mode → Dark.
 | V5 | Set the display's scale to 150% (Settings → System → Display), then `op --reason "check V5: a long reason that goes on and on so that it takes two or three lines of the window at this scale, to see the layout" vault list >/dev/null`, approve; set the scale back | The window is sharp at 150%; the reason wraps, nothing overlaps the switch or the band, and the window stays inside the screen |
 | V6 | S20's four commands, once in the dark mode and once in the light mode | The cards in the windows' colors: a dark (light) face with a thin border, "Passed" and the check in green, the command and its destination in a monospace font; places, sizes and times as before |
 
+## Checks of what op-reason shows and hands on (H1–H7)
+
+Characters that reverse or hide text, values inside a shell's string, and the facts that `op-reason-ssh` hands to the
+relay ([superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md)). About 15 minutes, with
+a few prompts (deny each). Use the Windows zip and the WSL executable of the pull request, and the relay of the SSH
+checks' preparation (started in a terminal with `$exe`). In the commands, `\xe2\x80\xae` (bash) and `[char]0x202E`
+(PowerShell) are U+202E, the right-to-left override: text after it is drawn from right to left.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| H1 | In WSL: `op --reason $'check H1: fix \xe2\x80\xaegnp.exe' item get $'x\xe2\x80\x8by'`; deny. Then `op-reason-log` and `grep -c $'\xe2\x80\xae' ~/.local/state/op-reason/log.jsonl` | The window's reason reads `check H1: fix <U+202E>gnp.exe` (not `exe.png` backwards), its command `op item get "x<U+200B>y"`; the toast and the notification the same. `op-reason-log` shows the same; `grep` counts 0 (the record holds the escape) |
+| H2 | In PowerShell: `op-reason.exe --reason ("check H2: fix " + [char]0x202E + "gnp.exe") vault list`; deny. Then in WSL: `OPREASON_RUNNER=launcher op --reason $'check H2: the launcher \xe2\x80\xaeabc' vault list`; deny | Both windows (`op-reason.exe`'s and the launcher's WPF one) and their toasts show `<U+202E>` where the character is |
+| H3 | In WSL: `OPREASON_SSH_REASON=$'check H3: \xe2\x80\xaereversed' op-reason-ssh -T git@github.com`; look at the window; **Deny** | The reason reads `check H3: <U+202E>reversed`; the ssh command in small type has no `-o#OPREASON_SSH_CALL=…` |
+| H4 | In WSL: `bash -c "true --session h4-not-a-secret; OPREASON_SSH_REASON='check H4' op-reason-ssh -T git@github.com"`; look at the window's box; **Deny**. Then in PowerShell `& $exe --log --since 30m` | The box shows `true --session ***; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`: no `h4-not-a-secret`, in the window and in the log |
+| H5 | Add two lines at the top of `%USERPROFILE%\.ssh\config`: `Host *` and `  SendEnv *`. In WSL: `OPREASON_SSH_REASON='check H5: SendEnv' op-reason-ssh -v -T git@github.com 2>&1 \| grep -i 'sending env'`; **Allow this call**, approve. Then take the two lines out again | No `Sending env` line names `OPREASON_SSH_CALL` or `OPREASON_SSH_REASON` (other variables may be listed: that is what `SendEnv *` does). The window still had the WSL line, the caller and the reason (the facts came on the command line) |
+| H6 (optional) | With an `op-reason-ssh` of 0.9.1 or older (from its release) and this relay: S3's command with `check H6: an older op-reason-ssh` | The window has the WSL line, the caller and the reason as before (the relay still reads `OPREASON_SSH_CALL`) |
+| H7 | In WSL: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`. Click **Show full text** under the box; read the text; **Deny** | The row under the box gives the line's length (some 1,300 chars) and the button. The full text shows the command first, `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`, then "The root's whole command line:" and the `bash -c "…"` line, masked the same: no `h7-not-a-secret` anywhere, nothing drawn from right to left |
+
 ## Open question: does plain `signout` close only one process's session?
 
 op-reason ends each call with `op.exe signout --all`, which also closes sessions of other processes (for example an

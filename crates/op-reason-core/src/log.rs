@@ -36,6 +36,29 @@ pub struct Caller {
     pub branch: Option<String>,
 }
 
+impl Caller {
+    /// Each text as one line that shows what it holds ([`crate::invisible::line`]).
+    pub fn shown(&self) -> Caller {
+        use crate::invisible::line;
+        let Caller {
+            kind,
+            claude_pid,
+            herdr,
+            cwd,
+            repo,
+            branch,
+        } = self;
+        Caller {
+            kind: line(kind),
+            claude_pid: *claude_pid,
+            herdr: herdr.as_ref().map(Herdr::shown),
+            cwd: line(cwd),
+            repo: repo.as_deref().map(line),
+            branch: branch.as_deref().map(line),
+        }
+    }
+}
+
 /// A `start` record.
 #[derive(Debug, Clone, Serialize)]
 pub struct Start<'a> {
@@ -125,9 +148,12 @@ pub struct Shared<'a> {
     pub cleared: bool,
 }
 
-/// Serializes a record as one line.
+/// Serializes a record as one line. The characters that a terminal or an editor would not show as themselves (C1
+/// controls, U+2028, U+2029, the marks that change the direction of text and the other invisible ones) are written as
+/// `\uXXXX` ([`crate::invisible::json`]): a JSON reader gets the value as it was, and the file never reads as
+/// something else when it is shown as it is.
 pub fn line<T: Serialize>(record: &T) -> String {
-    serde_json::to_string(record).expect("records serialize")
+    crate::invisible::json(&serde_json::to_string(record).expect("records serialize"))
 }
 
 /// A call id: `YYYYmmddTHHMMSS-<pid>-<random>`.

@@ -943,6 +943,85 @@ fn a_wsl_call_brings_its_facts_and_a_direct_one_is_alone() {
 }
 
 #[test]
+fn a_wsl_call_brings_its_facts_on_ssh_exe_s_command_line() {
+    use op_reason_core::ssh::call;
+    let _g = serial();
+    let sb = Sandbox::new("wsl-arg");
+    let _agent = sb.agent();
+    let _relay = sb.relay(&["--answer-wait", "2s"], &[]);
+    let wsl = sb.root.join("wsl");
+    fs::create_dir_all(&wsl).unwrap();
+    fs::copy(fake_ssh(), wsl.join("wsl.exe")).unwrap();
+    fs::copy(fake_ssh(), wsl.join("ssh.exe")).unwrap();
+    // as op-reason-ssh sends them, with characters that reverse or hide text (U+202E, U+200B) that an older one could
+    // have left in
+    let mut root = call::Proc::default();
+    (root.pid, root.start, root.name) = (4343, 124, "git".into());
+    root.cmd = "git push origin fix/\u{202E}x".into();
+    let mut shell = call::Proc::default();
+    (shell.pid, shell.start, shell.name) = (4001, 101, "fish".into());
+    let facts = call::WslCall {
+        v: 1,
+        distro: "Ubuntu-Test".into(),
+        rule: "shell".into(),
+        root,
+        shell: Some(shell),
+        caller: op_reason_core::log::Caller {
+            kind: "human".into(),
+            cwd: "~/src/\u{200B}r".into(),
+            repo: Some("me/r".into()),
+            branch: Some("main".into()),
+            ..Default::default()
+        },
+        session: None,
+        reason: "deploy the fix".into(),
+    };
+    let arg = call::arg(&facts, &wsl.join("ssh.exe").display().to_string(), &[]).unwrap();
+    let out = Command::new(wsl.join("wsl.exe"))
+        .arg("spawn")
+        .arg(wsl.join("ssh.exe"))
+        .arg(&arg)
+        .args(["-T", "git@github.com"])
+        .env("FAKE_SSH_PIPE", sb.pipe())
+        // session-bind first, as an OpenSSH of 8.9 or later sends it (an ssh.exe that signs before it is `unbound`)
+        .env("FAKE_SSH_STEPS", "bind sign")
+        .env_remove("OPREASON_SSH_REASON")
+        .env_remove("OPREASON_SSH_CALL")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(text(&out), "bind 5\nsign 5\n", "{out:?}");
+    let signs = sb.signs();
+    let s = signs
+        .first()
+        .unwrap_or_else(|| panic!("{:?}", sb.records()));
+    assert_eq!(s["result"], "timeout", "{s}");
+    assert_eq!(
+        s["call"]["rule"], "shell",
+        "facts from the command line: {s}"
+    );
+    assert_eq!(s["call"]["root"]["pid"], 4343, "{s}");
+    assert_eq!(s["reason"], "deploy the fix", "{s}");
+    assert_eq!(
+        s["client"]["cmd"], "ssh.exe -T git@github.com",
+        "the facts are not part of the command shown: {s}"
+    );
+    assert_eq!(
+        s["call"]["root"]["cmd"], "git push origin fix/<U+202E>x",
+        "the record shows the code points: {s}"
+    );
+    assert_eq!(s["caller"]["cwd"], "~/src/<U+200B>r", "{s}");
+    let raw =
+        fs::read_to_string(sb.lad().join("op-reason").join("ssh-log.jsonl")).unwrap_or_default();
+    assert!(
+        !raw.contains('\u{202E}') && !raw.contains('\u{200B}'),
+        "nothing of them in the file: {raw}"
+    );
+}
+
+#[test]
 fn show_only_signs_and_says_once_that_1password_did_not_ask() {
     let _g = serial();
     let sb = Sandbox::new("show-only");
@@ -1344,8 +1423,9 @@ fn an_ssh_exe_connection_without_session_bind_asks_for_every_signature() {
 
 /// The full text of a long command line (design `docs/superpowers/specs/2026-12-06-relay-full-command-design.md`): the
 /// window's row under the ssh command holds a button, found by clicking down the column where the rows' buttons are; it
-/// opens the full-text window, owned by the approval window and not in front, its text the whole command line, masked.
-/// Deny closes both; the record keeps its 1000 characters.
+/// opens the full-text window, owned by the approval window and not in front, its text the whole command line, masked
+/// (inside the remote command's shell string too) and with the code point of a character that reverses text. Deny
+/// closes both; the record keeps its 1000 characters.
 #[test]
 fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     use op_reason_core::ssh::cmdline;
@@ -1366,7 +1446,10 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
         "SetEnv=TOKEN=s3cret",
         "-T",
         "git@github.com",
-        &format!("echo {}", "x".repeat(1_500)),
+        &format!(
+            "sh -c \"op read --session s4cret op://v/i/f\" && echo fix/\u{202E}gnp {}",
+            "x".repeat(1_500)
+        ),
     ]
     .iter()
     .map(|a| a.to_string())
@@ -1386,6 +1469,10 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     line.extend(args.iter().cloned());
     let want = cmdline::masked(&line);
     assert!(want.contains("SetEnv=*** -T git@github.com"), "{want}");
+    assert!(
+        want.contains(r#"\"op read --session *** op://v/i/f\" && echo fix/<U+202E>gnp"#),
+        "{want}"
+    );
     assert!(
         wait_until(Duration::from_secs(15), || screen::titled(ASK).is_some()),
         "the window asks (now: {:?})",
@@ -1413,7 +1500,11 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
         "it opened without taking the focus"
     );
     assert_eq!(full, want, "the whole line, masked");
-    assert!(!full.contains("s3cret"));
+    assert!(!full.contains("s3cret") && !full.contains("s4cret"));
+    assert!(
+        !full.contains('\u{202E}'),
+        "the code point, not the character"
+    );
     screen::click_button(h, false);
     let out = client.wait_with_output().unwrap();
     assert_eq!(text(&out), "list 12\nbind 5\nsign 5\n", "{out:?}");

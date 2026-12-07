@@ -309,8 +309,12 @@ fn fill(template: &str, args: &[&str]) -> String {
     out
 }
 
-/// The launcher's `Build-Ui`. `account` is the account ID for the links ([`account::pick`]), when one is known.
+/// The launcher's `Build-Ui`. `account` is the account ID for the links ([`account::pick`]), when one is known. The
+/// texts come from the facts as one line each that shows what it holds ([`Facts::shown`]): an entry of an older release
+/// may send a character that changes the direction of text, and the window, the toast and the status show
+/// `<U+202E>` in its place.
 pub fn build(f: &Facts, lang: Lang, account: Option<&str>) -> Texts {
+    let f = &f.shown();
     let t = table(lang);
     let view = view(f, lang);
     let mut lines = vec![(t.time.to_owned(), f.time.clone())];
@@ -556,6 +560,83 @@ mod tests {
     use super::*;
     use op_reason_core::contract::{FactsCaller, Herdr, Note, Place, RefSource};
     use std::collections::HashMap;
+
+    /// The hexadecimal numbers of `$script:Invisible = @( … )` in a PowerShell script, as pairs.
+    fn invisible_table(src: &str, file: &str) -> Vec<(u32, u32)> {
+        let start = src
+            .find("$script:Invisible = @(")
+            .unwrap_or_else(|| panic!("the table of invisible characters in {file}"));
+        let body = &src[start + "$script:Invisible = @(".len()..];
+        let body = &body[..body.find(')').expect("end of the table")];
+        let numbers: Vec<u32> = body
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|w| !w.is_empty())
+            .map(|w| u32::from_str_radix(w.trim_start_matches("0x"), 16).expect(w))
+            .collect();
+        assert!(numbers.len().is_multiple_of(2), "{file}: pairs");
+        numbers.chunks(2).map(|p| (p[0], p[1])).collect()
+    }
+
+    #[test]
+    fn the_powershell_scripts_know_the_same_invisible_characters() {
+        let core = op_reason_core::invisible::INVISIBLE.to_vec();
+        for (file, src) in [
+            (
+                "launcher/launcher.ps1",
+                include_str!("../../../launcher/launcher.ps1"),
+            ),
+            (
+                "windows/op-reason.ps1",
+                include_str!("../../../windows/op-reason.ps1"),
+            ),
+        ] {
+            assert_eq!(
+                invisible_table(src, file),
+                core,
+                "{file} differs from crates/op-reason-core/src/invisible.rs"
+            );
+        }
+    }
+
+    #[test]
+    fn the_window_and_the_toast_show_invisible_characters() {
+        let rlo = '\u{202E}';
+        let f = Facts {
+            reason: format!("deploy {rlo}gnp.exe"),
+            command: format!("op read op://v/i/{rlo}txt.exe"),
+            herdr: Some(Herdr {
+                workspace: "w1".into(),
+                label: format!("de{rlo}ploy"),
+                pane: "w1:p2".into(),
+            }),
+            place: Place {
+                repo: Some("o/r".into()),
+                branch: Some("main\u{200B}".into()),
+                cwd: format!("~/{rlo}w"),
+            },
+            ..facts()
+        };
+        let texts = build(&f, Lang::En, None);
+        // Debug writes such a character as its escape, or as it is
+        let all = format!("{texts:?}");
+        for c in [rlo, '\u{200B}'] {
+            let escaped = c.escape_unicode().to_string();
+            assert!(!all.contains(c) && !all.contains(&escaped), "{all}");
+        }
+        let line = |label: &str| {
+            texts
+                .lines
+                .iter()
+                .find(|(l, _)| l == label)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(line("Reason"), "deploy <U+202E>gnp.exe");
+        assert_eq!(line("Command"), "op read op://v/i/<U+202E>txt.exe");
+        assert_eq!(line("Place"), "o/r (main<U+200B>) · ~/<U+202E>w");
+        assert_eq!(texts.toast[1], "Reason: deploy <U+202E>gnp.exe");
+        assert_eq!(texts.view.code, "op read op://v/i/<U+202E>txt.exe");
+    }
 
     /// `key = 'value'` lines of `Get-Texts`, Japanese block first, then English.
     fn launcher_tables() -> (HashMap<String, String>, HashMap<String, String>) {

@@ -12,10 +12,34 @@
   after it closes, the approval window's buttons take no press for 400 ms. Only the window that asks has the button:
   while 1Password asks (after an answer, in show-only mode), the row gives the length alone. The relay holds each line, masked as before,
   up to 32,000 characters; the records keep their 1000.
-- **`op-reason-ssh` sends a WSL root's command line whole** (masked) in `OPREASON_SSH_CALL`, with its length
+- **`op-reason-ssh` sends a WSL root's command line whole** (masked) with the facts of the call, with its length
   (`cmd_chars`), so that the relay's window can count it and open it in full; it cut the line at 1000 characters before.
-  The variable may now hold 32,000 characters (was 8000) and stays at version 1: an older relay reads it as before, and
-  for a call of an older `op-reason-ssh` the window says "over 1,000 chars".
+  The facts may now hold 24,000 characters (was 8000), as far as `ssh.exe`'s command line has room for them (some
+  23,900 for a short command: the line is cut to fit, its length still whole; see below), and stay at version 1. For a
+  call of an older `op-reason-ssh` the window says "over 1,000 chars".
+- **Characters that reverse or hide text show as their code points.** The command lines, reasons, paths and labels
+  that op-reason shows passed the characters that change the direction of text (U+202E and the other Bidi_Control
+  marks) and those that are not drawn (zero-width spaces and joiners, the byte order mark, variation selectors, tags)
+  as they were, so a window, a toast or `op-reason --log` could show a line that reads as another one (`txt.exe` drawn
+  as `exe.txt`). Now they show as `<U+202E>` in every window (`op-reason.exe`'s, the relay's and its full text, the
+  PowerShell launcher's), toast, notification and in `op-reason --log`, whichever entry or release sent them. The
+  records keep the value: they write these characters (and C1 controls, U+2028, U+2029) as JSON escapes
+  (`\u202e`), and the reason and command as shown. The reason also folds C1 controls and U+2028, U+2029 into spaces.
+  References show these characters as code points instead of spaces.
+- **The SSH relay masks `--session` inside a shell's string too.** Its window and records masked the value of
+  `--session` and `--secret-key` only as an argument of its own: in `bash -c "op read --session …"`, in `eval '…'` or in a
+  remote command the value stayed, and a quoted `name="a b"` came out half. They are now read word by word as a shell
+  splits them (in the window, its full text and the records), however deep the lines are wrapped; a line whose quote
+  does not close is masked from the first word that could hold a value, and an assignment that holds blanks is masked
+  whole unless it stands in a command line. What the earlier masking hid stays masked.
+- **`op-reason-ssh` no longer puts the facts of a call in `ssh.exe`'s environment.** With `SendEnv` and a pattern such
+  as `*` in the ssh configuration, `ssh.exe` sent `OPREASON_SSH_CALL` (the root's masked command line, the directory,
+  the repository and branch, the reason) to the server, and `SendEnv -<pattern>` cannot take a name out of a pattern.
+  The facts are now the first argument of `ssh.exe`, `-o#OPREASON_SSH_CALL=<base64>`, which OpenSSH reads as a comment;
+  the relay takes it off before it shows or records the command. `ssh.exe` gets no `OPREASON_…` variable, and `WSLENV`
+  loses its `OPREASON_…` items. Update `op-reason.exe` with it: an older relay finds no facts (the call is asked as a WSL
+  ssh without `op-reason-ssh`) and shows the argument in the ssh command; the relay still reads `OPREASON_SSH_CALL`
+  from an older `op-reason-ssh`.
 
 ## 0.9.1 — 2026-12-04
 

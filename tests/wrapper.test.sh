@@ -17,6 +17,8 @@
 #     - no --reason, an empty one or one of only spaces: exit 2, usage on stderr, no runner, refused (no-reason)
 #     - --reason X / --reason=X anywhere: op gets the rest; a --reason after -- is op's
 #     - newline, tab and control characters fold into one space, ends trimmed; the window gets 200 characters, the log 500
+#     - a character that reverses text (U+202E) in the reason and an argument: op gets it as it is; the facts (window,
+#       toast) and the log table show <U+202E>; the log keeps it as a JSON escape, never as the character
 #   Calls without a reason (--version, --help, -h, help, --help before --) run in help mode (no window) through
 #     the runner
 #   No op arguments (also --reason alone): the wrapper's usage on stdout, exit 0, no runner, no op.exe (not even the
@@ -374,6 +376,25 @@ if [[ ${log_reason} == "直す ため に 読む "* && ${#log_reason} == 501 && 
 else
   ng "the reason folds into one line; the window gets 200 characters, the log 500" "log(${#log_reason})=${log_reason:0:40} ui(${#reason_line})=${reason_line:0:40}"
 fi
+# U+202E (right-to-left override) as UTF-8 bytes, and its JSON escape as text
+rlo=$(printf '\xe2\x80\xae')
+rlo_json=$(printf '%su202e' "\\")
+reset
+run_op hidden --reason "deploy ${rlo}gnp.exe" read "op://v/i/${rlo}txt.exe"
+"${work}/names/op-reason" --log --all </dev/null >"${work}/hidden-log.out" 2>&1
+detail="rc=${rc} facts=$(payload_field '.facts') log=$(cat "${log}") table=$(cat "${work}/hidden-log.out")"
+if [[ ${rc} == 0 ]] && expect_payload_args read "op://v/i/${rlo}txt.exe" \
+  && [[ $(payload_field '.facts.reason') == "deploy <U+202E>gnp.exe" &&
+  $(payload_field '.facts.command') == 'op read "op://v/i/<U+202E>txt.exe"' &&
+  $(last_field start '.reason') == "deploy <U+202E>gnp.exe" &&
+  $(last_field start '.args[1]') == "op://v/i/${rlo}txt.exe" ]] \
+  && ! grep -q "${rlo}" "${log}" "${work}/hidden-log.out" && grep -qF "op://v/i/${rlo_json}txt.exe" "${log}" \
+  && grep -qF 'deploy <U+202E>gnp.exe' "${work}/hidden-log.out" && grep -qF 'op://v/i/<U+202E>txt.exe' "${work}/hidden-log.out"; then
+  ok "a character that reverses text: op gets it; the window, the toast and the log table show <U+202E>; the log escapes it"
+else
+  ng "a character that reverses text: op gets it; the window, the toast and the log table show <U+202E>; the log escapes it" "${detail}"
+fi
+unset detail
 
 echo "== Calls without a reason"
 for c in "--version" "--help" "item get --help" "help item"; do

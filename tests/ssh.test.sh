@@ -11,15 +11,21 @@
 #
 # ## What it checks
 #
-#   - ssh.exe gets the arguments unchanged (spaces, an empty one, --, -V, non-ASCII), binary stdin comes out whole on
-#     stdout, stderr is ssh.exe's alone, and the exit code is ssh.exe's
-#   - WSLENV keeps the caller's items and adds OPREASON_SSH_CALL
-#   - OPREASON_SSH_CALL from a fake /proc (OPREASON_PROC_ROOT, OPREASON_PROC_START): the rule, the root and the shell
-#     with their PIDs and start times, the caller (a person, or Claude Code with its PID and session), herdr's workspace
-#     label and pane, the repository and branch, the distribution and the normalized reason; ASCII
+#   - ssh.exe gets the facts first (-o#OPREASON_SSH_CALL=<base64>, an option OpenSSH reads as a comment), then the
+#     arguments unchanged (spaces, an empty one, --, -V, non-ASCII); binary stdin comes out whole on stdout, stderr is
+#     ssh.exe's alone, and the exit code is ssh.exe's
+#   - nothing of op-reason's in ssh.exe's environment (SendEnv could send it to the server): no OPREASON_SSH_CALL, no
+#     OPREASON_SSH_REASON, and WSLENV keeps the caller's items without the OPREASON_ ones
+#   - the facts from a fake /proc (OPREASON_PROC_ROOT, OPREASON_PROC_START): the rule, the root and the shell with their
+#     PIDs and start times, the caller (a person, or Claude Code with its PID and session), herdr's workspace label and
+#     pane, the repository and branch, the distribution and the normalized reason; ASCII JSON
 #   - the root's line whole, masked, with its length (cmd_chars), for the relay's full text; a line too long for the
-#     call (at most 32000 characters) cut to fit, longer than the records' 1000 characters
-#   - a /proc it cannot read: ssh.exe still runs, without OPREASON_SSH_CALL and with WSLENV as it was
+#     command line (the facts at most 24000 characters, some 23,900 here) cut to fit, longer than the records' 1000
+#     characters
+#   - the root's line masked inside a shell's string (bash -c "op read --session …"); U+202E in the root's line and in
+#     the reason shows as <U+202E>, and the line's length counts it
+#   - a command line with no room left for the facts: ssh.exe runs without them, the arguments unchanged
+#   - a /proc it cannot read: ssh.exe still runs, without the facts
 #   - OPREASON_SSH_EXE chooses ssh.exe; no ssh.exe at all: exit 127 and one line on stderr
 
 set -u -o pipefail
@@ -38,13 +44,14 @@ trap 'rm -rf "${work}"' EXIT
 mkdir -p "${work}/bin" "${work}/rec" "${work}/other"
 ln -s "${bin}" "${work}/bin/op-reason-ssh"
 
-# The fake ssh.exe: records its arguments (NUL after each), WSLENV and OPREASON_SSH_CALL, copies stdin to stdout,
-# writes one line on stderr and exits with FAKE_RC.
+# The fake ssh.exe: records its arguments (NUL after each), WSLENV, OPREASON_SSH_CALL and OPREASON_SSH_REASON, copies
+# stdin to stdout, writes one line on stderr and exits with FAKE_RC.
 fake "${work}/bin/ssh.exe" <<'EOF'
 dir=${FAKE_SSH_DIR:?}
 printf '%s\0' "$@" >"${dir}/args"
 printf '%s' "${WSLENV-<unset>}" >"${dir}/wslenv"
-printf '%s' "${OPREASON_SSH_CALL-<unset>}" >"${dir}/call"
+printf '%s' "${OPREASON_SSH_CALL-<unset>}" >"${dir}/env-call"
+printf '%s' "${OPREASON_SSH_REASON-<unset>}" >"${dir}/env-reason"
 echo "${FAKE_SSH_NAME:-ssh.exe}" >"${dir}/which"
 cat
 echo "FAKE-SSH-ERR" >&2
@@ -112,12 +119,33 @@ run() {
   rm -f "${work}/rec/"*
   (
     cd "${repo}/sub" || exit 99
-    env -u OPREASON_SSH_CALL -u OPREASON_SSH_EXE -u CLAUDE_CODE_SESSION_ID -u HERDR_ENV \
+    env -u OPREASON_SSH_CALL -u OPREASON_SSH_REASON -u OPREASON_SSH_EXE -u CLAUDE_CODE_SESSION_ID -u HERDR_ENV -u WSLENV \
       PATH="${work}/bin:${PATH}" FAKE_SSH_DIR="${work}/rec" HOME="${work}" WSL_DISTRO_NAME=Ubuntu-Test \
       "${envs[@]}" "${work}/bin/op-reason-ssh" "$@" <"${work}/in" >"${work}/stdout" 2>"${work}/stderr"
   )
   rc=$?
+  facts
 }
+
+# facts: splits the arguments ssh.exe got into the facts (the first one, when it starts with the prefix: its base64
+# decoded into rec/call, else rec/call says <none>) and the rest (rec/rest, NUL after each)
+facts() {
+  local -a got=()
+  local a
+  if [[ -e ${work}/rec/args ]]; then
+    while IFS= read -r -d '' a; do
+      got+=("${a}")
+    done <"${work}/rec/args"
+  fi
+  if [[ ${got[0]-} == "${prefix}"* ]]; then
+    printf '%s' "${got[0]#"${prefix}"}" | base64 -d >"${work}/rec/call" 2>/dev/null
+    got=("${got[@]:1}")
+  else
+    printf '<none>' >"${work}/rec/call"
+  fi
+  if ((${#got[@]} > 0)); then printf '%s\0' "${got[@]}"; fi >"${work}/rec/rest"
+}
+prefix='-o#OPREASON_SSH_CALL='
 
 call_field() {
   jq -r "$1" "${work}/rec/call"
@@ -144,21 +172,25 @@ args=(-o 'SendEnv=GIT_PROTOCOL' '' 'git@github.com' "git-upload-pack 'me/r.git'"
 run OPREASON_PROC_ROOT="${person}" OPREASON_PROC_START=1000 FAKE_RC=7 -- "${args[@]}"
 printf '%s\0' "${args[@]}" >"${work}/want-args"
 check "the exit code is ssh.exe's (7)" test "${rc}" = 7
-check "ssh.exe gets the arguments unchanged" cmp -s "${work}/want-args" "${work}/rec/args"
+check "ssh.exe gets the facts first" test "$(head -c "${#prefix}" "${work}/rec/args")" = "${prefix}"
+check "then the arguments unchanged" cmp -s "${work}/want-args" "${work}/rec/rest"
 check "binary stdin comes out whole" cmp -s "${work}/in" "${work}/stdout"
 detail=$(cat "${work}/stderr")
 check "stderr is ssh.exe's alone" test "$(cat "${work}/stderr")" = FAKE-SSH-ERR
 unset detail
 
-echo "== OPREASON_SSH_CALL for a person's command"
+echo "== The facts of a person's command"
 : >"${work}/in"
-run OPREASON_PROC_ROOT="${person}" OPREASON_PROC_START=1000 WSLENV='FOO/u:BAR:' \
-  OPREASON_SSH_REASON=$'  push\tthe  fix\nto review  ' HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 HERDR_PANE_ID=w1:p2 -- host
+run OPREASON_PROC_ROOT="${person}" OPREASON_PROC_START=1000 WSLENV='FOO/u:OPREASON_SSH_REASON/u:BAR:OPREASON_X' \
+  OPREASON_SSH_CALL=stale OPREASON_SSH_REASON=$'  push\tthe  fix\nto review  ' HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 \
+  HERDR_PANE_ID=w1:p2 -- host
 detail=$(cat "${work}/rec/call")
 check "the call is JSON" is_json "${work}/rec/call"
 check "it is ASCII" ascii_only "${work}/rec/call"
-check "WSLENV keeps the caller's items and adds OPREASON_SSH_CALL" \
-  test "$(cat "${work}/rec/wslenv")" = 'FOO/u:BAR:OPREASON_SSH_CALL'
+check "WSLENV keeps the caller's items without op-reason's" test "$(cat "${work}/rec/wslenv")" = 'FOO/u:BAR'
+check "no OPREASON_SSH_CALL or OPREASON_SSH_REASON in ssh.exe's environment" \
+  test "$(cat "${work}/rec/env-call") $(cat "${work}/rec/env-reason")" = '<unset> <unset>'
+check "the arguments after the facts" test "$(tr '\0' ' ' <"${work}/rec/rest")" = 'host '
 check "version 1, the distribution" test "$(call_field '"\(.v) \(.distro)"')" = '1 Ubuntu-Test'
 check "rule 2: the root is the shell's child (git, pid 999, start 200)" \
   test "$(call_field '"\(.rule) \(.root.pid) \(.root.start) \(.root.name)"')" = 'shell 999 200 git'
@@ -172,7 +204,7 @@ check "the directory with ~" test "$(call_field .caller.cwd)" = '~/repo/sub'
 check "the reason, normalized" test "$(call_field .reason)" = 'push the fix to review'
 unset detail
 
-echo "== OPREASON_SSH_CALL for Claude Code"
+echo "== The facts of Claude Code's command"
 run OPREASON_PROC_ROOT="${claude}" OPREASON_PROC_START=2000 CLAUDE_CODE_SESSION_ID=sess-1 -- host
 detail=$(cat "${work}/rec/call")
 check "rule 1: the root is Claude Code's child (bash, pid 1998)" \
@@ -181,7 +213,7 @@ check "no shell for rule 1" test "$(call_field .shell)" = null
 check "Claude Code with its PID and session" \
   test "$(call_field '"\(.caller.type) \(.caller.claude_pid) \(.session)"')" = 'claude 1997 sess-1'
 check "no reason given: empty" test "$(call_field .reason)" = ''
-check "WSLENV of a caller without one" test "$(cat "${work}/rec/wslenv")" = 'OPREASON_SSH_CALL'
+check "no WSLENV for a caller without one" test "$(cat "${work}/rec/wslenv")" = '<unset>'
 check "the root line's length" test "$(call_field .root.cmd_chars)" = "$(call_field '.root.cmd | length')"
 unset detail
 
@@ -194,18 +226,43 @@ check "its length (${#want})" test "$(call_field .root.cmd_chars)" = "${#want}"
 check "the value of the assignment is not in the call" not_in_call s3cret
 run OPREASON_PROC_ROOT="${huge}" OPREASON_PROC_START=3000 -- host
 detail=$(head -c 300 "${work}/rec/call")
-check "a line too long: the call still fits (at most 32000 characters)" \
-  test "$(wc -c <"${work}/rec/call")" -le 32000
+check "a line too long: the facts still fit (at most 24000 characters)" \
+  test "$(wc -c <"${work}/rec/call")" -le 24000
+check "and ssh.exe's command line too (at most 32000)" test "$(wc -c <"${work}/rec/args")" -le 32000
 check "the line cut to fit, with …" test "$(call_field '.root.cmd | endswith("…")')" = true
 check "longer than the records' 1000 characters" test "$(call_field '.root.cmd | length')" -gt 1000
 check "the whole length (${#huge_line})" test "$(call_field .root.cmd_chars)" = "${#huge_line}"
 check "the line's start" test "$(call_field '.root.cmd[:17]')" = "${huge_line:0:17}"
 unset detail
 
+echo "== The root's line masked inside a shell's string; a line and a reason that reverse text"
+# U+202E (right-to-left override) as UTF-8 bytes
+rlo=$(printf '\xe2\x80\xae')
+masked="${work}/proc-masked"
+proc_entry "${masked}" 3000 op-reason-ssh 2999 400 op-reason-ssh host
+proc_entry "${masked}" 2999 bash 2998 300 bash -c "op read --session s3cret op://v/i/f && git push origin fix/${rlo}x"
+proc_entry "${masked}" 2998 fish 1 100 fish
+run OPREASON_PROC_ROOT="${masked}" OPREASON_PROC_START=3000 OPREASON_SSH_REASON="push ${rlo}the fix" -- host
+detail=$(cat "${work}/rec/call")
+check "the value of --session inside bash -c is masked, U+202E shows as <U+202E>" \
+  test "$(call_field .root.cmd)" = 'bash -c "op read --session *** op://v/i/f && git push origin fix/<U+202E>x"'
+check "the line's length counts the code point (the relay's full text)" \
+  test "$(call_field .root.cmd_chars)" = "$(call_field '.root.cmd | length')"
+check "the reason shows <U+202E>" test "$(call_field .reason)" = 'push <U+202E>the fix'
+unset detail
+
+echo "== No room left for the facts"
+filler=$(printf 'y%.0s' $(seq 31990))
+run OPREASON_PROC_ROOT="${person}" OPREASON_PROC_START=1000 -- host "${filler}"
+printf '%s\0' host "${filler}" >"${work}/want-args"
+check "ssh.exe runs without the facts" test "$(cat "${work}/rec/call")" = '<none>'
+check "the arguments unchanged" cmp -s "${work}/want-args" "${work}/rec/rest"
+
 echo "== a /proc it cannot read"
 run OPREASON_PROC_ROOT="${work}/no-such-proc" WSLENV='FOO/u' FAKE_RC=3 -- host
 check "ssh.exe still runs (its exit code)" test "${rc}" = 3
-check "without OPREASON_SSH_CALL" test "$(cat "${work}/rec/call")" = '<unset>'
+check "without the facts" test "$(cat "${work}/rec/call")" = '<none>'
+check "the arguments as they were" test "$(tr '\0' ' ' <"${work}/rec/args")" = 'host '
 check "WSLENV as it was" test "$(cat "${work}/rec/wslenv")" = 'FOO/u'
 check "nothing but ssh.exe's line on stderr" test "$(cat "${work}/stderr")" = FAKE-SSH-ERR
 
