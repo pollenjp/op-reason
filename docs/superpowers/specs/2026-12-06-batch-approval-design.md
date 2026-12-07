@@ -248,7 +248,7 @@ The pre-approval keeps an approval alive between calls, where one call closes it
   Not covered: a program that runs elevated or with `SeDebugPrivilege` (it may open any process); the holder's threads
   and the `op.exe` it runs, which keep the usual rights (a program able to take over a thread of another process of the
   user, as a debugger does, could use the approval through them, as it could take over the agent itself); and
-  1Password's own view of which process asked, which op-reason cannot check without the real app (manual check H1).
+  1Password's own view of which process asked, which op-reason cannot check without the real app (manual check P1).
 - **Through the holder: only the declared calls.** Exactly the declared arguments, each once, in the declared
   directory, from the declaring caller, within ten minutes at most, for data commands only.
 - **Another agent or terminal by accident:** it would need the same arguments, directory and caller; and its first
