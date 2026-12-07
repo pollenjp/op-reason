@@ -115,6 +115,8 @@ op-reason {0} は非公式の道具です (1Password の製品ではありませ
       completion    = 'fish の補完は WSL の op-reason (op-reason --completion fish) が出します。'
       settings      = '設定は op-reason.exe が扱います (op-reason.exe --settings)。この PowerShell の入口では変えられません。'
       hook          = 'hook は op-reason.exe (op-reason.exe --hook claude|codex|agy) か WSL の op-reason が受けます。この PowerShell の入口は呼び出しに何もしません。'
+      batch         = 'まとめた呼び出しには op-reason.exe が要ります (op-reason.exe --batch <ファイル>)。この PowerShell の入口は 1 件ずつしか打てません。'
+      batchUsage    = '--batch にはファイルを 1 つ渡します: op-reason.exe --batch <ファイル> (この PowerShell の入口では打てません)'
       completionUsage = '--completion は fish だけです: --completion fish [<コマンド>] (渡されたもの: {0})'
       logInfo       = 'Windows の記録は {0} にあります (1 行 1 件の JSON)。PowerShell なら: Get-Content {0} | ConvertFrom-Json | Format-Table time, event, reason'
       helpReason    = '(理由なし: help)'
@@ -175,6 +177,8 @@ Usage: op-reason --reason "<why you call op>" <op arguments...>
     completion    = 'The fish completion comes from op-reason on WSL (op-reason --completion fish).'
     settings      = 'The settings come from op-reason.exe (op-reason.exe --settings); this PowerShell entry does not change them.'
     hook          = 'The hook is op-reason.exe (op-reason.exe --hook claude|codex|agy) or op-reason on WSL; this PowerShell entry does nothing with the call.'
+    batch         = 'A batch needs op-reason.exe (op-reason.exe --batch <file>); this PowerShell entry runs one call at a time.'
+    batchUsage    = '--batch takes one file: op-reason.exe --batch <file> (this PowerShell entry does not run batches)'
     completionUsage = '--completion supports only fish: --completion fish [<command>] (got: {0})'
     logInfo       = 'The Windows log is {0} (one JSON object per line). In PowerShell: Get-Content {0} | ConvertFrom-Json | Format-Table time, event, reason'
     helpReason    = '(no reason: help)'
@@ -635,6 +639,10 @@ function Get-Plan([string]$name, [string[]]$argv) {
     if ($first -ceq '--log') { $plan.action = 'log'; $plan.rest = $rest; return $plan }
     if ($first -ceq '--settings') { $plan.action = 'settings'; $plan.rest = $rest; return $plan }
     if ($first -ceq '--hook') { $plan.action = 'hook'; $plan.rest = $rest; return $plan }
+    if ($first -ceq '--batch') {
+      if ($rest.Length -eq 1 -and $rest[0] -ne '') { $plan.action = 'batch' } else { $plan.action = 'error'; $plan.message = $M.batchUsage }
+      return $plan
+    }
     if ($name -eq 'op-reason' -and $rest.Length -eq 0) {
       if ($first -ceq '--help' -or $first -ceq '-h') { $plan.action = 'usage'; return $plan }
       if ($first -ceq '--version' -or $first -ceq '-V') { $plan.action = 'version'; return $plan }
@@ -1006,6 +1014,7 @@ switch ($plan.action) {
   'settings' { Write-Err $M.settings; exit 2 }
   # exit 0: as a hook it leaves the call as it is (exit 2 would block it)
   'hook' { Write-Err $M.hook; exit 0 }
+  'batch' { Write-Err $M.batch; exit 2 }
   'error' { Write-Err $plan.message; exit 2 }
   'log' { Write-Output ($M.logInfo -f (Join-Path (Get-StateDir) 'log.jsonl')); exit 0 }
 }

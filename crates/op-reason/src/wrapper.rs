@@ -44,7 +44,7 @@ fn env_nonempty(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-fn say(lines: &[String]) {
+pub(crate) fn say(lines: &[String]) {
     for line in lines {
         print_stderr(&format!("{}{line}\n", messages::PREFIX));
     }
@@ -74,7 +74,7 @@ pub(crate) fn wsl_lang() -> Lang {
 /// Keeps the copy of the language chosen in the window in step with what the runner said in its status: `en` or `ja`
 /// → written (when it changes), null → removed, nothing (an older runner) or anything else → left as it is (design
 /// §5).
-fn remember_choice(state_dir: &Path, status: Option<&Status>) {
+pub(crate) fn remember_choice(state_dir: &Path, status: Option<&Status>) {
     let path = state_dir.join(settings::COPY_FILE);
     match status.and_then(Status::chosen) {
         Some(Some(chosen)) => {
@@ -95,21 +95,21 @@ pub fn completion(command: &str) -> String {
 }
 
 /// What every record of one call shares.
-struct Call {
-    lang: Lang,
-    state_dir: PathBuf,
-    id: String,
-    session: Option<String>,
-    caller: Caller,
-    is_claude: bool,
-    herdr_label: String,
-    reason: String,
-    masked: Vec<String>,
-    display: String,
+pub(crate) struct Call {
+    pub(crate) lang: Lang,
+    pub(crate) state_dir: PathBuf,
+    pub(crate) id: String,
+    pub(crate) session: Option<String>,
+    pub(crate) caller: Caller,
+    pub(crate) is_claude: bool,
+    pub(crate) herdr_label: String,
+    pub(crate) reason: String,
+    pub(crate) masked: Vec<String>,
+    pub(crate) display: String,
 }
 
 impl Call {
-    fn log_refused(&self, why: &str) {
+    pub(crate) fn log_refused(&self, why: &str) {
         let now = time::now();
         log::append(
             &self.state_dir,
@@ -124,12 +124,13 @@ impl Call {
                 caller: &self.caller,
                 reason: &args::clip(&self.reason, 500, "…"),
                 args: &self.masked,
+                batch: None,
             }),
         );
     }
 
     /// Logs a refusal, prints it (with the short usage when asked) and returns the exit code.
-    fn refuse(&self, why: &str, code: i32, usage: bool, lines: &[String]) -> i32 {
+    pub(crate) fn refuse(&self, why: &str, code: i32, usage: bool, lines: &[String]) -> i32 {
         self.log_refused(why);
         if usage {
             print_stderr(&messages::usage_short(self.lang));
@@ -177,29 +178,29 @@ impl Call {
         );
     }
 
-    fn caller_short(&self) -> String {
+    pub(crate) fn caller_short(&self) -> String {
         messages::caller_short(self.lang, self.is_claude, &self.herdr_label)
     }
 }
 
 /// What the signal handler needs to log an interrupted call and clean up.
 #[derive(Default)]
-struct Progress {
-    started_epoch: Option<i64>,
-    watch_start: Option<String>,
-    run_dir: Option<PathBuf>,
-    wrote_current: bool,
+pub(crate) struct Progress {
+    pub(crate) started_epoch: Option<i64>,
+    pub(crate) watch_start: Option<String>,
+    pub(crate) run_dir: Option<PathBuf>,
+    pub(crate) wrote_current: bool,
     /// The runner while it runs (TERM and HUP are forwarded to it; on WSL this is the interop process that stands for
     /// the Windows program).
-    child: Option<u32>,
+    pub(crate) child: Option<u32>,
     /// The runner started last (`exe` or `launcher`) and why `auto` moved to the launcher, for the `end` record.
-    runner: Option<&'static str>,
-    fallback: Option<Fallback>,
+    pub(crate) runner: Option<&'static str>,
+    pub(crate) fallback: Option<Fallback>,
     /// The `end` record is written: a late signal only exits.
-    ended: bool,
+    pub(crate) ended: bool,
 }
 
-fn clean_up(state_dir: &Path, progress: &Progress) {
+pub(crate) fn clean_up(state_dir: &Path, progress: &Progress) {
     if let Some(dir) = &progress.run_dir {
         let _ = fs::remove_dir_all(dir);
     }
@@ -212,9 +213,9 @@ fn clean_up(state_dir: &Path, progress: &Progress) {
 }
 
 /// Removes leftovers on every return path after the run directory exists.
-struct CleanUp {
-    state_dir: PathBuf,
-    progress: Arc<Mutex<Progress>>,
+pub(crate) struct CleanUp {
+    pub(crate) state_dir: PathBuf,
+    pub(crate) progress: Arc<Mutex<Progress>>,
 }
 
 impl Drop for CleanUp {
@@ -254,6 +255,7 @@ pub fn run(name: Name, argv: Vec<OsString>) -> i32 {
         Plan::Log(rest) => return log_viewer(&rest),
         Plan::Settings(rest) => return crate::settings::run(&rest, lang),
         Plan::Hook(rest) => return hook(&rest, lang),
+        Plan::Batch(file) => return crate::batch::run(lang, file),
         Plan::Refuse(_) | Plan::Run { .. } => match plan {
             Plan::Run { mode, kind } => (Some(mode), Some(kind)),
             _ => (None, None),
@@ -299,7 +301,7 @@ pub fn log_viewer(argv: &[OsString]) -> i32 {
 }
 
 /// The caller, the place and the masked arguments.
-fn collect(lang: Lang, parsed: &Parsed) -> Call {
+pub(crate) fn collect(lang: Lang, parsed: &Parsed) -> Call {
     let op_args = parsed.op_args_text();
     let masked = args::mask(&op_args);
     let display = args::display(&masked);
@@ -392,7 +394,7 @@ pub(crate) fn herdr_workspace_label(workspace: &str, limit: Duration) -> String 
     .unwrap_or_default()
 }
 
-fn lock_wait() -> u64 {
+pub(crate) fn lock_wait() -> u64 {
     env_nonempty("OPREASON_LOCK_WAIT")
         .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|v| v.parse().ok())
@@ -666,6 +668,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         }
         .to_string(),
         facts,
+        calls: Vec::new(),
         notify: None,
     };
     let payload_json = contract::payload_json(&payload);
@@ -696,6 +699,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
             reason: &args::clip(&call.reason, 500, "…"),
             args: &call.masked,
             refs: log_refs.as_ref(),
+            batch: None,
         }),
     );
 
@@ -839,12 +843,12 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
 }
 
 /// `op-reason.exe` left no trace: the run directory is there (no other call removed it) and the status file is not.
-fn no_trace(run_dir: &Path, status_file: &Path) -> bool {
+pub(crate) fn no_trace(run_dir: &Path, status_file: &Path) -> bool {
     run_dir.is_dir() && fs::symlink_metadata(status_file).is_err()
 }
 
 /// The message for a missing runner part.
-fn missing_line(lang: Lang, missing: &Missing) -> String {
+pub(crate) fn missing_line(lang: Lang, missing: &Missing) -> String {
     match missing {
         Missing::Exe(tried) => messages::no_exe(lang, tried),
         Missing::Launcher(tried) => messages::no_launcher(lang, tried),
@@ -893,7 +897,7 @@ fn runner_env(cmd: &mut std::process::Command, payload_json: &str, kind: Kind) {
 /// Starts a runner and waits for it. stdin is ours (or the drained copy, given again to a fallback; nothing when the
 /// payload gives op.exe `NUL`), stdout is ours, stderr is relayed to ours while its tail is kept. Returns the runner's
 /// exit code (`op`'s) and the tail of its stderr.
-fn start_runner(
+pub(crate) fn start_runner(
     runner: &Runner,
     payload_json: &str,
     kind: Kind,
@@ -954,7 +958,7 @@ fn start_runner(
 
 /// Removes leftovers of calls killed by SIGKILL (`<state>/run/*` older than an hour), but not the directory of a call
 /// whose process still runs (an `op run` can take longer than an hour; its status file must stay).
-fn remove_stale_runs(run_root: &Path, mine: &Path) {
+pub(crate) fn remove_stale_runs(run_root: &Path, mine: &Path) {
     let Ok(entries) = fs::read_dir(run_root) else {
         return;
     };
@@ -988,7 +992,7 @@ fn remove_stale_runs(run_root: &Path, mine: &Path) {
 
 /// The shared approval watchdog (design 6.5): `op.exe whoami` straight from WSL; when it succeeds, sign out, check
 /// again, log and notify. Returns `none`, `cleared` or `error`.
-fn watch_shared(
+pub(crate) fn watch_shared(
     call: &Call,
     op_exe: &Path,
     plan: &RunnerPlan,
@@ -1064,6 +1068,7 @@ fn notify_shared(
         stderr: "inherit".into(),
         stdin: stdin::INHERIT.into(),
         facts: None,
+        calls: Vec::new(),
         notify: Some(Notify {
             kind: "shared-approval".into(),
             when: when.into(),

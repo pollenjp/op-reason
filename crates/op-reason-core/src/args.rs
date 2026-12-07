@@ -343,6 +343,9 @@ pub enum Plan {
     Settings(Vec<OsString>),
     /// `--hook …`: a hook of an AI agent, reading its call on stdin (design `2026-12-06-ssh-reason-hook-design.md`).
     Hook(Vec<OsString>),
+    /// `--batch <file>`: several calls under one approval (design `2026-12-06-batch-approval-design.md` §3). `None`
+    /// when `--batch` is not followed by exactly one file: a message on stderr, exit 2, nothing logged.
+    Batch(Option<OsString>),
     /// Refuse the call: log it, print a message, exit 2.
     Refuse(Refusal),
     /// Run `op`.
@@ -394,6 +397,13 @@ pub fn plan(name: Name, args: &[OsString], env: &dyn Fn(&str) -> Option<String>)
         }
         if first == "--hook" {
             return (Parsed::default(), Plan::Hook(rest.to_vec()));
+        }
+        if first == "--batch" {
+            let file = match rest {
+                [file] if !file.is_empty() => Some(file.clone()),
+                _ => None,
+            };
+            return (Parsed::default(), Plan::Batch(file));
         }
         if name == Name::OpReason && rest.is_empty() {
             if first == "--help" || first == "-h" {

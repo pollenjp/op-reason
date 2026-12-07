@@ -879,6 +879,7 @@ fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
         code_note,
         tree,
         tree_short,
+        steps: None,
         facts,
         // the full text opens in the window that asks only: in the others 1Password's prompt is up or comes, and the
         // full-text window, above the approval window, could cover it (design `2026-12-06-relay-full-command-design.md`

@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 
 use op_reason_core::base64;
-use op_reason_core::contract::{CONTRACT_VERSION, Payload};
+use op_reason_core::contract::{CONTRACT_VERSION, CallStatus, Payload};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -41,8 +41,11 @@ pub fn parse(raw: &str) -> Result<Payload, String> {
     }
     let p: Payload =
         serde_json::from_value(v).map_err(|e| format!("the payload cannot be read: {e}"))?;
-    if !["desktop", "help", "service", "notify"].contains(&p.mode.as_str()) {
+    if !["desktop", "help", "service", "notify", "batch"].contains(&p.mode.as_str()) {
         return Err(format!("unknown mode: {}", p.mode));
+    }
+    if p.mode == "batch" && p.calls.is_empty() {
+        return Err("a batch without calls".to_owned());
     }
     Ok(p)
 }
@@ -50,13 +53,26 @@ pub fn parse(raw: &str) -> Result<Payload, String> {
 /// `args64` decoded: each one base64 of UTF-8 bytes; bytes that are not UTF-8 become U+FFFD, as in the launcher (an
 /// argument from Linux may be any bytes, a Windows command line cannot carry them).
 pub fn args(p: &Payload) -> Result<Vec<OsString>, String> {
-    p.args64
+    decode(&p.args64, "")
+}
+
+/// The arguments of each call of a batch, decoded as [`args`].
+pub fn batch_args(p: &Payload) -> Result<Vec<Vec<OsString>>, String> {
+    p.calls
+        .iter()
+        .enumerate()
+        .map(|(n, c)| decode(&c.args64, &format!(" of call {}", n + 1)))
+        .collect()
+}
+
+fn decode(args64: &[String], of: &str) -> Result<Vec<OsString>, String> {
+    args64
         .iter()
         .enumerate()
         .map(|(i, a)| {
             base64::decode(a)
                 .map(|b| OsString::from(String::from_utf8_lossy(&b).into_owned()))
-                .ok_or_else(|| format!("argument {} of the payload is not base64", i + 1))
+                .ok_or_else(|| format!("argument {}{of} of the payload is not base64", i + 1))
         })
         .collect()
 }
@@ -87,6 +103,9 @@ pub struct Status {
     /// `2026-11-15-language-toggle-design.md` §5).
     #[serde(rename = "chosenLang", skip_serializing_if = "Option::is_none")]
     pub chosen_lang: Option<Option<&'static str>>,
+    /// A batch: what each call did so far, in order (design `2026-12-06-batch-approval-design.md` §3.4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls: Option<Vec<CallStatus>>,
 }
 
 impl Default for Status {
@@ -106,6 +125,7 @@ impl Default for Status {
             runner: "exe",
             ui: None,
             chosen_lang: None,
+            calls: None,
         }
     }
 }
@@ -176,6 +196,45 @@ mod tests {
                 .unwrap_err()
                 .contains("cannot be read")
         );
+    }
+
+    #[test]
+    fn a_batch_payload_has_calls() {
+        let p = parse(
+            r#"{"v":1,"mode":"batch","op":"C:\\op.exe","calls":[{"args64":["aXRlbQ==","Z2V0"],"reason":"r","command":"op item get"},{"args64":["IQ=="],"reason":"r","own":true,"command":"op !"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            batch_args(&p).unwrap(),
+            vec![
+                vec![OsString::from("item"), OsString::from("get")],
+                vec![OsString::from("!")]
+            ]
+        );
+        assert!(p.calls[1].own);
+        assert_eq!(
+            parse(r#"{"v":1,"mode":"batch"}"#).unwrap_err(),
+            "a batch without calls"
+        );
+        let mut bad = p.clone();
+        bad.calls[1].args64 = vec!["***".into()];
+        assert_eq!(
+            batch_args(&bad).unwrap_err(),
+            "argument 1 of call 2 of the payload is not base64"
+        );
+        let st = Status {
+            started: true,
+            calls: Some(vec![CallStatus {
+                started: true,
+                exit: Some(0),
+                start: Some(1),
+                end: Some(2),
+                stderr_match: None,
+            }]),
+            ..Status::default()
+        };
+        let back = contract::Status::parse(&st.text()).unwrap();
+        assert_eq!(back.calls.unwrap()[0].end, Some(2));
     }
 
     #[test]

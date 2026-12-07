@@ -414,7 +414,7 @@ def sources() -> dict:
         # the relay's process tree under its label (Builder::tree): the rows, the elbows, the box and the small lines
         # under their rows, the frames. The rows under a command the window shows in part (wholes) do not come in the
         # animations: their commands are short.
-        "let label = tree.map_or(&v.code_label, |t| &t.label);",
+        "(None, Some(t)) => &t.label, (None, None) => &v.code_label,",
         "let (_, _, h) = b.label(&fonts.f10, label, (x0, y), width, Ink::Secondary)?;",
         "if let Some(tree) = tree { y += h + 6.0; (y, code_h) = b.tree(tree, &v.wholes, y, fit)?;",
         "FactKind::Mono if tree.is_some() => {}",

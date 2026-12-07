@@ -1,0 +1,250 @@
+# op-reason: one approval for several op calls (a batch, and a pre-approval) — design
+
+- Date: 2026-12-06
+- Status: approved (the user asked for one approval that covers op calls known to follow each other, "I will run A, B
+  and C next: approve them together?", and chose to build both shapes offered: a batch run at once, and calls approved
+  ahead and run later. The details were left to the implementer; this document records them)
+- Builds on: `2026-11-15-op-reason-design.md` §1 (the approval binds to the process that starts `op.exe`, the sign-out),
+  `2026-11-15-windows-exe-design.md` (the window and the lock of `op-reason.exe`), `2026-11-15-wsl-through-exe-design.md`
+  (the runner contract), `2026-11-17-refs-in-window-design.md` (the references a call reads),
+  `2026-11-26-modern-window-design.md` (the view of the window), `2026-12-04-op-stdin-design.md` (stdin for `op.exe`)
+
+## 1. What and why
+
+Every op call shows op-reason's window and 1Password's prompt, and signs out at its end, so that one approval never
+covers a later call or another terminal (§1.1 of the first design). An agent that knows it will read three items and
+delete two others asks five times. The user wants to say once: "these calls come next; approve them together".
+
+Two shapes, both built:
+
+| | Batch: `op-reason --batch <file>` | Pre-approval: `op-reason --pre-approve <file>` |
+| --- | --- | --- |
+| What | the calls run at once, in order, under one approval, then sign-out | the first call runs at once; the others are allowed ahead and run later as ordinary `op` calls, without a window |
+| For | calls that are all known (read several items, delete several) | calls where the next depends on the output of the one before (read A, then delete B or C) |
+| Where the approval lives | one `op-reason.exe` for the whole batch, signed out at its end | a holder process for up to ten minutes |
+| Hole | none new: the approval never leaves the process | the approval waits in the holder; §4.6 narrows who can use it |
+
+The batch is delivered first (§3); the pre-approval builds on it (§4).
+
+## 2. Facts this design relies on
+
+- 1Password binds a CLI approval to the process that started `op.exe`: two `op.exe` started by the same parent showed
+  one prompt; separate processes showed one each (§1.2 of the first design).
+- `whoami` does not prompt and does not affect other processes; `signout --all` closes every process's approval.
+- So a process that starts `op.exe` several times needs one approval, and nothing else can use it unless that process
+  starts `op.exe` for it.
+
+## 3. The batch: `op-reason --batch <file>`
+
+### 3.1 The file
+
+JSON, at most 1 MiB, read from `<file>` (relative to the current directory) or from stdin with `-`:
+
+```json
+{
+  "reason": "clean up the duplicate API tokens left by the failed deploy",
+  "calls": [
+    {"args": ["item", "get", "deploy token", "--vault", "Private", "--fields", "label=notesPlain"]},
+    {"args": ["item", "delete", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private"],
+     "reason": "delete the older of the two copies"}
+  ]
+}
+```
+
+- `reason` (required): what the calls are for, together. Normalized like `--reason`; empty is refused.
+- `calls` (required): 1 to 10 calls, run in this order. Each has `args`, op's arguments (a non-empty array of
+  strings, without `op`), and may have its own `reason` (the batch's otherwise).
+- Refused (exit 2, nothing runs, `refused` with why `bad-batch`): a file that cannot be read or is not such JSON, an
+  unknown field (a typo would otherwise drop a reason), more than 10 calls, `--reason` among a call's arguments
+  (before `--`), and `op inject` without `-i` (its template would come from stdin, which a batch does not give).
+- Ten calls at most: the window lists every call it asks for, with nothing folded into "and N more", and the payload of
+  a call from WSL stays under 32000 characters.
+- `--batch` is a wrapper option: first argument only, followed by exactly one file (`op` works as well as
+  `op-reason`). With a service account or Connect token in the environment a batch is refused (`bad-batch`): it is for
+  calls the desktop app approves.
+
+### 3.2 Running
+
+One `op-reason.exe` runs the whole batch (the entry face on Windows, the runner face for WSL):
+
+1. The lock (`Local\op-reason`, and the flock on WSL) once, for the whole batch; the holder file names the batch's
+   reason and its first command with "(+N more)".
+2. The window and the notification once, listing every call (§3.3).
+3. For each call in order: a line on stdout, `==> [n/N] <command> <==` (the masked command, as the window shows it),
+   then `op.exe` with `NUL` as stdin, the caller's stdout, and its stderr relayed (and scanned for a denial or a
+   timeout). The first `op.exe` brings 1Password's prompt; the later ones run under the same approval.
+4. The batch stops at the first call that fails (exit code other than 0): a denied prompt, a time-out, or op's own
+   failure. The rest are not run, so a denial never brings a second prompt.
+5. Sign-out once, after the last call that ran: `whoami`, then `signout --all` when signed in, as for one call. It runs
+   on every way out of the loop: the end, a failure, Ctrl+C, and a panic (a guard signs out when it is dropped). When
+   the console closes, the close hook signs out too, within the few seconds Windows gives.
+6. One line on stderr: "the batch ran all N calls", or "call n of N failed (exit X); calls … were not run".
+7. The exit code: 0 when every call ran and succeeded, else the code of the call that failed (130 after Ctrl+C, the
+   signal's code on WSL).
+
+stdout carries the headers so that the output of each call stays apart, in order, whatever reads it (a terminal, a
+file, an agent's tool that keeps stdout and stderr apart). Binary output belongs in a file (`--out-file`).
+
+### 3.3 The window
+
+The window of one call, with the call's parts replaced:
+
+- The subtitle: "op-reason · N calls with one approval".
+- The reason: the batch's, as large as a call's reason.
+- The chips: the caller, herdr, the repository and branch, the directory (once).
+- The list, labeled "Calls, run in this order (stops at the first that fails)": per call a number, a pill for what it
+  does (`deletes` in the critical color for `delete` and `remove`; `changes` in the caution color for `create`, `edit`,
+  `move`, `share`, `grant`, `revoke` and the like; nothing for reads), its own reason when it has one, and its command
+  in a box with colored words.
+- While the batch runs, each number turns into its state: running (the accent color), done (a check), failed (a
+  cross), not run (a dash, the text in the tertiary color).
+- The references block: the references every call reads, together (the arguments, `op inject -i` files, `op run`
+  env files), at most eight and "and N more", the links as for one call.
+- The band, the footer, the language switch: as for one call.
+- On a short screen: the reasons smaller, then no band, then each command's box cut to two lines (the commands never
+  vanish).
+
+The PowerShell launcher's window has no list: batches need `op-reason.exe` (§3.6).
+
+### 3.4 From WSL: the payload and the status
+
+A new payload mode, `batch`, with:
+
+- `calls`: per call, `args64` (as for one call), `reason` (its own or the batch's, at most 200 characters) and
+  `command` (masked, at most 300), and `own` (whether the call gave its own reason);
+- `facts`: the batch's facts (the reason is the batch's, the command is the first call's), with `refs` from every call;
+- `stdin`: `null`; `stderr`: `scan` (the runner tells a denial or a time-out per call).
+
+The status gains `calls`: per call `started`, `exit`, `start` and `end` (epoch seconds) and `stderrMatch`. The runner
+writes the status after every call, so that a wrapper stopped by a signal still finds what ran. A runner of an older
+release does not know the mode and refuses the payload (`unknown mode: batch`, exit 1, no `op.exe`).
+
+The WSL executable starts only `op-reason.exe` for a batch: the launcher runs one call at a time, so `OPREASON_RUNNER=
+launcher`, or `auto` without the exe, refuses the batch (`no-exe`, exit 127), and an exe that left no status is not
+followed by the launcher.
+
+### 3.5 Records
+
+- Each call that ran: `start` and `end`, as for one call, with a call id of its own (`<batch id>-<n>`) and in `start`
+  a new field `batch`: `{"id": <batch id>, "n": n, "of": N, "reason": <batch reason>}`. `end.signout` is set on the last
+  call that ran (null on the others: the sign-out came later).
+- Each call not run: `refused` with why `batch-stopped` and `batch`.
+- A batch refused before anything ran: a `refused` per call with the why (`lock-timeout`, `no-op-exe`, `no-exe`, …) and
+  `batch`; a file that cannot be read: one `refused` with why `bad-batch` and `args` `["--batch", <file>]`.
+- On WSL the records come after the runner returns, from the status (the calls' own times); a signal writes what the
+  status holds.
+- `op-reason-log` adds "(batch n/N)" to the result and says "not run: an earlier call failed" for `batch-stopped`.
+
+### 3.6 What a batch does not do
+
+- No PowerShell fallback: the launcher and the PowerShell entry refuse `--batch` with a line that says it needs
+  `op-reason.exe`.
+- No stdin for the calls: they get `NUL`. Templates come from files (`op inject -i`, `--template`).
+- No branching: every call is fixed before the approval. The pre-approval (§4) is for calls that depend on output.
+
+## 4. The pre-approval: `op-reason --pre-approve <file>`
+
+### 4.1 What it does
+
+The file is a batch file with an optional `minutes` (1 to 10, default 5) and at least two calls:
+
+1. The first call runs at once, with a window that lists every call and the conditions: "Calls 2–N may then run
+   without this window until HH:MM, each once, exactly as written here, in this directory, from this caller. Any other
+   op call ends this." The first call's prompt is the approval.
+2. Until then, an ordinary `op --reason "…" <args>` whose arguments equal those of a call not yet used, from the same
+   caller in the same directory, runs without a window and without a prompt: a pass.
+3. The approval ends at the first of: every call used, the time, the End button, `op-reason --pre-approve end`, any
+   other desktop op call (from anyone: it would sign out anyway), the session gone (`whoami` fails before a pass), the
+   first call failing without a session (denied, timed out), the caller of a pass going away mid-call, an error. Then
+   the holder signs out and exits.
+
+### 4.2 The holder
+
+The first call's process starts a fourth face, `op-reason.exe --hold` (the plan in `OPREASON_HOLD`), detached from the
+console and from the job of its parent where Windows allows it, and runs the first call through it: the approval
+binds to the holder, which starts every `op.exe` of the pre-approval. The holder serves a named pipe for the current
+user only (a DACL, remote clients refused, first instance, a random name kept in `%LOCALAPPDATA%\op-reason\hold.json`
+with its process ID).
+
+A later desktop call (the entry face, or `op-reason.exe --run` for WSL) takes the lock as usual, then asks the holder,
+if one is alive, whether its call is a pass (§4.3). On a pass the holder starts `op.exe` (stdin `NUL`) and sends its
+stdout, stderr and exit code back over the pipe, framed; the call relays them and records `passed`. Otherwise the
+holder signs out and exits first, and the call runs as before (window, prompt, sign-out). A call that finds
+`hold.json` with no holder alive runs `signout --all` before it runs (the holder died without signing out).
+
+### 4.3 What counts as the same call
+
+All of:
+
+- the arguments equal a declared call's, element by element (after the wrapper's `--reason` is taken out), and that
+  call is not used yet;
+- the caller is the same: Claude Code with the same process ID and `CLAUDE_CODE_SESSION_ID`; a person or another program
+  with the same parent process (ID and start time: the same shell or script). On Windows the holder reads the client's
+  process chain itself; from WSL it takes the facts the WSL executable collected, as the SSH relay takes
+  `OPREASON_SSH_CALL`;
+- the current directory is the same (files named by relative paths are the same files);
+- a desktop call that holds the lock (a pipe's sender that skipped the lock never passes).
+
+The reason of a pass may differ from the declared one: it is shown in the status window and recorded.
+
+### 4.4 What can be pre-approved
+
+- Only data commands: `read`, `item`, `document`, `vault`, `user`, `group`, `account`, `whoami` (and op's plural
+  aliases). Refused: `run`, `inject`, `plugin` (they read templates or start programs, whose effect the window could
+  not show ahead), `signin`, `signout` and everything else.
+- The same `--account` (or none) for every call: another account would bring 1Password's prompt without a window.
+- No stdin: passes get `NUL`.
+
+### 4.5 What the person sees
+
+- The first call's window: every call (the first marked as running now), the time it ends, the caller, the directory.
+- While it lasts: a small window at the top right with the calls left, the time left as a bar, and **End now**; a
+  notification for the pre-approval that goes when it ends.
+- Records: the first call (`start` with `hold`: id, n, of), `pre-approval` records (`start` with the calls and the end
+  time; `end` with why and the calls left), and each pass (`start` with `hold`, `end` with `result: passed`).
+
+### 4.6 The hole, and how small it is
+
+The pre-approval keeps an approval alive between calls, where one call closes it at once. Who can use it:
+
+- **Other processes, directly: no.** The approval binds to the holder; only `op.exe` started by the holder is covered.
+- **Through the holder: only the declared calls.** Exactly the declared arguments, each once, in the declared
+  directory, from the declaring caller, within ten minutes at most, for data commands only.
+- **Another agent or terminal by accident:** it would need the same arguments, directory and caller; and its first
+  other call ends the pre-approval.
+- **A program of the same user on purpose:** it can fake the WSL facts and run a declared call before the agent does.
+  It gets what the person allowed the agent to get; such a program can already read the agent's output (its terminal,
+  its transcript). As for the SSH relay, op-reason shows facts, not proofs.
+- **A holder killed before it signs out** (Task Manager, logoff): the next op-reason call signs out (`hold.json` without
+  a holder); 1Password's own CLI session ends after ten idle minutes.
+- **1Password locking between the check and a pass** shows 1Password's prompt with the status window, not a call
+  window: the person can tell it from the status window, or deny it.
+
+## 5. Decisions of the implementer
+
+- Both shapes share the file format, the list in the window and the records' marks; the batch comes first as a pull
+  request of its own, the pre-approval second.
+- The file is JSON with a batch `reason` and optional per-call reasons: every call still has a reason, and a batch of
+  similar calls needs one sentence.
+- Ten calls at most, no "and N more" in the window: the person sees everything that one approval covers.
+- Stop at the first failure: a denial must not be followed by more prompts, and later calls may depend on earlier ones.
+- Headers on stdout (`==> [n/N] … <==`, as `head` does for several files) rather than stderr: one stream keeps the order.
+- No launcher fallback and no PowerShell entry for either shape: they are scripts for one call; Smart App Control
+  users keep one approval per call.
+- The pre-approval runs its first call at once: the first call's prompt is the approval, and 1Password's prompt always
+  comes with op-reason's window. A separate "approve now" step would need an `op` command that prompts without reading
+  anything, which could not be checked here without the real app.
+- The end of a pre-approval on any other desktop call: that call would close the holder's session with its own
+  `signout --all`; ending it first keeps the record and the status window honest.
+
+## 6. Tests
+
+- Core (`cargo test`): the file (fields, limits, refusals, normalization), what a call does (read, changes, deletes),
+  the headers and the summary, the payload and the status (round trip, older payloads), the records' marks, the log
+  viewer's rows.
+- WSL (`tests/batch.test.sh`, fake `op-reason.exe` and `op.exe`): the payload of a batch, the records from the status
+  (ran, failed, not run), the exit code, the refusals (file, launcher, service token), stdin for `-`, a signal.
+- Windows (`crates/op-reason-win/tests/exe.rs`, fake `op.exe`): a batch in both faces runs in order with headers, one
+  sign-out after a failure and after Ctrl+C, the records; the window's view (portable tests of `ui.rs`).
+- The pre-approval adds: the matching (portable), the holder's life (a pass, a call that is not declared ends it, the
+  time, End), the sign-out on each end, and the records.

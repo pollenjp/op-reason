@@ -13,7 +13,8 @@
 # after the switch. The scenes with an op inject template show the references it reads: ID references as links (an
 # account.json is put in place first), "and N more", and, without account.json, the line that says why there are no
 # links (docs/superpowers/specs/2026-11-17-refs-in-window-design.md). Timings are black-box: from starting the process until a visible window with the expected title
-# exists (FindWindow), and until the process exits.
+# exists (FindWindow), and until the process exits. Two scenes run a batch of three calls in one window, the first one
+# running (docs/superpowers/specs/2026-12-06-batch-approval-design.md).
 #
 # With -FakeSsh (crates/op-reason-win/fake-ssh), the SSH relay (op-reason.exe --ssh-agent) too: its window for a call
 # from WSL (a copy of fake-ssh named wsl.exe stands for the interop host, OPREASON_SSH_CALL for op-reason-ssh's facts),
@@ -300,6 +301,24 @@ $injectCommand = 'op inject -i ' + $tplPath + ' -o .env'
 $wslRefs = [ordered]@{ total = 10; from = @([ordered]@{ kind = 'stdin' }); list = @($tplRefs | Select-Object -First 8) }
 $wslRefsPayload = New-Payload @('inject', '-o', '.env') 'ja' ([ordered]@{ type = 'claude'; pid = 4242; session = 'demo'; detail = $null }) $reasonTpl `
   'op inject -o .env' $null @() $wslRefs
+# A batch of three calls (design 2026-12-06-batch-approval-design.md §3): a read, a change and a deletion, with made-up
+# item IDs; each fake call sleeps, so that the window shows the first call running and the others waiting
+function Write-Batch([string] $Path, [string] $Reason, [string] $ChangeReason, [string] $DeleteReason) {
+  $batch = [ordered]@{
+    reason = $Reason
+    calls  = @(
+      [ordered]@{ args = @('item', 'get', 'deploy token', '--vault', 'Private', '--fields', 'notesPlain') },
+      [ordered]@{ args = @('item', 'edit', 'kv2xr7c3fy6bqpuxl5ttm4wa3e', '--vault', 'Private', 'notesPlain=rotated'); reason = $ChangeReason },
+      [ordered]@{ args = @('item', 'delete', 'h4b2d7nq3x5mzr8wt6ycpk9eau', '--vault', 'Private'); reason = $DeleteReason }
+    )
+  }
+  Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $batch -Depth 6) -Encoding utf8NoBOM
+}
+$batchJa = Join-Path $work 'batch-ja.json'
+Write-Batch $batchJa (& $u '\u5931\u6557\u3057\u305f\u30c7\u30d7\u30ed\u30a4\u304c\u6b8b\u3057\u305f API \u306e token \u306e\u91cd\u8907\u3092\u7247\u4ed8\u3051\u308b') `
+  (& $u '\u6b8b\u3059\u65b9\u306e\u9805\u76ee\u306e\u30e1\u30e2\u306b\u3001\u56de\u3057\u305f\u3053\u3068\u3092\u66f8\u304f') (& $u '\u53e4\u3044\u65b9\u306e\u9805\u76ee\u3092\u6d88\u3059')
+$batchEn = Join-Path $work 'batch-en.json'
+Write-Batch $batchEn 'Clean up the duplicate API tokens left by the failed deploy' 'Note on the copy that stays that it was rotated' 'Delete the older copy'
 $scenes = @(
   @{ name = '01-exe-claude-ja'; title = $TitleJa; env = $claudeEnv; args = @('--reason', $reasonJa) + $readArgs },
   @{ name = '02-entry-claude-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = @('--reason', $reasonJa) + $readArgs },
@@ -314,7 +333,10 @@ $scenes = @(
   @{ name = '10-exe-refs-first-call-en'; title = $TitleEn; env = @{ OPREASON_LANG = 'en'; LOCALAPPDATA = $firstDir };
      args = @('--reason', 'Write .env from the template') + $injectArgs },
   @{ name = '11-run-refs-wsl-ja'; title = $TitleJa; run = $wslRefsPayload; env = @{} },
-  @{ name = '12-entry-refs-links-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = @('--reason', $reasonTpl) + $injectArgs }
+  @{ name = '12-entry-refs-links-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = @('--reason', $reasonTpl) + $injectArgs },
+  @{ name = '13-exe-batch-ja'; title = $TitleJa; env = $claudeEnv; args = @('--batch', $batchJa) },
+  @{ name = '14-exe-batch-en'; title = $TitleEn; env = @{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000' };
+     args = @('--batch', $batchEn) }
 )
 # Minimize the runner's own windows (its console shows job logs), so that the screen shot shows only our window.
 (New-Object -ComObject Shell.Application).MinimizeAll()

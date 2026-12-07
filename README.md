@@ -16,7 +16,8 @@ Every call
 ![Animation: in a WSL terminal, Claude Code runs op --reason "read the Proxmox API token to create the staging VM" read "op://Private/proxmox/token". op-reason's window opens at the top right of the screen, dark: the reason first, in large letters; the caller (Claude Code and its process id), the repository with its branch and the directory as chips; the command in a monospace box; a band that marks where 1Password's prompt usually opens; and the 1Password approval prompt (a reproduction after 1Password's published screenshots, not the real screen) opens in front, left of op-reason's window: 1Password Access Requested, the terminal's icon joined to 1Password's by a check, Allow WindowsTerminal to get CLI access, the account Example, and Cancel and Authorize. After a click on Authorize, op prints the value (hidden here), op-reason signs out and its window closes, and op-reason-log shows the call as one line: approved, by Claude, with the reason and the command.](docs/images/readme-1-call.en.svg)
 
 It was written for AI coding agents (such as Claude Code) that run `op` on your behalf: you see what each request is
-for before you approve it, one approval never covers later requests, and you can review every call afterwards.
+for before you approve it, one approval never covers later requests, and you can review every call afterwards. An agent
+that knows the calls it will make next can list them and ask once ([A batch](#a-batch-several-calls-one-approval)).
 
 op-reason can stand in front of the 1Password SSH agent too, so that every use of an SSH key says who asks and why:
 see [SSH keys: the relay](#ssh-keys-the-relay).
@@ -225,6 +226,7 @@ is (`txt.exe` drawn as `exe.txt`) or hide words ([design](docs/superpowers/specs
 | `op-reason-log`, `op-reason --log` | the log viewer (below) |
 | `op-reason --settings …` | op-reason's settings: `list`, `get`, `set`, `check`, the SSH relay; without more words, the settings window ([Settings](#settings)) |
 | `op-reason --hook claude\|codex\|agy` | a hook for Claude Code, Codex CLI and Antigravity CLI that gives each SSH call a reason ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call)) |
+| `op-reason --batch <file>` | up to 10 op calls with one approval ([A batch](#a-batch-several-calls-one-approval)) |
 
 ### The log
 
@@ -274,6 +276,45 @@ References to read (10, from app.env.tpl):
 - From WSL the template on stdin is read by op-reason first (op gets the same bytes); the PowerShell entry (the Smart
   App Control fallback) does not read stdin, so there only the arguments and files are listed.
 
+### A batch: several calls, one approval
+
+When the calls to make next are known (read three items, delete two), list them in a file and ask once:
+
+```sh
+op-reason --batch calls.json        # or the file on stdin: op-reason --batch - <calls.json
+```
+
+```json
+{
+  "reason": "clean up the duplicate API tokens left by the failed deploy",
+  "calls": [
+    {"args": ["item", "get", "deploy token", "--vault", "Private", "--fields", "notesPlain"]},
+    {"args": ["item", "delete", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private"],
+     "reason": "delete the older of the two copies"}
+  ]
+}
+```
+
+- `reason` says what the calls are for, together; a call may add a `reason` of its own. `args` are op's arguments,
+  without `op`. Up to 10 calls; an unknown field, `--reason` among the arguments and `op inject` without `-i` are
+  refused before anything runs (exit 2).
+- One `op-reason.exe` runs them in order, as one call: one window lists every call (its own reason, its command, and
+  **deletes** or **changes** for a call that deletes or changes something), 1Password asks once, for the first call,
+  and op-reason signs out once at the end, also after a failure, Ctrl+C or an error. The approval binds to that one
+  process and ends with it.
+- The batch stops at the first call that fails, a denied prompt too: the rest are not run, so a denial never brings
+  another prompt. The exit code is that call's; a last line on stderr says what ran.
+- Each call's output follows a header line on stdout, `==> [n/N] <the command> <==`, such as
+  `==> [1/2] op item get "deploy token" --vault Private --fields notesPlain <==`. Write binary output to a file
+  (`--out-file`).
+- The calls get no stdin (`NUL`): give templates in files (`op inject -i`, `--template`).
+- `op-reason-log` lists every call, marked "(batch 1/2)"; a call that did not run is "refused (not run: an earlier call
+  failed)".
+- Batches need `op-reason.exe`: the PowerShell launcher and the PowerShell entry (the Smart App Control fallback) run
+  one call at a time and refuse them, and so does a call with a service account or Connect token.
+
+Design: [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md).
+
 ### AI agents
 
 Agents that have not seen op-reason before should run `op-reason --skill` once: it explains how to call `op` with a
@@ -297,7 +338,7 @@ next call does).
 
 | Code | Meaning |
 | --- | --- |
-| `op`'s code | the call ran |
+| `op`'s code | the call ran (a batch: the code of the call that failed, 0 when every call ran) |
 | 2 | no reason, an empty reason, arguments too long for Windows, or a wrong wrapper option |
 | 75 | another call (WSL or Windows) is still waiting for its approval (the lock wait timed out) |
 | 127 | `op.exe`, `op-reason.exe` (and its fallback), `launcher.ps1`, `powershell.exe` or `wslpath` was not found, or could not be started, or `wslpath -w` could not convert a path |
@@ -834,7 +875,9 @@ python3 docs/images/make_readme_svgs.py      # the animations of the READMEs (do
   the settings: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/superpowers/specs/2026-11-23-settings-design.md);
   the characters that hide text, the values inside command lines and how the facts of an ssh call reach the relay:
   [docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](docs/superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md);
-  the Claude Code hook: [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md).
+  the Claude Code hook: [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md);
+  a batch of calls with one approval:
+  [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md).
 - What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 - Where to read what: [docs/README.md](docs/README.md).
 

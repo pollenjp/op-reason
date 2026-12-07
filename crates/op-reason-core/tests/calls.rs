@@ -52,6 +52,8 @@ fn call_table() {
             Plan::Log(_) => "log",
             Plan::Settings(_) => "settings",
             Plan::Hook(_) => "hook",
+            Plan::Batch(Some(_)) => "batch",
+            Plan::Batch(None) => "error",
             Plan::Refuse(_) => "refuse",
             Plan::Run { .. } => "run",
         };
@@ -69,7 +71,7 @@ fn call_table() {
         if let Some(exit) = expect.get("exit") {
             let code = match &plan {
                 Plan::Refuse(_) => args::EXIT_NO_REASON,
-                Plan::UsageError(_) => 2,
+                Plan::UsageError(_) | Plan::Batch(None) => 2,
                 _ => 0,
             };
             assert_eq!(i64::from(code), exit.as_i64().unwrap(), "{name}: exit");

@@ -4,8 +4,9 @@ This page describes op-reason as it is now. Why it is built this way is in the d
 ([docs/superpowers/specs/2026-11-15-op-reason-design.md](../superpowers/specs/2026-11-15-op-reason-design.md),
 [2026-11-15-windows-exe-design.md](../superpowers/specs/2026-11-15-windows-exe-design.md),
 [2026-11-15-wsl-through-exe-design.md](../superpowers/specs/2026-11-15-wsl-through-exe-design.md), for the SSH relay,
-[2026-11-17-ssh-relay-design.md](../superpowers/specs/2026-11-17-ssh-relay-design.md) and, for the Claude Code hook,
-[2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md)).
+[2026-11-17-ssh-relay-design.md](../superpowers/specs/2026-11-17-ssh-relay-design.md), for the Claude Code hook,
+[2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md) and, for a batch of
+calls, [2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-batch-approval-design.md)).
 
 ![op-reason components](plantuml/out/01_overview.svg)
 
@@ -143,6 +144,35 @@ window keeps its plain look.
    `op`'s code (75 and an `end` with `lock-timeout` when the mutex wait runs out).
 
 There is no shared-approval watchdog on Windows (no shared parent process).
+
+## A batch (op-reason --batch)
+
+Several calls under one approval
+([2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-batch-approval-design.md)). The file (or stdin
+with `-`) is JSON: a `reason`, and `calls` (1 to 10), each with `args` and an optional `reason` of its own
+(`crates/op-reason-core/src/batch.rs` reads and checks it; a file it refuses is one `refused` record with why
+`bad-batch`).
+
+1. **One process runs it.** `op-reason.exe` (the entry face for `op-reason --batch` on Windows, the runner face for a
+   payload of mode `batch` from WSL) takes `Local\op-reason` once and writes `holder.json` (the batch's reason, the first
+   command and "(+N)").
+2. **One window** lists the calls (`look::Steps`, built by `ui::build_batch`, drawn by `win/window.rs` in the place of
+   the command section): per call a badge with its number or state, a pill for what it does (`batch::effect`: deletes,
+   changes, or nothing for a read), its own reason, and its command in a box. One notification goes with it.
+3. **The calls in order** (`win/batch.rs`, `run_steps`): before each, a header `==> [n/N] <command> <==` on stdout;
+   then `op.exe` with `NUL` as stdin, the caller's stdout, and its stderr relayed and scanned for a denial or a time-out.
+   The first `op.exe` brings 1Password's prompt; the later ones run under the approval bound to this process. The batch
+   stops at the first call that fails.
+4. **One sign-out**, after the last call that ran, by a guard (`crate::signout::SignOut`) that also signs out when it is
+   dropped while a panic unwinds; the console's close hook signs out too.
+5. **The exit code** is 0, the code of the call that failed, or 130 after Ctrl+C; a last line on stderr says what ran.
+
+From WSL, the WSL executable reads the batch, takes the flock, runs the watchdog, and starts `op-reason.exe --run` once
+(never the launcher: a batch refuses `OPREASON_RUNNER=launcher` and the fallback with `no-exe`). The runner writes the
+status as each call starts and ends; the WSL executable writes the records from it, also when a signal stops it. On
+Windows, the entry face writes them itself: a call's `start` when it starts, every `end` after the sign-out. Each call
+has its own id, `<batch id>-<n>`, and `start` has `batch`; a call not run is `refused` with why `batch-stopped` (or
+`interrupted`).
 
 ## The references a call reads
 
@@ -425,7 +455,7 @@ The runner's command line: `op-reason.exe --run` (one fixed argument), or `power
 | Field | Values |
 | --- | --- |
 | `v` | `1` |
-| `mode` | `desktop`, `help`, `service`, `notify` |
+| `mode` | `desktop`, `help`, `service`, `notify`, `batch` |
 | `op` | Windows path of `op.exe` |
 | `args64` | `op`'s arguments, each UTF-8 then base64 |
 | `status` | path for the status JSON |
@@ -435,6 +465,7 @@ The runner's command line: `op-reason.exe --run` (one fixed argument), or `power
 | `stderr` | `inherit`, or `scan` (the runner relays `op.exe`'s stderr and reports `stderrMatch`; used by the Windows entry) |
 | `facts` | desktop only: `time`, `caller` (`type`, `pid`, `session`, `detail`), `herdr` (`workspace`, `label`, `pane`) or null, `place` (`repo`, `branch`, `cwd`), `reason` (≤ 200 characters), `command` (masked, ≤ 300), `notes` (`shared-cleared`; `lock-skipped` with `holderReason`), `refs` when the call reads `op://` references (`total`; `from`: `kind` `args`, `file`, `stdin` or `env-file`, and `name` for files; `list`: the first 8, ≤ 200 characters each; `account`: the call's `--account`) |
 | `notify` | notify only: `kind` (`shared-approval`), `when` (`start`, `end`), `cleared`, `time` |
+| `calls` | batch only: per call `args64`, `reason` (its own or the batch's, ≤ 200), `own` (whether it gave its own) and `command` (masked, ≤ 300); the batch's `facts` hold its reason, its first command and the references of every call; `stdin` is `null`, `stderr` `scan` |
 
 The runner builds every text of the window and the toast from `facts` and `notify`, in the language chosen in the
 window (`settings.json`) or else in `lang`.
@@ -446,7 +477,8 @@ window (`settings.json`) or else in `lang`.
 `skipped`, `timeout`; `failed` from `op-reason.exe` when the mutex cannot be used), `holder` (one line, on a timeout),
 `stderrMatch` (`denied`, `timeout`; scan mode), `runner` (`exe` from `op-reason.exe`; the launcher writes none), `ui`
 (the texts it built; `refs` with `head`, `items` (`text`, `linked`), `more` and `hint` when the window lists
-references), `chosenLang` (`en`, `ja`, or null: what `settings.json` holds when the status is written; missing
+references; `steps` for a batch), `calls` (a batch: per call `started`, `exit`, `start`, `end` (epoch seconds) and
+`stderrMatch`, written as each call starts and ends), `chosenLang` (`en`, `ja`, or null: what `settings.json` holds when the status is written; missing
 when the runner cannot tell). `op-reason.exe` writes the status twice: at once, and at the end. The runner exits with `op`'s
 code, 127 when `op.exe` is missing, 75 when the mutex wait runs out, 1 for other failures before `op.exe` starts, 0 for
 `notify`.
@@ -472,12 +504,12 @@ none of them. The reason and the command are stored as the window shows them, th
 
 | `event` | Fields |
 | --- | --- |
-| `start` | `v`, `id`, `time`, `epoch`, `session`, `mode`, `kind` (`desktop`, `help`, `service-account`, `connect`), `lock` (`held`, `skipped`; `failed` from `op-reason.exe` when the mutex cannot be used), `caller` (`type`, `claude_pid`, `herdr`, `cwd`, `repo`, `branch`), `reason` (≤ 500), `args` (masked), `refs` when the call reads `op://` references (`total`, `from`, `list`: all of them, up to 1000, ≤ 300 characters each) |
+| `start` | `v`, `id`, `time`, `epoch`, `session`, `mode`, `kind` (`desktop`, `help`, `service-account`, `connect`), `lock` (`held`, `skipped`; `failed` from `op-reason.exe` when the mutex cannot be used), `caller` (`type`, `claude_pid`, `herdr`, `cwd`, `repo`, `branch`), `reason` (≤ 500), `args` (masked), `refs` when the call reads `op://` references (`total`, `from`, `list`: all of them, up to 1000, ≤ 300 characters each), `batch` for a call of a batch (`id` of the batch, `n`, `of`, `reason` of the batch) |
 | `end` | `v`, `id`, `time`, `epoch`, `session`, `result` (`approved`, `ok`, `denied`, `timeout`, `failed`, `launcher-failed` (the runner did not start `op.exe`), `interrupted`, `lock-timeout`), `exit`, `seconds`, `window`, `toast`, `others`, `signout`, `watch` (`start`, `end`: `none`, `cleared`, `error` or null); WSL calls add `runner` (`exe`, `launcher`) and, when `auto` fell back, `fallback` (`why`: `not-found`, `not-started`, `no-status`; `exit`: the exe's code or null) |
-| `refused` | `v`, `id`, `time`, `epoch`, `session`, `why` (`no-reason`, `too-long`, `lock-timeout`, `no-op-exe`, `no-exe`, `no-launcher`, `no-powershell`, `no-wslpath`, `interrupted`), `caller`, `reason`, `args` |
+| `refused` | `v`, `id`, `time`, `epoch`, `session`, `why` (`no-reason`, `too-long`, `lock-timeout`, `no-op-exe`, `no-exe`, `no-launcher`, `no-powershell`, `no-wslpath`, `interrupted`, `bad-batch`, `batch-stopped`), `caller`, `reason`, `args`, `batch` for a call of a batch |
 | `shared-approval` | `v`, `id`, `time`, `epoch`, `when` (`start`, `end`), `cleared` |
 
-A call's `start` and `end` share `id`. Denied and timed-out approvals are recognized from `op`'s own `[ERROR]` lines
+A call's `start` and `end` share `id`. In a batch, `end.signout` is set on the last call that ran. Denied and timed-out approvals are recognized from `op`'s own `[ERROR]` lines
 (`authorization prompt dismissed`, `authoriz… timeout` / `timed out`).
 
 ## State directory
@@ -521,6 +553,7 @@ is never shown. Older Windows ignore the element. So:
 | --- | --- |
 | `cargo test --workspace` | the core (including the call table, the reference table and the root table; the invisible characters and how they are shown and recorded; the agent protocol, command lines and the masking inside the command lines they hold, `OPREASON_SSH_CALL` and its argument, the decision book and the queue, the SSH records and their lines in the viewer) and the WSL helpers (the `/proc` chain) |
 | `tests/wrapper.test.sh` | the executable with fake `op-reason.exe`, `powershell.exe`, `op.exe`, `wslpath` and `herdr`, including the runner choice and every fallback case (`op.exe` counted: never twice) |
+| `tests/batch.test.sh` | a batch from WSL with a fake `op-reason.exe` that follows the runner contract of a batch: the payload, stdout's headers in order, the records from the status (ran, failed, denied, not run), the refusals (file, launcher, service token, an older exe), stdin with `-`, TERM during a call |
 | `tests/launcher.test.sh` | the launcher on PowerShell 7 for Linux with a fake `op` |
 | `tests/e2e.test.sh` | the executable and the real launcher together (`-File`), and a fallback from an exe that writes nothing |
 | `tests/log.test.sh` | the log viewer |
@@ -535,7 +568,7 @@ is never shown. Older Windows ignore the element. So:
 | `cargo test` in `crates/op-reason-win` (Windows): the full-text window | in this process on the desktop: the rows of a window with cut commands; a click on a row opens the full-text window, owned by the approval window, not active, at its left, its text the line in full; the buttons in their places and no answer; the other row puts its line there; closing it arms the buttons again; an answer and the approval window's end close it; Ctrl+A and Esc; a short command's row only on a short screen |
 | `crates/op-reason-win/tests/relay.rs` (Windows) | `op-reason.exe --ssh-agent` with the fake agent, client and `wsl.exe` of `fake-ssh`: messages unchanged, a signature waiting for the window, an unanswered one not remembered, Allow and Deny (real clicks on CI) covering the call, two requests of a call and one answer, the time limit, no agent, the pipe's DACL and a name taken first, one relay per session, `--status`, op-reason's lock, a WSL call with its facts on `ssh.exe`'s command line (not in the command recorded; their invisible characters recorded as `<U+202E>`), with `OPREASON_SSH_CALL` and without either, a call of Claude Code's PowerShell tool told by its launcher (and, on CI, a window for each of its two ssh with Allow this ssh, each covering only its own ssh's later signature, and Allow this call covering both), show-only and its toast, a forwarded connection, a slow answer, no answer, a parent that ends; on CI, a long ssh command line opened in full (the row's button found by clicking down the column of the rows' buttons, the full-text window owned by the approval window and not in front, its text masked inside the remote command's shell string too and its U+202E shown as `<U+202E>`, Deny closing both), the toast of signatures that pass (one card, layered, click-through, at the top left of the work area, gone after four seconds; four calls: three cards and `+1`), the window's notification in the notification center (removed with its window, left after a time-out; nothing is checked where the runner keeps no notification history), the icon in the notification area (added, hidden and shown again at once by `relay.tray-icon`, Hide this icon recorded `from: tray`, none when the setting is off), and the front (with a plain window of `fake-ssh front` in front: the window opens behind, Deny leaves the front, after Allow the window is in front while the agent answers and then gives the front back; with that window's process as the relay's parent, the window stays behind; no record of the watchdog of the windows), and after Allow the pointer to the tray (it comes after two seconds without a prompt, click-through and never active, and goes with the request; with a window of the fake agent in front, standing for 1Password's prompt, none comes; the records' `prompt`) |
 | `crates/op-reason-win/tests/settings.rs` (Windows) | `op-reason.exe --settings`: the skill on Windows and in a chosen folder with a temporary profile (a foreign `SKILL.md` and a junction refused), a WSL distribution through the fake `wsl.exe` of `fake-ssh`, the Start menu shortcut in a temporary `APPDATA`; on CI, the settings window (`op-reason --settings` returns at once and one window opens, a double click opens it, its controls place the skill and write `lang`, no console window for the programs it starts), op-reason's task under a test name (made, its relay answering, a stop refused while the lock is held, a stop that outlasts the trigger of every minute, a start, a mode change that starts the relay again, removal; no console window and a relay without a console at the task's start, a restart and the icon's restart) and a relay started outside the task, never stopped |
-| `crates/op-reason-win/tests/exe.rs` (Windows) | `op-reason.exe` end to end with a fake `op.exe`: arguments, stdin, stderr, exit codes, the mutex and the holder, refusals and records, the window, `--` from PowerShell, the log viewer; `--run` in every mode (the first write, the lock time-out, `lock: skipped`, bad payloads, an unwritable status file); killing the exe ends `op.exe` (Job Object); the manifest's console allocation policy, a call started as WSL starts one without a terminal (`CREATE_NO_WINDOW` and pipes) and as a program without a console starts one (`DETACHED_PROCESS` and pipes): no console window for `op.exe`; a call under a pseudoconsole (as from a terminal); the chosen language in both faces and `chosenLang`; the references (`ui.refs`, a template on stdin, files), the account copy from whoami; a desktop call's notification removed when its window closes (where the runner keeps notification history); on CI, a real click on the language switch (the caption switches, `settings.json` is written, the focus stays) and on a link (a temporary `onepassword:` handler gets the item's URL, the window stays inactive) |
+| `crates/op-reason-win/tests/exe.rs` (Windows) | `op-reason.exe` end to end with a fake `op.exe`: arguments, stdin, stderr, exit codes, the mutex and the holder, refusals and records, the window, `--` from PowerShell, the log viewer; `--run` in every mode (the first write, the lock time-out, `lock: skipped`, bad payloads, an unwritable status file); a batch in both faces (the calls in order with their headers, `NUL` as stdin, one window, one sign-out also after a failure, a denial that asks once, the records or the status of each call, bad files); killing the exe ends `op.exe` (Job Object); the manifest's console allocation policy, a call started as WSL starts one without a terminal (`CREATE_NO_WINDOW` and pipes) and as a program without a console starts one (`DETACHED_PROCESS` and pipes): no console window for `op.exe`; a call under a pseudoconsole (as from a terminal); the chosen language in both faces and `chosenLang`; the references (`ui.refs`, a template on stdin, files), the account copy from whoami; a desktop call's notification removed when its window closes (where the runner keeps notification history); on CI, a real click on the language switch (the caption switches, `settings.json` is written, the focus stays) and on a link (a temporary `onepassword:` handler gets the item's URL, the window stays inactive) |
 | `.github/scripts/windows-exe-shots.ps1` | screenshots and timings of `op-reason.exe` (both faces) and the PowerShell entry on the Windows runner, and the SSH relay's window (per-call and show-only; for a call of Claude Code's PowerShell tool, asking for this ssh; after Allow, lit with the pointer to the tray and the whole screen, and with a stand-in for 1Password's prompt in front) and toasts, in Windows' dark app mode and, for a call's window with references, the relay's windows (the lit one after Allow too) and the toasts, in the light mode too |
 | `.github/scripts/windows-dist.ps1` | the Windows zip of the release and its entries |
 | `tests/release-notes.test.sh` | `.github/scripts/release-notes.sh` (the notes of a release: the version's section of `CHANGELOG.md`; the versions of `Cargo.toml`, `crates/op-reason-win` and the PowerShell entry agree, also with the tag) on made-up repositories and on this one |

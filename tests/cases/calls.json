@@ -493,6 +493,82 @@
       }
     },
     {
+      "name": "--batch with a file is a batch",
+      "invokedAs": "op",
+      "argv": [
+        "--batch",
+        "calls.json"
+      ],
+      "expect": {
+        "action": "batch"
+      }
+    },
+    {
+      "name": "--batch - reads the batch from stdin",
+      "invokedAs": "op-reason",
+      "argv": [
+        "--batch",
+        "-"
+      ],
+      "expect": {
+        "action": "batch"
+      }
+    },
+    {
+      "name": "--batch without a file is a usage error",
+      "invokedAs": "op",
+      "argv": [
+        "--batch"
+      ],
+      "expect": {
+        "action": "error",
+        "exit": 2
+      }
+    },
+    {
+      "name": "--batch with two files is a usage error",
+      "invokedAs": "op-reason",
+      "argv": [
+        "--batch",
+        "a.json",
+        "b.json"
+      ],
+      "expect": {
+        "action": "error",
+        "exit": 2
+      }
+    },
+    {
+      "name": "--batch with an empty file name is a usage error",
+      "invokedAs": "op",
+      "argv": [
+        "--batch",
+        ""
+      ],
+      "expect": {
+        "action": "error",
+        "exit": 2
+      }
+    },
+    {
+      "name": "--batch after a reason is op's",
+      "invokedAs": "op",
+      "argv": [
+        "--reason",
+        "x",
+        "--batch",
+        "calls.json"
+      ],
+      "expect": {
+        "action": "run",
+        "mode": "desktop",
+        "opArgs": [
+          "--batch",
+          "calls.json"
+        ]
+      }
+    },
+    {
       "name": "a service account token makes a service call",
       "invokedAs": "op",
       "argv": [
