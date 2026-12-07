@@ -496,7 +496,7 @@ your mode → Dark.
 | V5 | Set the display's scale to 150% (Settings → System → Display), then `op --reason "check V5: a long reason that goes on and on so that it takes two or three lines of the window at this scale, to see the layout" vault list >/dev/null`, approve; set the scale back | The window is sharp at 150%; the reason wraps, nothing overlaps the switch or the band, and the window stays inside the screen |
 | V6 | S20's four commands, once in the dark mode and once in the light mode | The cards in the windows' colors: a dark (light) face with a thin border, "Passed" and the check in green, the command and its destination in a monospace font; places, sizes and times as before |
 
-## Checks of what op-reason shows and hands on (H1–H6)
+## Checks of what op-reason shows and hands on (H1–H7)
 
 Characters that reverse or hide text, values inside a shell's string, and the facts that `op-reason-ssh` hands to the
 relay ([superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md)). About 15 minutes, with
@@ -512,6 +512,7 @@ checks' preparation (started in a terminal with `$exe`). In the commands, `\xe2\
 | H4 | In WSL: `bash -c "true --session h4-not-a-secret; OPREASON_SSH_REASON='check H4' op-reason-ssh -T git@github.com"`; look at the window's box; **Deny**. Then in PowerShell `& $exe --log --since 30m` | The box shows `true --session ***; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`: no `h4-not-a-secret`, in the window and in the log |
 | H5 | Add two lines at the top of `%USERPROFILE%\.ssh\config`: `Host *` and `  SendEnv *`. In WSL: `OPREASON_SSH_REASON='check H5: SendEnv' op-reason-ssh -v -T git@github.com 2>&1 \| grep -i 'sending env'`; **Allow this call**, approve. Then take the two lines out again | No `Sending env` line names `OPREASON_SSH_CALL` or `OPREASON_SSH_REASON` (other variables may be listed: that is what `SendEnv *` does). The window still had the WSL line, the caller and the reason (the facts came on the command line) |
 | H6 (optional) | With an `op-reason-ssh` of 0.9.1 or older (from its release) and this relay: S3's command with `check H6: an older op-reason-ssh` | The window has the WSL line, the caller and the reason as before (the relay still reads `OPREASON_SSH_CALL`) |
+| H7 | In WSL: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`. Click **Show full text** under the box; read the text; **Deny** | The row under the box gives the line's length (some 1,300 chars) and the button. The full text shows the command first, `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`, then "The root's whole command line:" and the `bash -c "…"` line, masked the same: no `h7-not-a-secret` anywhere, nothing drawn from right to left |
 
 ## Open question: does plain `signout` close only one process's session?
 

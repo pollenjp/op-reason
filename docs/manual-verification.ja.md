@@ -482,7 +482,7 @@ Windows のアプリのモードが暗いとき・明るいときの、`op-reaso
 | V5 | 画面の拡大率を 150% にし (設定 → システム → ディスプレイ)、`op --reason "check V5: この拡大率でウィンドウの 2〜3 行を占めるように長く長く書いた理由で、配置を見るためのもの" vault list >/dev/null` を承認する。拡大率を戻す | 150% でもウィンドウの字がにじまない。理由が折り返され、切り替えや帯に重ならず、ウィンドウは画面の中に収まる |
 | V6 | S20 の 4 つのコマンドを、暗いモードと明るいモードで 1 回ずつ | カードはウィンドウと同じ色: 暗い (明るい) 地に細い枠、緑の「通過」とチェック、等幅の字のコマンドと接続先。場所・大きさ・時間は前のまま |
 
-## op-reason が見せるもの・渡すものを確かめること (H1〜H6)
+## op-reason が見せるもの・渡すものを確かめること (H1〜H7)
 
 文字の向きを変える字と描かれない字、シェルの文字列の中の値、`op-reason-ssh` が中継に渡す事実
 ([superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md](superpowers/specs/2026-12-06-shown-text-and-ssh-facts-design.md)、英語)。約 15 分で、
@@ -498,6 +498,7 @@ Windows のアプリのモードが暗いとき・明るいときの、`op-reaso
 | H4 | WSL で: `bash -c "true --session h4-not-a-secret; OPREASON_SSH_REASON='check H4' op-reason-ssh -T git@github.com"`。ウィンドウの枠を見て **拒否**。次に PowerShell で `& $exe --log --since 30m` | 枠に `true --session ***; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com` と出る。ウィンドウにも記録にも `h4-not-a-secret` は無い |
 | H5 | `%USERPROFILE%\.ssh\config` の先頭に 2 行 `Host *` と `  SendEnv *` を足す。WSL で: `OPREASON_SSH_REASON='check H5: SendEnv' op-reason-ssh -v -T git@github.com 2>&1 \| grep -i 'sending env'`。**この呼び出しを許可** し、承認する。終わったら 2 行を外す | `Sending env` の行に `OPREASON_SSH_CALL` も `OPREASON_SSH_REASON` も出ない (ほかの変数は出てよい。`SendEnv *` はそうするもの)。ウィンドウには WSL の行・呼び手・理由が出ていた (事実はコマンド行で届いた) |
 | H6 (任意) | 0.9.1 以前の `op-reason-ssh` (その Release のもの) とこの中継で: S3 のコマンドを `check H6: an older op-reason-ssh` で | ウィンドウに WSL の行・呼び手・理由が前と同じく出る (中継は `OPREASON_SSH_CALL` も読む) |
+| H7 | WSL で: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`。枠の下の **全文を表示** を押し、全文を読んで **拒否** | 枠の下の行に、行の全体の字数 (約 1,300 字) とボタンが出る。全文は、先に包みの中のコマンド `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`、続けて「起点のコマンド行の全体:」と `bash -c "…"` の行を、同じ伏せ字で出す。どこにも `h7-not-a-secret` は無く、右から左に描かれる所も無い |
 
 ## まだ分かっていないこと: `--all` の無い `signout` は 1 つのプロセスの session だけを閉じるか
 

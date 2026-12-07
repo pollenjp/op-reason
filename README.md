@@ -382,8 +382,9 @@ then the root's whole line. That window opens without taking the focus (a click 
 approval window and its buttons as they are, and closes with the answer, with the approval window, or with Esc; right
 after it closes, the approval window's buttons take no press for a moment. Only the window that asks has the button;
 while 1Password asks (after an answer, in show-only mode), the row gives the length alone. The relay holds each line, masked as
-everywhere, up to 32,000 characters; a WSL root's line comes whole from `op-reason-ssh` (an older one sent the first
-1000 characters, and the row says "over 1,000 chars").
+everywhere, up to 32,000 characters; a WSL root's line comes whole from `op-reason-ssh` as far as `ssh.exe`'s command
+line has room for it (some 23,900 characters for a short ssh command; an older one sent the first 1000 characters, and
+the row says "over 1,000 chars").
 
 In the window that asks, frames on the tree show what each button covers: **this call** (the root and below) and, for a
 command typed in a terminal, **this terminal** (the shell and below); for the PowerShell tool, **this ssh** and **this

@@ -6,8 +6,8 @@
   document records the design and the implementer's decisions)
 - Builds on: `2026-11-17-ssh-relay-design.md` §7 (`op-reason-ssh`) and §9 (masking),
   `2026-11-17-refs-in-window-design.md` §2.3 (how a reference is shown), `2026-11-26-modern-window-design.md` (the
-  views). It changes how the facts of §7 of
-  the relay design travel (§4 here)
+  views), `2026-12-06-relay-full-command-design.md` (the full text of the relay's command lines, which came first). It
+  changes how the facts of §7 of the relay design travel, and the size that the full-text design gave them (§4 here)
 
 ## 1. What was found
 
@@ -49,6 +49,10 @@
   entry or an `op-reason-ssh` of an older release too): `contract::Facts::shown` in `ui::build` (op-reason.exe's window
   and toast, for calls from Windows and from WSL), `relay_ui::Facts::shown` in `relay_ui::build` and `pass_texts`,
   `WslCall::shown` when the relay decodes the facts of a WSL call, and `Get-Shown` in the launcher's `Build-Ui`.
+- The relay's full text (`2026-12-06-relay-full-command-design.md`): the lines it holds are built as the box's line
+  (`cmdline::masked`), and `relay_ui::Facts::shown` makes them visible too (`root_line`, `command_line`). A line that
+  comes in with the characters as they were has its counts made longer by the characters that the code points add, so
+  that a line sent cut still counts as cut; `Proc::shown` does the same to `cmd_chars` of a WSL root's line.
 - The log table (`op-reason --log`): control characters stay escapes (`\x1b`), U+2028 and U+2029 become `\u{2028}`,
   invisible characters `<U+202E>`.
 
@@ -126,9 +130,10 @@ cost before: `X=a&&b` shows `X=***`, without its `&&`.
 
 ### 3.7 Where it is used
 
-`cmdline::shown`, which knows the program: the relay's window (the root's line and the ssh command), its records, and
-the root's line that `op-reason-ssh` sends. `cmdline::mask` does the same without the program. `args::mask`, for `op`'s
-own arguments, is unchanged: after `--` it already masks all but the command's name and the flags without a value.
+`cmdline::masked` (the line whole) and `cmdline::shown` (the line cut), which know the program: the relay's window (the
+root's line and the ssh command) and its full text, its records, and the root's line that `op-reason-ssh` sends.
+`cmdline::mask` does the same without the program. `args::mask`, for `op`'s own arguments, is unchanged: after `--` it
+already masks all but the command's name and the flags without a value.
 
 ## 4. The facts of an ssh call: on the command line
 
@@ -148,10 +153,13 @@ own arguments, is unchanged: after `--` it already masks all but the command's n
   sftp put `--` in front of theirs). `-o` takes a configuration line, and a line whose keyword starts with `#` is a
   comment to every OpenSSH (`process_config_line` in `readconf.c`). Base64 needs no quotes on a Windows command line.
 - Size: the command line of `ssh.exe` (the program, the facts and the caller's arguments, quoted as Windows quotes them)
-  stays within 32,000 UTF-16 units of the 32,767 that `CreateProcessW` takes. The JSON is cut as `encode` cuts it, to
-  at most 8000 characters and to three quarters of the room left; when even its shortest form does not fit, the facts
-  are left out, and `ssh.exe` runs without them (the relay asks for each signature, as when the facts cannot be
-  collected).
+  stays within 32,000 UTF-16 units of the 32,767 that `CreateProcessW` takes. The JSON is at most three quarters of the
+  room left (base64 takes four characters for three): at most 24,000 characters (`CALL_MAX`), some 23,900 for a short
+  ssh command. It is cut as `encode` cuts it: the root's line whole as far as it fits, with its length (`cmd_chars`,
+  for the full text), then the command lines, the reason and the directory shorter. The full-text design gave the
+  facts 32,000 characters in the environment (its §4.2), a size that never reached a release. When even the shortest
+  form does not fit, the facts are left out, and `ssh.exe` runs without them (the relay asks for each signature, as
+  when the facts cannot be collected).
 - The environment: `ssh.exe` gets no `OPREASON_SSH_CALL` or `OPREASON_SSH_REASON`, and `WSLENV` loses its `OPREASON_…`
   items, so that nothing of op-reason's reaches `ssh.exe` through it.
 
@@ -192,6 +200,8 @@ own arguments, is unchanged: after `--` it already masks all but the command's n
 | An option in quotes (`'--password=x'`) | A word like another, its value masked | As op-reason read it before; an option as written still stays (`--format=%H`) |
 | Depth | 8 levels | Real command lines go two or three deep (Claude Code's `bash -c` and `eval`) |
 | How the facts travel | The argument (§4.2) | `SendEnv -…` cannot work (§4.1); `ssh -G` first would start another `ssh.exe` for every call and run `Match exec` twice; a file named in the environment needs cleaning up and a read over WSL's file server; another Windows process between would change the chain the relay reads |
+| The facts' size | At most 24,000 characters, some 23,900 for a short command: the root's line whole as far as it fits | The full-text design's 32,000 counted on the environment; on the command line the caller's arguments take their part, and base64 four characters for three. Longer roots are rare, and the window says how much it holds |
+| Counts of a line shown with code points | Longer by the characters the code points add | A line sent cut with the characters as they were (an older `op-reason-ssh`) still counts as cut; the lines the relay makes need nothing |
 | What the argument shows locally | Accepted: other users of the same Linux system can read a process's arguments (`ps`), not its environment | The facts hold no secrets (command lines are masked); a local user is a narrower audience than every server |
 | One pull request | One, with a commit for each hole | The three touch the same files (`cmdline.rs`, `call.rs`, the relay's `conn.rs`) |
 
@@ -202,13 +212,16 @@ own arguments, is unchanged: after `--` it already masks all but the command's n
   lines, wrapped lines, line continuations, values glued to operators, quoted options, quotes that do not close,
   assignments with blanks, 8000 values in one long word, random lines that never panic, and random argument lists where
   nothing the earlier masking hid shows; the argument of the facts (both ways, only right after the program, the room
-  left).
+  left, the root's long line whole or cut to the room with its length).
 - The call table and the reference table (Rust and the PowerShell entry), new cases for the reason, the command and
   references with invisible characters.
 - `crates/op-reason-win`: the window and the toast of an `op` call, the relay's windows and toasts in every phase and
-  language, the PowerShell tables against the core's; on Windows, a WSL call whose facts come on `ssh.exe`'s command
-  line (the command recorded without them, the code points in the records, nothing raw in the file).
+  language, the PowerShell tables against the core's, the full text's lines (code points, values masked inside a
+  shell's string, the counts of a line that came in with the characters as they were); on Windows, a WSL call whose
+  facts come on `ssh.exe`'s command line (the command recorded without them, the code points in the records, nothing
+  raw in the file), and on CI the full-text window of a long ssh command whose remote command holds a shell's string
+  and U+202E.
 - `tests/wrapper.test.sh`, `tests/log.test.sh`, `tests/ssh.test.sh`, `tests/launcher.test.sh` and
-  `tests/windows/launcher.test.ps1`: the payload, the log, the log table, the facts as the first argument and the
-  environment of `ssh.exe`, the launcher's texts.
-- By hand: `docs/manual-verification.md` H1–H6.
+  `tests/windows/launcher.test.ps1`: the payload, the log, the log table, the facts as the first argument (the root's
+  long line within the command line, its code points counted) and the environment of `ssh.exe`, the launcher's texts.
+- By hand: `docs/manual-verification.md` H1–H7.
