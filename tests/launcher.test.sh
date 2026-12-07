@@ -279,6 +279,7 @@ if [[ $(line_of 呼び手) == "Claude Code (pid 999)" && $(line_of herdr) == "wo
 $(line_of 場所) == "o/r (feat/x) · ~/w" && $(line_of 理由) == 設定を読む && $(line_of コマンド) == "op item get x" &&
 $(status_field '.ui.footer') == *このウィンドウが出ていない* && $(status_field '.ui.toast | length') == 3 &&
 $(status_field '.ui.toast[2]') == "Claude Code · 作業 1 テスト · op item get x" &&
+$(status_field '[.ui.lines[] | select(.[0] == "注意") | .[1]] | first') == *"この WSL セッション"* &&
 $(status_field '[.ui.lines[] | select(.[0] == "注意") | .[1]] | last') == *「受ける」* ]]; then
   ok "Japanese caller, herdr, place, reason, command, footer, toast and notes"
 else
@@ -300,8 +301,9 @@ run notify-en "$(notify_payload en end false)"
 title=$(status_field '.ui.toast[0]')
 body=$(status_field '.ui.toast[1]')
 run notify-ja "$(notify_payload ja start true)"
-if [[ ${title} == "Could not clear a shared 1Password CLI approval" && ${body} == *"after the call"* &&
-  $(status_field '.ui.toast[0]') == 共有の\ 1Password\ CLI\ の承認を消しました && $(status_field '.ui.toast[1]') == *"op を打つ前"* ]]; then
+if [[ ${title} == "Could not clear a shared 1Password CLI approval" && ${body} == *"this WSL session"* && ${body} == *"after the call"* &&
+  $(status_field '.ui.toast[0]') == 共有の\ 1Password\ CLI\ の承認を消しました &&
+  $(status_field '.ui.toast[1]') == *"この WSL セッション"* && $(status_field '.ui.toast[1]') == *"op を打つ前"* ]]; then
   ok "notify toast texts for cleared / not cleared, before / after the call"
 else
   ng "notify toast texts for cleared / not cleared, before / after the call" "en=${title} / ${body} ja=$(status_field '.ui')"

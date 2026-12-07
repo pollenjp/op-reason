@@ -201,12 +201,12 @@ pub const EN: Table = Table {
     footer: "Deny any 1Password approval prompt that comes without this window",
     others: "Other op.exe processes are running (without this window). If you cannot tell which approval this is, deny it",
     toast_reason: "Reason: {0}",
-    shared_cleared: "Before this call, an approval usable from every WSL pane was left; it was cleared",
+    shared_cleared: "Before this call, an approval reusable by later calls in this WSL session was left; it was cleared",
     lock_skipped: "The op call after this one in the pipe (reason \"{0}\") holds the lock and waits for this output. This call runs without the lock, so that call's window is open at the same time",
     cleared_title: "Cleared a shared 1Password CLI approval",
-    cleared_body: "An approval usable from every WSL pane was left, so op-reason ran op.exe signout --all ({0}). Someone may have allowed a prompt without the op-reason window, or a tool ran op.exe directly.",
+    cleared_body: "An approval reusable by later calls in this WSL session was left, so op-reason ran op.exe signout --all ({0}). Someone may have allowed a prompt without the op-reason window, or a tool ran op.exe directly.",
     failed_title: "Could not clear a shared 1Password CLI approval",
-    failed_body: "An approval usable from every WSL pane is left ({0}). Run op.exe signout --all in WSL, or lock 1Password.",
+    failed_body: "An approval reusable by later calls in this WSL session is left ({0}). Run op.exe signout --all in WSL, or lock 1Password.",
     when_start: "before the call",
     when_end: "after the call",
     refs: "References to read ({0}, from {1})",
@@ -232,12 +232,12 @@ pub const JA: Table = Table {
     footer: "このウィンドウが出ていない 1Password の承認は拒否してください",
     others: "ほかにも op.exe が動いています (このウィンドウの無いもの)。どれの承認か分からなければ拒否してください",
     toast_reason: "理由: {0}",
-    shared_cleared: "打つ前に、WSL のどの pane からも使える承認が残っていたので消しました",
+    shared_cleared: "打つ前に、この WSL セッションの後の呼び出しでも使える承認が残っていたので消しました",
     lock_skipped: "パイプの先の op (理由「{0}」) が lock を持ったまま、この op の出力を待っています。lock を待たずに打つので、その op のウィンドウも同時に出ています",
     cleared_title: "共有の 1Password CLI の承認を消しました",
-    cleared_body: "WSL のどの pane からも使える承認が残っていたので、op.exe signout --all で消しました ({0})。ウィンドウの出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。",
+    cleared_body: "この WSL セッションの後の呼び出しでも使える承認が残っていたので、op.exe signout --all で消しました ({0})。ウィンドウの出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。",
     failed_title: "共有の 1Password CLI の承認を消せませんでした",
-    failed_body: "WSL のどの pane からも使える承認が残っています ({0})。WSL で op.exe signout --all を打つか、1Password をロックしてください。",
+    failed_body: "この WSL セッションの後の呼び出しでも使える承認が残っています ({0})。WSL で op.exe signout --all を打つか、1Password をロックしてください。",
     when_start: "op を打つ前",
     when_end: "op を打った後",
     refs: "読む参照 ({0} 件・{1} から)",
@@ -628,6 +628,27 @@ mod tests {
                     Some(value),
                     "{lang}.{key} differs from launcher/launcher.ps1"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn notify_texts_match_core_shared_notice() {
+        for lang in [Lang::En, Lang::Ja] {
+            for when in ["start", "end"] {
+                for cleared in [true, false] {
+                    let n = Notify {
+                        kind: "shared-approval".into(),
+                        when: when.into(),
+                        cleared,
+                        time: "12:34:56".into(),
+                    };
+                    let built = build_notify(&n, lang);
+                    let (title, body) =
+                        op_reason_core::messages::shared_notice(lang, when, cleared);
+                    assert_eq!(built.title, title, "{lang:?} {when} {cleared}");
+                    assert_eq!(built.toast, vec![title, body], "{lang:?} {when} {cleared}");
+                }
             }
         }
     }

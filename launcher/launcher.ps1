@@ -1,8 +1,8 @@
 ﻿# op-reason launcher. An op-reason call that goes through it starts a fresh Windows PowerShell 5.1 running this script:
-# the 1Password desktop app binds a CLI approval to the process that starts op.exe, so starting op.exe from this
-# short-lived process keeps one approval from reaching later calls or other processes. From WSL every op.exe would
-# otherwise be a child of the wslhost that all panes share; on Windows, one process starting op.exe twice reuses the
-# approval too.
+# the 1Password desktop app binds a CLI approval to the Windows parent process that starts op.exe, so starting op.exe
+# from this short-lived process keeps one approval from reaching later calls or other processes. Inside a WSL session,
+# later calls, subshells and AI agents — and panes sharing that parent (such as under tmux or systemd) — would otherwise
+# run op.exe under the same wsl.exe/wslhost.exe; on Windows, one process starting op.exe twice reuses the approval too.
 #
 # op-reason.exe --run follows the same contract and is what calls from WSL use first; this script is the fallback where
 # the exe cannot run (Smart App Control, for example), and the second half of every call through the PowerShell entry.
@@ -97,12 +97,12 @@ function Get-Texts([string]$lang) {
       footer        = 'このウィンドウが出ていない 1Password の承認は拒否してください'
       others        = 'ほかにも op.exe が動いています (このウィンドウの無いもの)。どれの承認か分からなければ拒否してください'
       toastReason   = '理由: {0}'
-      sharedCleared = '打つ前に、WSL のどの pane からも使える承認が残っていたので消しました'
+      sharedCleared = '打つ前に、この WSL セッションの後の呼び出しでも使える承認が残っていたので消しました'
       lockSkipped   = 'パイプの先の op (理由「{0}」) が lock を持ったまま、この op の出力を待っています。lock を待たずに打つので、その op のウィンドウも同時に出ています'
       clearedTitle  = '共有の 1Password CLI の承認を消しました'
-      clearedBody   = 'WSL のどの pane からも使える承認が残っていたので、op.exe signout --all で消しました ({0})。ウィンドウの出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。'
+      clearedBody   = 'この WSL セッションの後の呼び出しでも使える承認が残っていたので、op.exe signout --all で消しました ({0})。ウィンドウの出ていない承認の画面を許可したか、道具が op.exe を直に打ったのかもしれません。'
       failedTitle   = '共有の 1Password CLI の承認を消せませんでした'
-      failedBody    = 'WSL のどの pane からも使える承認が残っています ({0})。WSL で op.exe signout --all を打つか、1Password をロックしてください。'
+      failedBody    = 'この WSL セッションの後の呼び出しでも使える承認が残っています ({0})。WSL で op.exe signout --all を打つか、1Password をロックしてください。'
       whenStart     = 'op を打つ前'
       whenEnd       = 'op を打った後'
       refs          = '読む参照 ({0} 件・{1} から)'
@@ -131,12 +131,12 @@ function Get-Texts([string]$lang) {
     footer        = 'Deny any 1Password approval prompt that comes without this window'
     others        = 'Other op.exe processes are running (without this window). If you cannot tell which approval this is, deny it'
     toastReason   = 'Reason: {0}'
-    sharedCleared = 'Before this call, an approval usable from every WSL pane was left; it was cleared'
+    sharedCleared = 'Before this call, an approval reusable by later calls in this WSL session was left; it was cleared'
     lockSkipped   = 'The op call after this one in the pipe (reason "{0}") holds the lock and waits for this output. This call runs without the lock, so that call''s window is open at the same time'
     clearedTitle  = 'Cleared a shared 1Password CLI approval'
-    clearedBody   = 'An approval usable from every WSL pane was left, so op-reason ran op.exe signout --all ({0}). Someone may have allowed a prompt without the op-reason window, or a tool ran op.exe directly.'
+    clearedBody   = 'An approval reusable by later calls in this WSL session was left, so op-reason ran op.exe signout --all ({0}). Someone may have allowed a prompt without the op-reason window, or a tool ran op.exe directly.'
     failedTitle   = 'Could not clear a shared 1Password CLI approval'
-    failedBody    = 'An approval usable from every WSL pane is left ({0}). Run op.exe signout --all in WSL, or lock 1Password.'
+    failedBody    = 'An approval reusable by later calls in this WSL session is left ({0}). Run op.exe signout --all in WSL, or lock 1Password.'
     whenStart     = 'before the call'
     whenEnd       = 'after the call'
     refs          = 'References to read ({0}, from {1})'
