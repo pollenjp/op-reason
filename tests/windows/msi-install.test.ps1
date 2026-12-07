@@ -31,9 +31,10 @@ $stateDir = Join-Path $env:LOCALAPPDATA 'op-reason'
 $startMenuLnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\op-reason.lnk'
 $desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'op-reason.lnk'
 $regKey = 'HKCU:\Software\pollenjp\op-reason'
-$sentinelPathEntry = Join-Path $env:TEMP 'op-reason-msi-test-sentinel-path'
-$customDir = Join-Path $env:TEMP ("op-reason-msi-custom-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$logDir = Join-Path $env:TEMP ("op-reason-msi-logs-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$tempRoot = Join-Path $env:LOCALAPPDATA 'Temp'
+$sentinelPathEntry = Join-Path $tempRoot 'op-reason-msi-test-sentinel-path'
+$customDir = Join-Path $tempRoot ("op-reason-msi-custom-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$logDir = Join-Path $tempRoot ("op-reason-msi-logs-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 function Get-UserPathEntries {
@@ -90,6 +91,7 @@ function Run-WithFreshPath([string]$FilePath, [string[]]$Arguments) {
 $origUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $stateMarker = Join-Path $stateDir 'msi-test-keep.txt'
 $stateDirExisted = Test-Path -LiteralPath $stateDir
+$isInstalled = $false
 
 try {
   # Plant a pre-existing user PATH entry to prove install/uninstall never clobbers unrelated entries.
@@ -102,6 +104,7 @@ try {
 
   Write-Host '## 1. Default silent install'
   $rc = Invoke-MsiExec -MsiArgs @('/i', $Msi, '/qn') -LogName 'install-default'
+  if ($rc -eq 0) { $isInstalled = $true }
   Check 'default silent install exits 0' ($rc -eq 0) "exit=$rc"
 
   $expectedFiles = @(
@@ -139,6 +142,7 @@ try {
 
   Write-Host '## 2. Clean uninstall of default install'
   $rc = Invoke-MsiExec -MsiArgs @('/x', $Msi, '/qn') -LogName 'uninstall-default'
+  if ($rc -eq 0) { $isInstalled = $false }
   Check 'default silent uninstall exits 0' ($rc -eq 0) "exit=$rc"
   Check 'install folder is removed' (-not (Test-Path -LiteralPath $defaultDir)) $defaultDir
   Check 'Start Menu shortcut is removed' (-not (Test-Path -LiteralPath $startMenuLnk)) $startMenuLnk
@@ -155,6 +159,7 @@ try {
     "INSTALLFOLDER=$customDir",
     'ADDLOCAL=Core,PathExe,PathPowerShellEntry,DesktopShortcut'
   ) -LogName 'install-custom'
+  if ($rc -eq 0) { $isInstalled = $true }
   Check 'custom silent install exits 0' ($rc -eq 0) "exit=$rc"
   Check 'op-reason.exe installed in custom folder' (Test-Path -LiteralPath (Join-Path $customDir 'op-reason.exe') -PathType Leaf) $customDir
   Check 'default folder was not created' (-not (Test-Path -LiteralPath $defaultDir)) $defaultDir
@@ -178,6 +183,7 @@ try {
 
   Write-Host '## 4. Clean uninstall of custom install (Remember Property Pattern)'
   $rc = Invoke-MsiExec -MsiArgs @('/x', $Msi, '/qn') -LogName 'uninstall-custom'
+  if ($rc -eq 0) { $isInstalled = $false }
   Check 'custom silent uninstall exits 0' ($rc -eq 0) "exit=$rc"
   Check 'custom install folder is removed' (-not (Test-Path -LiteralPath $customDir)) $customDir
   Check 'Desktop shortcut is removed' (-not (Test-Path -LiteralPath $desktopLnk)) $desktopLnk
@@ -188,7 +194,9 @@ try {
   Check 'pre-existing user PATH entry still survives' ((Find-PathIndex -Entries $entriesFinal -TargetDir $sentinelPathEntry) -ge 0) "PATH=$($entriesFinal -join ';')"
 } finally {
   # Best-effort cleanup if a test aborted mid-way, and restore original user PATH.
-  try { Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x', $Msi, '/qn') -Wait -NoNewWindow | Out-Null } catch {}
+  if ($isInstalled) {
+    try { Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x', $Msi, '/qn') -Wait -NoNewWindow | Out-Null } catch {}
+  }
   [Environment]::SetEnvironmentVariable('Path', $origUserPath, 'User')
   if (Test-Path -LiteralPath $stateMarker) { Remove-Item -Force -LiteralPath $stateMarker }
   if (-not $stateDirExisted -and (Test-Path -LiteralPath $stateDir) -and (@(Get-ChildItem -LiteralPath $stateDir -Force).Count -eq 0)) {
