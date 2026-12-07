@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 — 2026-12-07
 
 - **The SSH relay's window says how long a command line it cuts is, and opens it in full.** It still shows at most 200
   characters of the root's line in its box (the command a wrapper holds, from the record's first 1000) and 300 of the
@@ -61,7 +61,6 @@
   percent-encoded UTF-8.
 - The guide for agents (`op-reason --skill`) says how to give ssh a reason (what for, and where to) and what the hook
   does.
-
 - **Several op calls with one approval: `op-reason --batch <file>`.** The file (or stdin with `-`) lists up to ten calls
   with a reason for them together (and, when it helps, one of each call's own). One `op-reason.exe` runs them in order,
   as one call: one window lists every call, with **deletes** or **changes** for a call that deletes or changes
@@ -83,6 +82,13 @@
   ahead, and a declared call given data on stdin does not pass. Records: `end.hold` and the result `passed`, and `pre-approval` records of the
   start and the end; desktop payloads from WSL now say who calls (`who`). The guide for agents tells a batch from a
   pre-approval.
+- The texts about an approval left behind say that later calls in the same WSL session can reuse it, not every WSL
+  pane: the notes of `op-reason.exe`'s and the PowerShell launcher's windows, the notifications, the READMEs and the
+  guide for agents (`op-reason --skill`). 1Password ties an approval to the Windows process that starts `op.exe`;
+  another WSL terminal has its own, while panes under one parent (such as in `tmux`) share it.
+- The READMEs' animations draw 1Password's approval prompt as a reproduction after the screenshots in 1Password's
+  documentation, and the animation of a leaked approval compares two calls in one WSL session instead of two
+  terminals.
 
 ## 0.9.1 — 2026-12-04
 
