@@ -9,6 +9,8 @@
 #[cfg(unix)]
 mod batch;
 #[cfg(unix)]
+mod hold;
+#[cfg(unix)]
 mod launch;
 #[cfg(unix)]
 mod lock;

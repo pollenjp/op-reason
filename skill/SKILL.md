@@ -6,8 +6,9 @@ description: >-
   exit code (2, 75, 127). Also when running ssh, git over ssh, scp or ansible where op-reason's SSH relay stands in
   front of the 1Password SSH agent (OPREASON_SSH_REASON), or when op-reason's hook (Claude Code, Codex CLI or
   Antigravity CLI) refused a command that runs ssh without a reason. Covers how to call op with --reason, how to run
-  several known calls with one approval (op-reason --batch), how to give ssh a reason, what to do when an approval is
-  denied or times out, and how to keep secrets out of the conversation.
+  several calls with one approval (op-reason --batch when all are known, op-reason --pre-approve when the next depends
+  on an output), how to give ssh a reason, what to do when an approval is denied or times out, and how to keep secrets
+  out of the conversation.
 ---
 
 # op-reason
@@ -37,8 +38,8 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
   repeat them; say what they are for.
 - `--reason "<text>"` or `--reason=<text>`, anywhere before `--` (after `--`, the arguments belong to op).
 - One approval covers one call. Put what a task needs into as few calls as possible (all references of a file in one
-  `op inject`, all fields in one `op item get --format json` that you do not print). Several calls that are known
-  ahead can share one approval in a batch (below).
+  `op inject`, all fields in one `op item get --format json` that you do not print). Several calls can share one
+  approval: a batch, or calls approved ahead (below).
 - Give the tool call a long timeout: the person may take minutes to answer (in Claude Code, a Bash timeout of
   600000 ms). If your tool stops the call while the prompt is open, the window disappears and only the prompt remains.
 - No reason needed (and no prompt): `op --version`, `op --help`, `op <command> --help`.
@@ -47,7 +48,16 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
   sharing that parent, such as under `tmux`).
 - The full usage: `op` without arguments, or `op-reason --help`.
 
-## Several calls with one approval: a batch
+## Several calls with one approval
+
+Choose by one question: **is every call fixed now?**
+
+- Yes, none depends on what another prints: a **batch** (`op-reason --batch`). The calls run at once, in order.
+- No, you read something first and decide the next call from it: **approve them ahead** (`op-reason --pre-approve`).
+  The first call runs now; you run the others later, one by one, after reading the output.
+- A single call, or calls you cannot list yet: ordinary calls, one approval each.
+
+### A batch
 
 When you know every call you will make next, and none depends on what an earlier one prints, run them as a batch: one
 window lists them all, the person approves once, they run in order, and op-reason signs out at the end.
@@ -78,6 +88,36 @@ EOF
 - The calls get no stdin: give templates with `op inject -i <file>` or `--template <file>`.
 - The same rules as for one call: never print secrets, and give the tool call a long timeout.
 
+### Calls approved ahead
+
+```sh
+op-reason --pre-approve - <<'EOF'
+{
+  "reason": "find which of the two test items is the stale one and delete it",
+  "minutes": 5,
+  "calls": [
+    {"args": ["item", "get", "<item ID>", "--vault", "<vault>", "--fields", "label=notesPlain"]},
+    {"args": ["item", "delete", "<item ID>", "--vault", "<vault>"], "reason": "delete it if it is the stale one"},
+    {"args": ["item", "delete", "<other item ID>", "--vault", "<vault>"], "reason": "delete the other one otherwise"}
+  ]
+}
+EOF
+# read the first call's output, decide, then run one of the declared calls as an ordinary call:
+op --reason "delete the stale test item" item delete <item ID> --vault <vault>
+```
+
+- The first call runs now, with the window and 1Password's prompt; it must be one that 1Password approves (a read or a
+  write, not `whoami` alone). A line on stderr says until when the others may run.
+- Later, run a declared call as usual (`op --reason "…" <args>`): with exactly the declared arguments, from the same
+  session (Claude Code's, or the same shell) and the same directory, it runs once without a window; a line on stderr
+  says so. You need not run them all.
+- **Any other op call ends the pre-approval** (it then asks as usual), and so does a declared call run a second time.
+  When you are done early, end it: `op-reason --pre-approve end`.
+- Only `read`, `item`, `document`, `vault`, `user`, `group`, `account` and `whoami`; the same `--account` (or none) for
+  every call; no stdin (a declared call that you give data on stdin, such as an item template or a document, does not
+  pass). `minutes` is 1 to 10 (default 5); after it, the calls ask again.
+- Declare only calls you may really run: the person approves all of them at once.
+
 ## When a call fails
 
 | What you see | What happened | What to do |
@@ -85,6 +125,9 @@ EOF
 | exit 2, "There is no reason (--reason)" or "The reason (--reason) is empty" | no reason | add one and call again |
 | exit 2, "The batch file … is not a batch", "The batch has …" or "Call N …" | the batch file is wrong (nothing ran) | fix it as the line says and run it again |
 | exit 127, "A batch needs op-reason.exe" | op-reason.exe cannot run here (the PowerShell fallback runs one call at a time) | run the calls one by one |
+| exit 2, "A pre-approval needs two calls…", "Call N runs op …, which cannot be approved ahead", "different accounts" | the pre-approval's file is wrong (nothing ran) | fix it as the line says, or use a batch or ordinary calls |
+| "the pre-approval did not start (…)" after the first call | the first call was denied or timed out, or 1Password gave no session | as for a denied call: ask the user; the other calls would ask one by one |
+| a declared call shows the window instead of passing | the pre-approval had ended (the time, another call, End now) or the call differs from the declared one | answer as for any call; do not declare again without asking |
 | op's `[ERROR] … authorization prompt dismissed` | the person denied the prompt | do **not** call again; ask the user with options (retry now, skip, they run it themselves) |
 | op's `[ERROR] … authorization timeout` | nobody answered the prompt | the same: ask, do not call again |
 | exit 75, "Another op call is still waiting for its approval" | another call holds the lock while its prompt is open | tell the user; call again after that prompt is answered |
@@ -187,5 +230,5 @@ op-reason-log --since 1d   # the last day
 op-reason-log --json       # one JSON object per call
 ```
 
-Results: approved, ok (help and service account calls), denied, timed out, failed, refused (no reason, lock wait timed
-out, …). On Windows, `op-reason --log` also lists the SSH relay's signatures (SSH allowed, passed, denied, timed out, …).
+Results: approved, ok (help and service account calls), passed (a call approved ahead that ran without a window),
+denied, timed out, failed, refused (no reason, lock wait timed out, not run in a batch, …). On Windows, `op-reason --log` also lists the SSH relay's signatures (SSH allowed, passed, denied, timed out, …).

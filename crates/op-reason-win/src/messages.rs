@@ -40,6 +40,9 @@ Wrapper options (first argument only)
                         up to 10 op calls with one approval: they run in
                         order and stop at the first that fails (the file's
                         format: op-reason --skill)
+  op-reason --pre-approve <file> | end
+                        run the first call now and allow the others for a
+                        few minutes (each once, as written)
 
 AI agents: run op-reason --skill once to learn how to call op here.
 
@@ -87,6 +90,9 @@ wrapper の option (最初の引数のときだけ)
   op-reason --batch <ファイル>
                         10 件までの op を 1 回の承認で順に打つ (失敗したら
                         そこで止める。書き方は op-reason --skill)
+  op-reason --pre-approve <ファイル> | end
+                        最初の 1 件をすぐ打ち、残りを数分だけ前もって許す
+                        (それぞれ 1 回、書いたとおりの引数で)
 
 AI エージェントは、最初に op-reason --skill を打って呼び方を読んでください。
 

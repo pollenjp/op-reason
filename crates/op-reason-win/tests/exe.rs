@@ -2432,3 +2432,566 @@ fn run_batch_writes_each_call_into_the_status() {
         assert_eq!(sb.stdin_of(n), "char", "call {n} gets NUL");
     }
 }
+
+// ---- Calls approved ahead (design 2026-12-06-batch-approval-design.md §4)
+
+const AHEAD: &str = r#"{
+  "reason": "tidy up the test items",
+  "calls": [
+    {"args": ["item", "get", "first"]},
+    {"args": ["item", "get", "second"], "reason": "read the second one"},
+    {"args": ["item", "delete", "third"], "reason": "delete the third one"}
+  ]
+}"#;
+
+impl Sandbox {
+    fn hold_file(&self) -> PathBuf {
+        self.root.join("lad").join("op-reason").join("hold.json")
+    }
+
+    /// The holder's process ID, from hold.json.
+    fn holder_pid(&self) -> Option<u32> {
+        let text = fs::read_to_string(self.hold_file()).ok()?;
+        let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+        v["pid"].as_u64().map(|p| p as u32)
+    }
+
+    /// The `pre-approval` record of the end, once the holder wrote it.
+    fn hold_end(&self) -> Option<String> {
+        lines_with(&self.log(), "pre-approval")
+            .into_iter()
+            .find(|l| l.contains(r#""what":"end""#))
+            .map(str::to_owned)
+    }
+
+    /// What to look at when hold.json is not there: the records and the files of the state directory.
+    fn hold_story(&self) -> String {
+        let dir = self.root.join("lad").join("op-reason");
+        let files: Vec<String> = fs::read_dir(&dir)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        format!("files: {files:?}\nlog:\n{}", self.log())
+    }
+
+    /// Ends what is left (a test that failed half-way must not leave a holder behind).
+    fn end_holder(&self) {
+        let _ = self.run(&[s("--pre-approve"), s("end")], &[], b"");
+    }
+}
+
+const SIGNED_IN: (&str, &str) = ("FAKE_WHOAMI_RC", "0");
+
+/// Whether this process may open process `pid` with `rights`.
+fn may_open(pid: u32, rights: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_ACCESS_RIGHTS};
+    // SAFETY: a handle that is closed at once.
+    unsafe {
+        match OpenProcess(PROCESS_ACCESS_RIGHTS(rights), false, pid) {
+            Ok(h) => {
+                let _ = CloseHandle(h);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// Runs `f` on this thread as an ordinary program of the user would: through an impersonation token of this process
+/// without SeDebugPrivilege, which opens any process whatever its rights say (CI's runners have it enabled).
+fn without_debug_privilege<T>(f: impl FnOnce() -> T) -> T {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, ImpersonateSelf, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+        RevertToSelf, SE_PRIVILEGE_REMOVED, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES,
+        TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+    use windows::core::{PCWSTR, w};
+    // SAFETY: this thread impersonates a copy of its process's token, removes the privilege from that copy, and stops
+    // impersonating before it returns; the token handle is closed.
+    unsafe {
+        ImpersonateSelf(SecurityImpersonation).expect("ImpersonateSelf");
+        let mut token = HANDLE::default();
+        OpenThreadToken(
+            GetCurrentThread(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            true,
+            &mut token,
+        )
+        .expect("OpenThreadToken");
+        let mut luid = LUID::default();
+        LookupPrivilegeValueW(PCWSTR::null(), w!("SeDebugPrivilege"), &mut luid)
+            .expect("LookupPrivilegeValueW");
+        let removed = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_REMOVED,
+            }],
+        };
+        let adjusted = AdjustTokenPrivileges(token, false, Some(&removed), 0, None, None);
+        let _ = CloseHandle(token);
+        adjusted.expect("AdjustTokenPrivileges");
+        let r = f();
+        RevertToSelf().expect("RevertToSelf");
+        r
+    }
+}
+
+#[test]
+fn a_pre_approval_runs_its_first_call_then_lets_the_same_caller_pass() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead");
+    let file = sb.batch_file(AHEAD);
+    let envs = [
+        SIGNED_IN,
+        ("FAKE_ECHO_ARGS", "1"),
+        ("OPREASON_HOLD_SECONDS", "60"),
+        ("CLAUDE_CODE_SESSION_ID", "sess-h"),
+    ];
+    let out = sb.run(&[s("--pre-approve"), file.as_os_str()], &envs, b"");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "out item get first\n",
+        "the first call's output, without a header"
+    );
+    assert!(
+        err.contains("calls 2–3 of the pre-approval may run until"),
+        "{err}"
+    );
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json names the holder: {err}\n{}", sb.hold_story()));
+    assert!(
+        process_alive(holder),
+        "the holder outlives the call that declared it"
+    );
+    // The holder's process (design §4.6): another program of the user may look at it, wait for it or end it, but not
+    // start a process as its child (that op.exe would use the approval), create a thread in it, write its memory,
+    // duplicate its handles or change its rights. Opened as such a program would: without SeDebugPrivilege.
+    let rights = [
+        ("query it", 0x1000, true),
+        ("end it and wait for it", 0x0010_0001, true),
+        ("start a process as its child", 0x0080, false),
+        ("create a thread in it", 0x0002, false),
+        ("write its memory", 0x0020 | 0x0008, false),
+        ("duplicate its handles", 0x0040, false),
+        ("change its rights (WRITE_DAC)", 0x0004_0000, false),
+    ];
+    let opened: Vec<bool> = without_debug_privilege(|| {
+        rights
+            .iter()
+            .map(|(_, r, _)| may_open(holder, *r))
+            .collect()
+    });
+    for ((what, _, want), got) in rights.iter().zip(&opened) {
+        assert_eq!(got, want, "may another program open the holder to {what}?");
+    }
+    assert_ne!(sb.op_pid(1), None);
+    let log = sb.log();
+    let first_end = lines_with(&log, "end");
+    assert!(first_end[0].contains(r#""result":"approved""#), "{log}");
+    assert!(
+        first_end[0].contains(r#""signout":"held""#),
+        "the holder keeps the session: {log}"
+    );
+    assert!(
+        first_end[0].contains(r#""hold":{"#) && first_end[0].contains(r#""n":1,"of":3"#),
+        "{log}"
+    );
+    let start = lines_with(&log, "pre-approval");
+    assert!(
+        start.iter().any(|l| l.contains(r#""what":"start""#)),
+        "{log}"
+    );
+
+    // the same caller (this test process), the same directory, the same arguments: no window, no new approval
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("read the second one"),
+            s("item"),
+            s("get"),
+            s("second"),
+        ],
+        &envs,
+        b"",
+    );
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "out item get second\n"
+    );
+    assert!(
+        err.contains("ran without a window: call 2 of 3 of the pre-approval"),
+        "{err}"
+    );
+    let log = sb.log();
+    let ends = lines_with(&log, "end");
+    let pass = ends.last().unwrap();
+    assert!(pass.contains(r#""result":"passed""#), "{pass}");
+    assert!(pass.contains(r#""window":"skipped""#), "{pass}");
+    assert!(pass.contains(r#""n":2,"of":3"#), "{pass}");
+
+    // the same call again: used, so not a declared one any more; it ends the pre-approval and asks as usual
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("read it again"),
+            s("item"),
+            s("get"),
+            s("second"),
+        ],
+        &envs,
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        wait_until(Duration::from_secs(20), || sb.hold_end().is_some()),
+        "the holder wrote its end: {}",
+        sb.log()
+    );
+    let end = sb.hold_end().unwrap();
+    assert!(end.contains(r#""why":"not-declared""#), "{end}");
+    assert!(end.contains(r#""left":1"#), "{end}");
+    assert!(
+        wait_until(Duration::from_secs(20), || !process_alive(holder)),
+        "the holder exits"
+    );
+    assert!(!sb.hold_file().exists(), "hold.json goes with it");
+    let log = sb.log();
+    let ends = lines_with(&log, "end");
+    assert!(
+        ends.last().unwrap().contains(r#""window":"shown""#),
+        "the call after it shows its window: {:?}",
+        ends.last()
+    );
+}
+
+#[test]
+fn a_declared_call_with_data_on_stdin_never_passes() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead-stdin");
+    let file = sb.batch_file(
+        r#"{"reason":"replace the test notes","calls":[{"args":["item","get","first"]},{"args":["document","create","-","--title","notes"]}]}"#,
+    );
+    let envs = [SIGNED_IN, ("OPREASON_HOLD_SECONDS", "60")];
+    let out = sb.run(&[s("--pre-approve"), file.as_os_str()], &envs, b"");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
+    // the declared arguments, with the document on stdin: a pass would give op.exe NUL in its place
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("store the notes"),
+            s("document"),
+            s("create"),
+            s("-"),
+            s("--title"),
+            s("notes"),
+        ],
+        &envs,
+        b"the notes\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("ran without a window"),
+        "it does not pass"
+    );
+    assert!(
+        wait_until(Duration::from_secs(20), || sb.hold_end().is_some()),
+        "{}",
+        sb.log()
+    );
+    assert!(sb.hold_end().unwrap().contains(r#""why":"not-declared""#));
+    assert!(wait_until(Duration::from_secs(20), || !process_alive(
+        holder
+    )));
+    let log = sb.log();
+    assert!(
+        lines_with(&log, "end")
+            .last()
+            .is_some_and(|l| l.contains(r#""window":"shown""#)),
+        "it asked as usual: {log}"
+    );
+    sb.end_holder();
+}
+
+#[test]
+fn another_caller_ends_a_pre_approval() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead-other");
+    let file = sb.batch_file(AHEAD);
+    let envs = [SIGNED_IN, ("OPREASON_HOLD_SECONDS", "60")];
+    let out = sb.run(&[s("--pre-approve"), file.as_os_str()], &envs, b"");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
+    // the same arguments from another parent process (cmd.exe): another caller
+    let out = Command::new("cmd.exe")
+        .args(["/d", "/c"])
+        .arg(exe())
+        .args(["--reason", "read the second one", "item", "get", "second"])
+        .env("OPREASON_OP_EXE", fake_op())
+        .env("LOCALAPPDATA", sb.root.join("lad"))
+        .env("FAKE_OP_DIR", sb.fake_dir())
+        .env("OPREASON_LANG", "en")
+        .env("FAKE_WHOAMI_RC", "0")
+        .env_remove("CLAUDECODE")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("FAKE_FAIL_ARG")
+        .stdin(Stdio::null())
+        .output()
+        .expect("cmd.exe");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("ran without a window"),
+        "another caller does not pass"
+    );
+    assert!(
+        wait_until(Duration::from_secs(20), || sb.hold_end().is_some()),
+        "{}",
+        sb.log()
+    );
+    assert!(sb.hold_end().unwrap().contains(r#""why":"other-caller""#));
+    assert!(wait_until(Duration::from_secs(20), || !process_alive(
+        holder
+    )));
+    sb.end_holder();
+}
+
+#[test]
+fn pre_approve_end_ends_it_and_signs_out() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead-end");
+    let file = sb.batch_file(AHEAD);
+    let envs = [SIGNED_IN, ("OPREASON_HOLD_SECONDS", "60")];
+    let out = sb.run(&[s("--pre-approve"), file.as_os_str()], &envs, b"");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
+    let out = sb.run(&[s("--pre-approve"), s("end")], &envs, b"");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ended the pre-approval and signed out"));
+    assert!(
+        sb.hold_end()
+            .is_some_and(|l| l.contains(r#""why":"ended""#) && l.contains(r#""signout":"ok""#)),
+        "{}",
+        sb.log()
+    );
+    assert!(wait_until(Duration::from_secs(20), || !process_alive(
+        holder
+    )));
+    assert!(!sb.hold_file().exists());
+    let signouts = (1..=sb.calls())
+        .filter(|n| sb.call(*n).first().is_some_and(|a| a == "signout"))
+        .count();
+    assert_eq!(signouts, 1, "one sign-out, by the holder");
+    let out = sb.run(&[s("--pre-approve"), s("end")], &[], b"");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no pre-approval runs"));
+}
+
+#[test]
+fn a_pre_approval_ends_at_its_time() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead-time");
+    let file = sb.batch_file(AHEAD);
+    let envs = [SIGNED_IN, ("OPREASON_HOLD_SECONDS", "3")];
+    let out = sb.run(&[s("--pre-approve"), file.as_os_str()], &envs, b"");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let holder = sb
+        .holder_pid()
+        .unwrap_or_else(|| panic!("hold.json: {}", sb.hold_story()));
+    assert!(
+        wait_until(Duration::from_secs(30), || sb.hold_end().is_some()),
+        "{}",
+        sb.log()
+    );
+    assert!(sb.hold_end().unwrap().contains(r#""why":"expired""#));
+    assert!(wait_until(Duration::from_secs(20), || !process_alive(
+        holder
+    )));
+    assert!(!sb.hold_file().exists());
+    // a declared call after the time asks as usual
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("read the second one"),
+            s("item"),
+            s("get"),
+            s("second"),
+        ],
+        &envs,
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("ran without a window"));
+}
+
+#[test]
+fn a_denied_first_call_starts_no_pre_approval() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead-deny");
+    let file = sb.batch_file(AHEAD);
+    let out = sb.run(
+        &[s("--pre-approve"), file.as_os_str()],
+        &[
+            ("FAKE_FAIL_ARG", "first"),
+            (
+                "FAKE_FAIL_STDERR",
+                "[ERROR] 2026/12/06 10:00:00 authorization prompt dismissed, please try again",
+            ),
+        ],
+        b"",
+    );
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("the pre-approval did not start (denied)"),
+        "{err}"
+    );
+    assert!(!sb.hold_file().exists());
+    let log = sb.log();
+    assert!(
+        lines_with(&log, "end")[0].contains(r#""result":"denied""#),
+        "{log}"
+    );
+    assert!(
+        sb.hold_end()
+            .is_some_and(|l| l.contains(r#""why":"denied""#)),
+        "{log}"
+    );
+}
+
+#[test]
+fn pre_approvals_that_cannot_be_are_refused() {
+    let _g = serial();
+    let sb = Sandbox::new("ahead-bad");
+    let one = sb.batch_file(r#"{"reason":"r","calls":[{"args":["item","get","a"]}]}"#);
+    let out = sb.run(&[s("--pre-approve"), one.as_os_str()], &[], b"");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("needs two calls or more"));
+    let run = sb.batch_file(
+        r#"{"reason":"r","calls":[{"args":["item","get","a"]},{"args":["run","--","env"]}]}"#,
+    );
+    let out = sb.run(&[s("--pre-approve"), run.as_os_str()], &[], b"");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be approved ahead"));
+    assert_eq!(sb.calls(), 0);
+    assert_eq!(
+        refusal_whys(&sb.log()),
+        ["bad-pre-approval", "bad-pre-approval"]
+    );
+}
+
+#[test]
+fn run_pre_approve_then_a_pass_through_run() {
+    let _g = serial();
+    let sb = Sandbox::new("run-ahead");
+    let facts = serde_json::json!({
+        "time": "2026-12-06 10:00:00",
+        "caller": {"type": "claude", "pid": 4242, "session": "s", "detail": null},
+        "herdr": null,
+        "place": {"repo": "o/r", "branch": "main", "cwd": "~/src/r"},
+        "reason": "tidy up the test items",
+        "command": "op item get first",
+        "notes": []
+    });
+    let mut p = sb.payload("desktop", &[]);
+    p["mode"] = "pre-approve".into();
+    p["stdin"] = "null".into();
+    p["stderr"] = "scan".into();
+    p["facts"] = facts.clone();
+    p["who"] = "claude:4242:7:s".into();
+    p["calls"] = serde_json::json!([
+        {"args64": [b64("item"), b64("get"), b64("first")], "reason": "tidy up the test items", "command": "op item get first"},
+        {"args64": [b64("item"), b64("get"), b64("second")], "reason": "read the second one", "own": true, "command": "op item get second"}
+    ]);
+    p["hold"] = serde_json::json!({
+        "until": op_reason_core::time::epoch_now() + 60,
+        "logDir": sb.root.join("wsl-state"),
+        "caller": {"type": "claude", "claude_pid": 4242, "herdr": null, "cwd": "/src/r", "repo": null, "branch": null},
+        "session": "s"
+    });
+    let envs = [SIGNED_IN, ("FAKE_ECHO_ARGS", "1")];
+    let out = sb.run_payload(&p.to_string(), &envs, b"");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    let st = sb.status();
+    assert_eq!(st["hold"]["held"], true, "{st}");
+    assert_eq!(st["hold"]["n"], 1, "{st}");
+    assert_eq!(st["hold"]["of"], 2, "{st}");
+    assert_eq!(st["signout"], "held", "{st}");
+    assert!(sb.log().is_empty(), "the runner writes no records");
+    // a later call from the same caller and place, through --run
+    let mut d = sb.payload("desktop", &["item", "get", "second"]);
+    d["who"] = "claude:4242:7:s".into();
+    d["facts"] = facts;
+    d["stdin"] = "null".into();
+    let out = sb.run_payload(&d.to_string(), &envs, b"");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "out item get second\n"
+    );
+    let st = sb.status();
+    assert_eq!(st["hold"]["passed"], true, "{st}");
+    assert_eq!(st["window"], "skipped", "{st}");
+    assert_eq!(st["hold"]["held"], false, "every call used: {st}");
+    assert_eq!(st["hold"]["why"], "used-up", "{st}");
+    assert_eq!(st["signout"], "ok", "{st}");
+    let wsl_log =
+        fs::read_to_string(sb.root.join("wsl-state").join("log.jsonl")).unwrap_or_default();
+    assert!(
+        wsl_log.contains(r#""what":"end""#) && wsl_log.contains(r#""why":"used-up""#),
+        "the holder writes its end into the declaring side's log: {wsl_log}"
+    );
+    sb.end_holder();
+}

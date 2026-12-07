@@ -34,7 +34,7 @@ pub const EXIT_MISSING: i32 = 127;
 pub struct Payload {
     /// Contract version, [`CONTRACT_VERSION`].
     pub v: u32,
-    /// `desktop`, `help`, `service`, `notify` or `batch`.
+    /// `desktop`, `help`, `service`, `notify`, `batch` or `pre-approve`.
     pub mode: String,
     /// Windows path of `op.exe` (not used by `notify`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,9 +66,17 @@ pub struct Payload {
     /// What the window shows (desktop and batch mode; for a batch, the batch's reason and its first command).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<Facts>,
-    /// The calls of a batch, in the order they run (batch mode; design `2026-12-06-batch-approval-design.md` §3.4).
+    /// The calls of a batch, in the order they run (batch mode; design `2026-12-06-batch-approval-design.md` §3.4), or
+    /// of a pre-approval (mode `pre-approve`, §4).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<BatchCall>,
+    /// Who calls (design `2026-12-06-batch-approval-design.md` §4.3): from the WSL executable, for a desktop call (the
+    /// runner asks a holder whether it passes) and a pre-approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+    /// A pre-approval (mode `pre-approve`): its end and what the holder needs for the record of its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<PayloadHold>,
     /// What the toast tells (notify mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<Notify>,
@@ -88,6 +96,21 @@ fn default_stderr() -> String {
 }
 fn default_stdin() -> String {
     crate::stdin::INHERIT.to_string()
+}
+
+/// What the payload of a pre-approval adds (mode `pre-approve`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PayloadHold {
+    /// The end (UNIX seconds).
+    pub until: i64,
+    /// The WSL executable's state directory as a Windows path (`\\wsl.localhost\…`): the holder writes the record of the
+    /// end there.
+    #[serde(rename = "logDir")]
+    pub log_dir: String,
+    /// The caller and the session, for that record.
+    pub caller: crate::log::Caller,
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 /// One call of a batch in the payload.
@@ -362,6 +385,32 @@ pub struct Status {
     /// starts, and from a runner that does not know batches.
     #[serde(default)]
     pub calls: Option<Vec<CallStatus>>,
+    /// A call that ran in a holder (a pass), or the first call of a pre-approval: what the holder said.
+    #[serde(default)]
+    pub hold: Option<StatusHold>,
+}
+
+/// The status's `hold` (design `2026-12-06-batch-approval-design.md` §4).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatusHold {
+    /// The pre-approval's id and reason, and the call's place in it (from 1).
+    pub id: String,
+    pub n: usize,
+    pub of: usize,
+    #[serde(default)]
+    pub reason: String,
+    /// The call ran in the holder without a window (a pass).
+    #[serde(default)]
+    pub passed: bool,
+    /// The pre-approval goes on after this call (its end and the calls left); otherwise `why` says why it ended.
+    #[serde(default)]
+    pub held: bool,
+    #[serde(default)]
+    pub until: i64,
+    #[serde(default)]
+    pub left: usize,
+    #[serde(default)]
+    pub why: String,
 }
 
 /// What one call of a batch did (the status's `calls`).
@@ -610,6 +659,8 @@ mod tests {
                 }),
             }),
             calls: Vec::new(),
+            who: None,
+            hold: None,
             notify: None,
         };
         let json = payload_json(&p);

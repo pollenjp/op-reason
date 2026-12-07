@@ -96,7 +96,7 @@ enum Stop {
 }
 
 /// Reads the file of a batch: a regular file of at most [`batch::FILE_MAX`] bytes, as UTF-8.
-fn read_file(path: &Path) -> Result<String, Problem> {
+pub(crate) fn read_file(path: &Path) -> Result<String, Problem> {
     let meta = fs::metadata(path).map_err(|e| Problem::Unreadable(e.to_string()))?;
     if !meta.is_file() {
         return Err(Problem::Unreadable("not a file".into()));
@@ -109,7 +109,7 @@ fn read_file(path: &Path) -> Result<String, Problem> {
 }
 
 /// Reads the batch from stdin (`--batch -`), at most [`batch::FILE_MAX`] bytes.
-fn read_stdin() -> Result<String, Problem> {
+pub(crate) fn read_stdin() -> Result<String, Problem> {
     let mut bytes = Vec::new();
     std::io::stdin()
         .lock()
@@ -472,6 +472,8 @@ fn run_batch(shared: Arc<Mutex<Ctx>>, from_stdin: bool) -> i32 {
                 command: args::clip(&o.display, 300, "…"),
             })
             .collect(),
+        who: None,
+        hold: None,
         notify: None,
     };
     let payload_json = contract::payload_json(&payload);
@@ -647,6 +649,7 @@ fn write_records(
                 },
                 runner: Some("exe"),
                 fallback: None,
+                hold: None,
             }),
         );
     }

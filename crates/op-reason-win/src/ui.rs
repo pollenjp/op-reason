@@ -421,6 +421,128 @@ pub fn build_batch(
     t
 }
 
+/// The words of a pre-approval's windows (design `2026-12-06-batch-approval-design.md` §4.5): the first call's window,
+/// and the window that stays while the others may run.
+#[derive(Debug)]
+pub struct HoldWords {
+    /// The first call's window: `{0}` the end (`HH:MM:SS`).
+    pub ask_subtitle: &'static str,
+    pub ask_label: &'static str,
+    /// `{0}` the calls after the first ("2" or "2–N"), `{1}` the end.
+    pub ask_note: &'static str,
+    /// The window that stays.
+    pub title: &'static str,
+    /// `{0}` the calls left, `{1}` all of them, `{2}` the end.
+    pub subtitle: &'static str,
+    pub label: &'static str,
+    /// `{0}` the caller.
+    pub note: &'static str,
+    /// The countdown, `{0}` the seconds left.
+    pub countdown: &'static str,
+    /// After the countdown: `{0}` the calls left, `{1}` all of them.
+    pub status: &'static str,
+    pub end: &'static str,
+    /// The notification: `{0}` the end, `{1}` the calls left, `{2}` all of them.
+    pub toast: &'static str,
+}
+
+pub const HOLD_EN: HoldWords = HoldWords {
+    ask_subtitle: "op-reason · the first call now, the others without a window until {0}",
+    ask_label: "Calls approved ahead (the first runs now; the others each once, exactly as written)",
+    ask_note: "After you approve, calls {0} may run without this window until {1}: each once, exactly as listed, from this caller in this directory. Any other op call ends this",
+    title: "Calls approved ahead",
+    subtitle: "op-reason · {0} of {1} calls left, until {2}",
+    label: "Calls (each runs once, without a window)",
+    note: "Only {0}, from this directory, can run them. Any other op call, the time, or End now ends this and signs out",
+    countdown: "{0} s left",
+    status: "{0} of {1} left",
+    end: "End now",
+    toast: "Until {0}: {1} of {2} calls may run without a window",
+};
+
+pub const HOLD_JA: HoldWords = HoldWords {
+    ask_subtitle: "op-reason · 最初の 1 件を今、残りは {0} までウィンドウなしで",
+    ask_label: "前もって許す呼び出し (最初の 1 件を今打ち、残りはそれぞれ 1 回、書いたとおりに)",
+    ask_note: "許可すると、{0} 件目は {1} までこのウィンドウなしで打てます (それぞれ 1 回、並べたとおりの引数で、この呼び手がこのディレクトリから)。ほかの op を打つと終わります",
+    title: "前もって許した呼び出し",
+    subtitle: "op-reason · {1} 件中 残り {0} 件 ({2} まで)",
+    label: "呼び出し (それぞれ 1 回、ウィンドウなしで打ちます)",
+    note: "打てるのは {0} がこのディレクトリから打つときだけです。ほかの op・時間切れ・今すぐ終える、のどれかで終わり、sign out します",
+    countdown: "残り {0} 秒",
+    status: "{1} 件中 残り {0} 件",
+    end: "今すぐ終える",
+    toast: "{0} まで、{2} 件中 {1} 件をウィンドウなしで打てます",
+};
+
+pub fn hold_words(lang: Lang) -> &'static HoldWords {
+    match lang {
+        Lang::En => &HOLD_EN,
+        Lang::Ja => &HOLD_JA,
+    }
+}
+
+/// Which window of a pre-approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoldPhase {
+    /// The first call's window, while 1Password asks: the end (`HH:MM:SS`).
+    Ask { until: String },
+    /// The window that stays while the others may run: the end, and how many calls are left.
+    Held { until: String, left: usize },
+}
+
+/// The texts of a pre-approval's windows (design `2026-12-06-batch-approval-design.md` §4.5): those of a batch built
+/// from the pre-approval's facts, with its own subtitle and lines. The window that stays has a countdown, the button
+/// that ends it (an answer of Deny) and no band: 1Password is not expected to ask.
+pub fn build_hold(
+    f: &Facts,
+    steps: &[BatchStep],
+    states: &[StepState],
+    lang: Lang,
+    account: Option<&str>,
+    phase: &HoldPhase,
+) -> Texts {
+    let w = hold_words(lang);
+    let mut t = build_batch(f, steps, states, lang, account);
+    // the caller's label and the reason, made visible as in build
+    let f = &f.shown();
+    let of = steps.len();
+    match phase {
+        HoldPhase::Ask { until } => {
+            let rest = if of <= 2 {
+                "2".to_owned()
+            } else {
+                format!("2–{of}")
+            };
+            t.view.subtitle = fill(w.ask_subtitle, &[until]);
+            if let Some(st) = t.view.steps.as_mut() {
+                st.label = w.ask_label.to_owned();
+            }
+            t.view.notes.push(fill(w.ask_note, &[&rest, until]));
+        }
+        HoldPhase::Held { until, left } => {
+            let (left, all) = (left.to_string(), of.to_string());
+            let short = caller_short(Some(f), lang);
+            t.title = w.title.to_owned();
+            t.view.subtitle = fill(w.subtitle, &[&left, &all, until]);
+            if let Some(st) = t.view.steps.as_mut() {
+                st.label = w.label.to_owned();
+            }
+            t.view.notes = vec![fill(w.note, &[&short])];
+            t.view.countdown = Some(w.countdown.to_owned());
+            t.view.status = fill(w.status, &[&left, &all]);
+            t.view.band.title = String::new();
+            t.view.band.line = String::new();
+            t.buttons = vec![(Button::Deny, w.end.to_owned())];
+            t.toast = vec![
+                w.title.to_owned(),
+                fill(w.toast, &[until, &left, &all]),
+                format!("{short} · {}", clip_utf16(&f.reason, 80)),
+            ];
+        }
+    }
+    t
+}
+
 /// The launcher's `Get-Clip`: text longer than `n` UTF-16 units is cut (never inside a surrogate pair) and gets `…`.
 pub fn clip_utf16(s: &str, n: usize) -> String {
     let units: Vec<u16> = s.encode_utf16().collect();
@@ -1035,6 +1157,113 @@ mod tests {
             "{toast}"
         );
         assert!(!t.json().to_string().contains('\u{202E}'));
+    }
+
+    #[test]
+    fn a_pre_approval_shows_the_characters_that_hide_text() {
+        let mut f = facts();
+        f.notes.clear();
+        f.caller = FactsCaller {
+            kind: "human".into(),
+            ..FactsCaller::default()
+        };
+        f.herdr = Some(Herdr {
+            workspace: "w".into(),
+            label: "l\u{202E}ab".into(),
+            pane: "1".into(),
+        });
+        f.reason = "tidy \u{200B}up".into();
+        let held = build_hold(
+            &f,
+            &batch_steps(),
+            &[StepState::Done],
+            Lang::En,
+            None,
+            &HoldPhase::Held {
+                until: "10:45:00".into(),
+                left: 2,
+            },
+        );
+        assert!(
+            held.view.notes[0].contains("l<U+202E>ab"),
+            "{:?}",
+            held.view.notes
+        );
+        let toast = held.toast.last().unwrap();
+        assert!(
+            toast.contains("l<U+202E>ab") && toast.contains("tidy <U+200B>up"),
+            "{toast}"
+        );
+        assert!(!held.json().to_string().contains('\u{202E}'));
+    }
+
+    #[test]
+    fn a_pre_approval_asks_once_then_stays_with_a_button() {
+        let mut f = facts();
+        f.notes.clear();
+        f.reason = "tidy up the tokens".into();
+        let ask = build_hold(
+            &f,
+            &batch_steps(),
+            &[StepState::Running],
+            Lang::En,
+            None,
+            &HoldPhase::Ask {
+                until: "10:45:00".into(),
+            },
+        );
+        assert_eq!(
+            ask.view.subtitle,
+            "op-reason · the first call now, the others without a window until 10:45:00"
+        );
+        assert!(
+            ask.view.notes[0].starts_with("After you approve, calls 2–3 may run"),
+            "{:?}",
+            ask.view.notes
+        );
+        assert!(
+            ask.buttons.is_empty(),
+            "1Password's prompt answers the first call"
+        );
+        assert!(
+            !ask.view.band.title.is_empty(),
+            "the band says where the prompt comes"
+        );
+        let held = build_hold(
+            &f,
+            &batch_steps(),
+            &[StepState::Done, StepState::Waiting, StepState::Waiting],
+            Lang::Ja,
+            None,
+            &HoldPhase::Held {
+                until: "10:45:00".into(),
+                left: 2,
+            },
+        );
+        assert_eq!(held.title, "前もって許した呼び出し");
+        assert_eq!(
+            held.view.subtitle,
+            "op-reason · 3 件中 残り 2 件 (10:45:00 まで)"
+        );
+        assert_eq!(
+            held.buttons,
+            vec![(Button::Deny, "今すぐ終える".to_owned())]
+        );
+        assert_eq!(held.view.countdown.as_deref(), Some("残り {0} 秒"));
+        assert!(
+            held.view.band.title.is_empty(),
+            "no band: 1Password is not expected to ask"
+        );
+        assert!(
+            held.view.notes[0].starts_with("打てるのは Claude Code が"),
+            "{:?}",
+            held.view.notes
+        );
+        assert_eq!(held.toast[0], "前もって許した呼び出し");
+        assert_eq!(
+            held.view.steps.as_ref().unwrap().items[0].state,
+            StepState::Done
+        );
     }
 
     #[test]

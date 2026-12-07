@@ -119,6 +119,7 @@ fn result_label(lang: Lang, result: &str) -> String {
         (Lang::En, "launcher-failed") => "failed (launcher)",
         (Lang::En, "interrupted") => "interrupted",
         (Lang::En, "lock-timeout") => "lock wait timed out",
+        (Lang::En, "passed") => "passed",
         (Lang::Ja, "approved") => "許可",
         (Lang::Ja, "ok") => "成功",
         (Lang::Ja, "denied") => "拒否",
@@ -127,7 +128,36 @@ fn result_label(lang: Lang, result: &str) -> String {
         (Lang::Ja, "launcher-failed") => "失敗 (launcher)",
         (Lang::Ja, "interrupted") => "中断",
         (Lang::Ja, "lock-timeout") => "承認待ちが終わらない",
+        (Lang::Ja, "passed") => "通過",
         _ => return result.to_string(),
+    };
+    label.to_string()
+}
+
+/// Why a pre-approval ended (`pre-approval` with `what: end`).
+fn hold_why_label(lang: Lang, why: &str) -> String {
+    let label = match (lang, why) {
+        (Lang::En, "used-up") => "every call used",
+        (Lang::En, "expired") => "time over",
+        (Lang::En, "ended") => "ended",
+        (Lang::En, "other-caller") => "a call of another caller",
+        (Lang::En, "other-place") => "a call from another directory",
+        (Lang::En, "not-declared") => "a call not declared",
+        (Lang::En, "no-session") => "no session",
+        (Lang::En, "caller-gone") => "the caller left",
+        (Lang::En, "holder-gone") => "its process was gone",
+        (Lang::En, "error") => "error",
+        (Lang::Ja, "used-up") => "使い切った",
+        (Lang::Ja, "expired") => "時間切れ",
+        (Lang::Ja, "ended") => "終えた",
+        (Lang::Ja, "other-caller") => "ほかの呼び手の呼び出し",
+        (Lang::Ja, "other-place") => "ほかのディレクトリからの呼び出し",
+        (Lang::Ja, "not-declared") => "宣言に無い呼び出し",
+        (Lang::Ja, "no-session") => "session が無い",
+        (Lang::Ja, "caller-gone") => "呼び手が去った",
+        (Lang::Ja, "holder-gone") => "預かる process が無かった",
+        (Lang::Ja, "error") => "エラー",
+        _ => return why.to_string(),
     };
     label.to_string()
 }
@@ -212,6 +242,7 @@ fn why_label(lang: Lang, why: &str) -> String {
         (Lang::En, "interrupted") => "interrupted before the start",
         (Lang::En, "batch-stopped") => "not run: an earlier call failed",
         (Lang::En, "bad-batch") => "bad batch",
+        (Lang::En, "bad-pre-approval") => "bad pre-approval",
         (Lang::Ja, "no-reason") => "理由なし",
         (Lang::Ja, "lock-timeout") => "承認待ちが終わらない",
         (Lang::Ja, "no-op-exe") => "op.exe が無い",
@@ -223,6 +254,7 @@ fn why_label(lang: Lang, why: &str) -> String {
         (Lang::Ja, "interrupted") => "始める前に止められた",
         (Lang::Ja, "batch-stopped") => "打たず (前の呼び出しが失敗)",
         (Lang::Ja, "bad-batch") => "まとめた呼び出しの形が違う",
+        (Lang::Ja, "bad-pre-approval") => "前もって許す呼び出しの形が違う",
         _ => return why.to_string(),
     };
     label.to_string()
@@ -299,15 +331,22 @@ pub fn visible(text: &str) -> String {
     out
 }
 
-/// " (batch n/N)" for a call of a batch (design `2026-12-06-batch-approval-design.md` §3.5), else nothing.
+/// " (batch n/N)" for a call of a batch, " (pre-approved n/N)" for a call of a pre-approval (design
+/// `2026-12-06-batch-approval-design.md` §3.5, §4.5), else nothing.
 fn batch_suffix(lang: Lang, rec: &Value) -> String {
-    let b = &rec["batch"];
-    match (b["n"].as_u64(), b["of"].as_u64()) {
-        (Some(n), Some(of)) => match lang {
+    let place = |m: &Value| m["n"].as_u64().zip(m["of"].as_u64());
+    if let Some((n, of)) = place(&rec["batch"]) {
+        return match lang {
             Lang::En => format!(" (batch {n}/{of})"),
             Lang::Ja => format!(" (まとめて {n}/{of})"),
+        };
+    }
+    match place(&rec["end"]["hold"]).or_else(|| place(&rec["hold"])) {
+        Some((n, of)) => match lang {
+            Lang::En => format!(" (pre-approved {n}/{of})"),
+            Lang::Ja => format!(" (前もって {n}/{of})"),
         },
-        _ => String::new(),
+        None => String::new(),
     }
 }
 
@@ -503,6 +542,48 @@ fn row(lang: Lang, rec: &Value, today: &str, decisions: &HashMap<String, Value>)
                 cell(&clip(&changes, 200, "…")),
             ]
         }
+        "pre-approval" => {
+            let ja = lang == Lang::Ja;
+            let until = local_parts(rec["until"].as_i64().unwrap_or(0)).1;
+            if rec["what"] == "start" {
+                let n = rec["calls"].as_array().map_or(0, Vec::len);
+                [
+                    when,
+                    if ja {
+                        format!("前もって許した ({n} 件)")
+                    } else {
+                        format!("pre-approved ({n} calls)")
+                    },
+                    "-".into(),
+                    who(lang, rec),
+                    reason,
+                    if ja {
+                        format!("{until} まで")
+                    } else {
+                        format!("until {until}")
+                    },
+                ]
+            } else {
+                let why = hold_why_label(lang, &text(&rec["why"]));
+                let left = rec["left"].as_u64().unwrap_or(0);
+                [
+                    when,
+                    if ja {
+                        format!("前もって許したものが終わった ({why})")
+                    } else {
+                        format!("pre-approval ended ({why})")
+                    },
+                    "-".into(),
+                    "-".into(),
+                    "-".into(),
+                    if ja {
+                        format!("残り {left} 件")
+                    } else {
+                        format!("{left} left")
+                    },
+                ]
+            }
+        }
         "refused" => [
             when,
             format!(
@@ -645,7 +726,13 @@ pub fn run(
             matches!(
                 r["event"].as_str(),
                 Some(
-                    "start" | "refused" | "shared-approval" | "ssh-sign" | "ssh-relay" | "settings"
+                    "start"
+                        | "refused"
+                        | "shared-approval"
+                        | "ssh-sign"
+                        | "ssh-relay"
+                        | "settings"
+                        | "pre-approval"
                 )
             ) && r["epoch"].as_i64().unwrap_or(0) >= cutoff
         })
@@ -814,6 +901,43 @@ mod tests {
         let r = row(Lang::En, &bad, &today, &none);
         assert_eq!(r[1], "refused (bad batch)");
         assert_eq!(r[5], "op --batch calls.json");
+    }
+
+    #[test]
+    fn a_pre_approval_and_its_calls() {
+        let today = String::new();
+        let none = HashMap::new();
+        let pass: Value = serde_json::from_str(
+            r#"{"event":"start","epoch":0,"kind":"desktop","reason":"r","args":["item","delete","x"],"caller":{"type":"claude"},
+            "end":{"result":"passed","seconds":0,"window":"skipped","hold":{"id":"h","n":2,"of":3,"reason":"r"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            row(Lang::En, &pass, &today, &none)[1],
+            "passed (pre-approved 2/3)"
+        );
+        assert_eq!(
+            row(Lang::Ja, &pass, &today, &none)[1],
+            "通過 (前もって 2/3)"
+        );
+        let start: Value = serde_json::from_str(
+            r#"{"event":"pre-approval","what":"start","epoch":0,"until":300,"reason":"tidy up","caller":{"type":"claude"},"calls":[["item","get"],["item","delete"]]}"#,
+        )
+        .unwrap();
+        let r = row(Lang::En, &start, &today, &none);
+        assert_eq!(r[1], "pre-approved (2 calls)");
+        assert!(r[5].starts_with("until "), "{}", r[5]);
+        let end: Value = serde_json::from_str(
+            r#"{"event":"pre-approval","what":"end","epoch":10,"until":300,"why":"not-declared","left":1}"#,
+        )
+        .unwrap();
+        let r = row(Lang::En, &end, &today, &none);
+        assert_eq!(r[1], "pre-approval ended (a call not declared)");
+        assert_eq!(r[5], "1 left");
+        assert_eq!(
+            row(Lang::Ja, &end, &today, &none)[1],
+            "前もって許したものが終わった (宣言に無い呼び出し)"
+        );
     }
 
     #[test]

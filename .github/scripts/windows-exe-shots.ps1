@@ -14,7 +14,8 @@
 # account.json is put in place first), "and N more", and, without account.json, the line that says why there are no
 # links (docs/superpowers/specs/2026-11-17-refs-in-window-design.md). Timings are black-box: from starting the process until a visible window with the expected title
 # exists (FindWindow), and until the process exits. Two scenes run a batch of three calls in one window, the first one
-# running (docs/superpowers/specs/2026-12-06-batch-approval-design.md).
+# running, and two show a pre-approval: its first call's window and the window that stays
+# (docs/superpowers/specs/2026-12-06-batch-approval-design.md).
 #
 # With -FakeSsh (crates/op-reason-win/fake-ssh), the SSH relay (op-reason.exe --ssh-agent) too: its window for a call
 # from WSL (a copy of fake-ssh named wsl.exe stands for the interop host, OPREASON_SSH_CALL for op-reason-ssh's facts),
@@ -370,6 +371,28 @@ function Invoke-Scene($s, [string] $Name) {
   if ($other) { $other.Kill(); $other.WaitForExit() }
 }
 foreach ($s in $scenes) { Invoke-Scene $s $s.name }
+# A pre-approval (docs/superpowers/specs/2026-12-06-batch-approval-design.md §4): the first call's window while 1Password
+# would ask, then the window that stays while the other calls may run; then op-reason --pre-approve end. Not fatal: the
+# behaviour is tested in crates/op-reason-win/tests/exe.rs, these are its pictures.
+try {
+  $aheadTitle = & $u '\u524d\u3082\u3063\u3066\u8a31\u3057\u305f\u547c\u3073\u51fa\u3057'
+  $p = Start-Proc $Exe @('--pre-approve', $batchJa) (@{ FAKE_SLEEP_MS = '4000'; FAKE_WHOAMI_RC = '0'; OPREASON_HOLD_SECONDS = '120' } + $claudeEnv)
+  $h = Wait-Window $TitleJa
+  if ($h -eq [IntPtr]::Zero) { throw 'no window for the first call of the pre-approval' }
+  [Threading.Thread]::Sleep(800)
+  Save-Window $h (Join-Path $Out '15-exe-ahead-ask-ja.png')
+  $p.WaitForExit()
+  if ($p.ExitCode -ne 0) { throw "the pre-approval exited with $($p.ExitCode)" }
+  $h = Wait-Window $aheadTitle
+  if ($h -eq [IntPtr]::Zero) { throw 'no window that stays' }
+  [Threading.Thread]::Sleep(800)
+  Save-Window $h (Join-Path $Out '16-exe-ahead-held-ja.png')
+} catch {
+  Write-Host "::warning::the pre-approval's screenshots: $_"
+} finally {
+  $e = Start-Proc $Exe @('--pre-approve', 'end') @{}
+  $e.WaitForExit()
+}
 # the window of an op call with references in the light mode
 Set-AppTheme light
 foreach ($s in @($scenes | Where-Object { $_.name -eq '09-exe-refs-links-ja' })) { Invoke-Scene $s "$($s.name)-light" }

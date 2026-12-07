@@ -135,6 +135,11 @@ pub struct End<'a> {
     /// WSL calls: only when `auto` moved from `op-reason.exe` to the launcher.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<&'a Fallback>,
+    /// A call of a pre-approval (its first call, or a later one that ran in the holder): the pre-approval's id and
+    /// reason, and the call's place in it (design `2026-12-06-batch-approval-design.md` §4.5). In `end`, because a
+    /// later call learns it only from the holder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<&'a BatchMark>,
 }
 
 /// A `refused` record.
@@ -153,6 +158,38 @@ pub struct Refused<'a> {
     /// A call of a batch that did not run (design `2026-12-06-batch-approval-design.md` §3.5).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch: Option<&'a BatchMark>,
+}
+
+/// A `pre-approval` record (design `2026-12-06-batch-approval-design.md` §4.5): `what` is `start` (the calls, the
+/// caller and the end) or `end` (why it ended and how many calls were left).
+#[derive(Debug, Clone, Serialize)]
+pub struct PreApproval<'a> {
+    pub v: u32,
+    /// The pre-approval's id (that of its first call's batch mark).
+    pub id: &'a str,
+    pub event: &'static str,
+    pub time: &'a str,
+    pub epoch: i64,
+    pub what: &'a str,
+    pub session: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller: Option<&'a Caller>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'a str>,
+    /// `start`: each call's masked arguments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls: Option<&'a [Vec<String>]>,
+    /// The end (UNIX seconds).
+    pub until: i64,
+    /// `end`: why (`used-up`, `expired`, `ended`, `other-caller`, `other-place`, `not-declared`, `no-session`,
+    /// `caller-gone`, `holder-gone`, `error`) and the calls left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<usize>,
+    /// `end`: the sign-out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signout: Option<&'a str>,
 }
 
 /// A `shared-approval` record.
@@ -377,6 +414,7 @@ mod tests {
             },
             runner: None,
             fallback: None,
+            hold: None,
         });
         assert_eq!(
             e,
@@ -406,6 +444,7 @@ mod tests {
             },
             runner: Some("launcher"),
             fallback: Some(&fell),
+            hold: None,
         });
         assert!(
             e.ends_with(r#""watch":{"start":null,"end":null},"runner":"launcher","fallback":{"why":"no-status","exit":1}}"#),
@@ -478,6 +517,45 @@ mod tests {
             stopped.ends_with(r#""batch":{"id":"b","n":2,"of":3,"reason":"片付ける"}}"#),
             "{stopped}"
         );
+        let calls = vec![vec!["item".to_string(), "get".to_string()]];
+        let pre = line(&PreApproval {
+            v: 1,
+            id: "h",
+            event: "pre-approval",
+            time: "t",
+            epoch: 9,
+            what: "start",
+            session: None,
+            caller: Some(&c),
+            reason: Some("片付ける"),
+            calls: Some(&calls),
+            until: 309,
+            why: None,
+            left: None,
+            signout: None,
+        });
+        assert!(
+            pre.contains(r#""what":"start""#)
+                && pre.ends_with(r#""reason":"片付ける","calls":[["item","get"]],"until":309}"#),
+            "{pre}"
+        );
+        let end = line(&PreApproval {
+            v: 1,
+            id: "h",
+            event: "pre-approval",
+            time: "t",
+            epoch: 10,
+            what: "end",
+            session: None,
+            caller: None,
+            reason: None,
+            calls: None,
+            until: 309,
+            why: Some("expired"),
+            left: Some(1),
+            signout: Some("ok"),
+        });
+        assert!(end.ends_with(r#""what":"end","session":null,"until":309,"why":"expired","left":1,"signout":"ok"}"#), "{end}");
         let sh = line(&Shared {
             v: 1,
             id: "i",

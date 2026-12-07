@@ -16,7 +16,8 @@ op-reason は、WSL と Windows で使う [1Password CLI](https://developer.1pas
 
 AI のコーディングエージェント (Claude Code など) に `op` を打たせるために作りました。承認する前に何のための依頼かが分かり、
 1 回の承認が後の依頼に届かず、後からすべての呼び出しを見返せます。次に打つ呼び出しが決まっているエージェントは、それらを
-並べて 1 回で承認を求められます ([まとめて承認する](#まとめて承認する))。
+並べて 1 回で承認を求められます ([まとめて承認する](#まとめて承認する))。前の出力を見て次を決めるときは、前もって許して
+1 件ずつ後から打てます ([前もって許す](#前もって許す))。
 
 op-reason は 1Password の SSH agent の前にも立てます。SSH の鍵を使うたびに、誰が何のために使うかが分かります:
 [SSH の鍵: 中継](#ssh-の鍵-中継)。
@@ -224,6 +225,7 @@ op-reason のウィンドウ・トースト・通知 (と `op-reason --log`) は
 | `op-reason --settings …` | op-reason の設定: `list`・`get`・`set`・`check`・SSH の中継。後ろに何も無ければ設定ウィンドウ ([設定](#設定)) |
 | `op-reason --hook claude\|codex\|agy` | SSH の呼び出しごとに理由を渡す、Claude Code・Codex CLI・Antigravity CLI の hook ([コーディングエージェント: SSH の呼び出しごとの理由](#コーディングエージェント-ssh-の呼び出しごとの理由)) |
 | `op-reason --batch <ファイル>` | 10 件までの op を 1 回の承認で打つ ([まとめて承認する](#まとめて承認する)) |
+| `op-reason --pre-approve <ファイル>`・`op-reason --pre-approve end` | 最初の 1 件をすぐ打ち、残りを数分だけ前もって許す。今すぐ終える ([前もって許す](#前もって許す)) |
 
 ### 記録
 
@@ -308,6 +310,47 @@ op-reason --batch calls.json        # 標準入力から渡すなら: op-reason 
 
 設計: [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md) (英語)。
 
+### 前もって許す
+
+次の呼び出しが前の出力で決まるとき (項目を読んでから、それかほかの項目を消す、など) は、まとめた呼び出しにできません。
+代わりに前もって許します。最初の 1 件はすぐ打ち、残りは数分のあいだ、ふつうの `op` の呼び出しとして、ウィンドウも承認の
+画面も無しに打てます。
+
+```sh
+op-reason --pre-approve ahead.json
+```
+
+```json
+{
+  "reason": "2 つある deploy の token のどちらが古いかを確かめて消す",
+  "minutes": 5,
+  "calls": [
+    {"args": ["item", "get", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private", "--fields", "notesPlain"]},
+    {"args": ["item", "delete", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private"], "reason": "1 つ目を消す"},
+    {"args": ["item", "delete", "h4b2d7nq3x5mzr8wt6ycpk9eau", "--vault", "Private"], "reason": "2 つ目を消す"}
+  ]
+}
+```
+
+- 最初の 1 件はすぐに打ち、すべての呼び出しと残りを打てる時刻を並べたウィンドウを出します。1Password の確認はその 1 回です。
+  その後は `op --reason "1 つ目を消す" item delete kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private` が、ファイルに書いたとおりの
+  引数で、同じ呼び手 (同じ Claude Code の会話、または同じ shell) が同じディレクトリから、時刻の前に打てば、ウィンドウなしで
+  1 回だけ通ります。そう通ったことは標準エラーの 1 行で分かります。
+- op-reason の process (holder: `op-reason.exe --hold`) が承認を預かり、前もって許した呼び出しの `op.exe` をすべて起こすので、
+  承認はほかへ届きません。ほかの program は、holder の下に process を起こすことも、holder に書き込むこともできません。その間、
+  画面の右上のウィンドウが残りの呼び出しと残り時間を出し、**今すぐ終える** を置きます。
+- すべて打ったとき・時間切れ (`minutes`: 1〜10、既定 5)・**今すぐ終える** か `op-reason --pre-approve end`・最初の呼び出しが
+  拒否されたとき、そして **ほかの** desktop の op の呼び出しが来たとき (誰からでも。その呼び出しはふつうどおりウィンドウを出して
+  確認します) に終わり、holder が sign out します。
+- 前もって許せるのは `read`・`item`・`document`・`vault`・`user`・`group`・`account`・`whoami` だけで、どれも同じ `--account`
+  (か無し) にします。後から打つ呼び出しには標準入力を渡しません。標準入力から読む呼び出し (item の雛形・document) に中身を
+  渡すと通らず、ふつうどおり確認します。最初の 1 件は 1Password が承認する呼び出しにしてください。
+- 記録: 最初の呼び出しと後から打った呼び出しは `op-reason-log` で「(前もって n/N)」の印が付き、後から打ったものは「通過」と出ます。
+  前もって許したものの始まりと終わり (終わったわけ・残りの件数) も、それぞれ 1 行の記録になります。
+- 止められないもの: 同じアカウントの program は、呼び手になりすまして、宣言した呼び出しを先に打てます。得られるのは、
+  エージェントに読ませると許したものです。管理者として動く program や、debugger のようにあなたの process の thread を
+  乗っ取れる program は、承認そのものを使えます。考え方は設計に書いています。
+
 ### AI エージェント
 
 op-reason を初めて使うエージェントは、最初に `op-reason --skill` を打ってください。理由をつけた `op` の呼び方と、
@@ -330,7 +373,7 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 
 | コード | 意味 |
 | --- | --- |
-| `op` の終了コード | 呼び出しが走った (まとめた呼び出しでは、失敗した呼び出しのコード。すべて打てたら 0) |
+| `op` の終了コード | 呼び出しが走った (まとめた呼び出しでは、失敗した呼び出しのコード。すべて打てたら 0。前もって許すときは最初の呼び出しのもの) |
 | 2 | 理由が無い・理由が空・引数が Windows に渡せないほど長い・wrapper の option の誤り |
 | 75 | ほかの呼び出し (WSL か Windows) の承認待ちが終わらない (lock を待つ上限を超えた) |
 | 127 | `op.exe`・`op-reason.exe` (とその回避経路)・`launcher.ps1`・`powershell.exe`・`wslpath` が見つからない・起こせない、または `wslpath -w` がパスを変換できない |

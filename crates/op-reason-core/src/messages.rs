@@ -2,6 +2,7 @@
 //! `op-reason.exe`'s copy of its table).
 
 use crate::batch::{MAX_CALLS, Problem, Ran};
+use crate::hold;
 use crate::lang::Lang;
 
 /// The prefix of every stderr line.
@@ -45,6 +46,8 @@ Wrapper options (first argument only)
   op-reason --batch <file>               up to 10 op calls with one approval: they run
                                          in order and stop at the first that fails
                                          (the file's format: op-reason --skill)
+  op-reason --pre-approve <file> | end   run the first call now and allow the others
+                                         for a few minutes (each once, as written)
 
 AI agents: run `op-reason --skill` once to learn how to call op here.
 
@@ -84,6 +87,8 @@ wrapper の option (最初の引数のときだけ)
                                          hook: SSH の呼び出しごとに理由を渡す (README)
   op-reason --batch <ファイル>           10 件までの op を 1 回の承認で順に打つ
                                          (失敗したらそこで止める。書き方は op-reason --skill)
+  op-reason --pre-approve <ファイル>|end 最初の 1 件をすぐ打ち、残りを数分だけ前もって許す
+                                         (それぞれ 1 回、書いたとおりの引数で)
 
 AI エージェントは、最初に `op-reason --skill` を打って呼び方を読んでください。
 
@@ -464,6 +469,9 @@ pub fn batch_problem(lang: Lang, file: &str, problem: &Problem) -> Vec<String> {
         (Lang::En, Problem::InjectStdin(n)) => format!(
             "Call {n} is op inject without -i: a batch gives op no stdin, so give the template with -i <file>."
         ),
+        (Lang::En, Problem::Minutes) => {
+            "\"minutes\" belongs to op-reason --pre-approve; a batch runs at once.".into()
+        }
         (Lang::Ja, Problem::Unreadable(e)) => {
             format!("まとめる呼び出しのファイル {file} を読めません: {e}")
         }
@@ -494,6 +502,9 @@ pub fn batch_problem(lang: Lang, file: &str, problem: &Problem) -> Vec<String> {
         (Lang::Ja, Problem::InjectStdin(n)) => format!(
             "{n} 件目が -i の無い op inject です: まとめた呼び出しは op に標準入力を渡さないので、雛形は -i <ファイル> で渡してください。"
         ),
+        (Lang::Ja, Problem::Minutes) => {
+            "\"minutes\" は op-reason --pre-approve のものです。まとめた呼び出しはすぐに打ちます。".into()
+        }
     };
     let hint = match lang {
         Lang::En => "AI agents: run `op-reason --skill` for the format of a batch.",
@@ -543,6 +554,134 @@ pub fn batch_ran(lang: Lang, ran: Ran) -> String {
         (Lang::Ja, Ran::Interrupted { n, of }) => {
             format!("{of} 件中 {n} 件目で止められました。その後の呼び出しは打っていません。")
         }
+    }
+}
+
+/// `--pre-approve` without exactly one file (or `end`) after it.
+pub fn pre_approve_usage(lang: Lang) -> String {
+    match lang {
+        Lang::En => "--pre-approve takes one file (or - for stdin), or end: op-reason --pre-approve <file> | end. AI agents: run `op-reason --skill` for its format.".into(),
+        Lang::Ja => "--pre-approve にはファイルを 1 つ (標準入力なら -) か end を渡します: op-reason --pre-approve <ファイル> | end。書き方は `op-reason --skill` にあります。".into(),
+    }
+}
+
+/// Why a pre-approval's file is refused, and where its format is described.
+pub fn hold_problem(lang: Lang, file: &str, problem: &hold::Problem) -> Vec<String> {
+    let max = hold::MAX_MINUTES;
+    let line = match (lang, problem) {
+        (_, hold::Problem::Batch(p)) => return batch_problem(lang, file, p),
+        (Lang::En, hold::Problem::OneCall) => "A pre-approval needs two calls or more (the first runs now); for one call, run it as usual.".to_string(),
+        (Lang::En, hold::Problem::Minutes(m)) => format!("\"minutes\" must be a whole number from 1 to {max} (got {m})."),
+        (Lang::En, hold::Problem::Command(n, c)) => format!(
+            "Call {n} runs op {c}, which cannot be approved ahead: only read, item, document, vault, user, group, account and whoami can. Run it on its own, or in a batch (op-reason --batch)."
+        ),
+        (Lang::En, hold::Problem::Accounts) => "The calls use different accounts (--account): another account would bring 1Password's prompt without op-reason's window. Give every call the same --account, or none.".to_string(),
+        (Lang::Ja, hold::Problem::OneCall) => "前もって許すには呼び出しが 2 件以上要ります (最初の 1 件はすぐ打ちます)。1 件ならふつうに打ってください。".to_string(),
+        (Lang::Ja, hold::Problem::Minutes(m)) => format!("\"minutes\" は 1〜{max} の整数で書いてください (書かれていたもの: {m})。"),
+        (Lang::Ja, hold::Problem::Command(n, c)) => format!(
+            "{n} 件目は op {c} で、前もって許せません。許せるのは read・item・document・vault・user・group・account・whoami だけです。それだけで打つか、まとめた呼び出し (op-reason --batch) で打ってください。"
+        ),
+        (Lang::Ja, hold::Problem::Accounts) => "呼び出しごとにアカウント (--account) が違います。別のアカウントには op-reason のウィンドウの無い 1Password の承認の画面が出てしまいます。どの呼び出しにも同じ --account を付けるか、どれにも付けないでください。".to_string(),
+    };
+    let hint = match lang {
+        Lang::En => "AI agents: run `op-reason --skill` for the format of a pre-approval.",
+        Lang::Ja => "AI エージェントは `op-reason --skill` で書き方を読んでください。",
+    };
+    vec![line, hint.into()]
+}
+
+/// A pre-approval with a service account or Connect token in the environment.
+pub fn hold_service(lang: Lang) -> String {
+    match lang {
+        Lang::En => "Calls approved ahead are for the 1Password app's approval: with OP_SERVICE_ACCOUNT_TOKEN or a Connect token set, run the calls one by one.".into(),
+        Lang::Ja => "前もって許す呼び出しは 1Password のアプリの承認のためのものです。OP_SERVICE_ACCOUNT_TOKEN か Connect の token があるときは、1 件ずつ打ってください。".into(),
+    }
+}
+
+/// A pre-approval from WSL without `op-reason.exe` (the launcher runs one call at a time).
+pub fn hold_no_exe(lang: Lang) -> String {
+    match lang {
+        Lang::En => "Calls approved ahead need op-reason.exe: the PowerShell launcher (launcher.ps1) runs one call at a time. Run the calls one by one, or let op-reason.exe run (OPREASON_RUNNER).".into(),
+        Lang::Ja => "前もって許す呼び出しには op-reason.exe が要ります。PowerShell の launcher (launcher.ps1) は 1 件ずつしか打てません。1 件ずつ打つか、op-reason.exe を使えるようにしてください (OPREASON_RUNNER)。".into(),
+    }
+}
+
+/// After the first call of a pre-approval: the others may run until `until` (`HH:MM:SS`).
+pub fn held(lang: Lang, of: usize, until: &str) -> String {
+    let rest = if of == 2 {
+        "2".to_string()
+    } else {
+        format!("2–{of}")
+    };
+    match lang {
+        Lang::En => format!(
+            "calls {rest} of the pre-approval may run until {until} without a window: each once, exactly as written, from this caller in this directory. Any other op call ends it; op-reason --pre-approve end ends it now."
+        ),
+        Lang::Ja => format!(
+            "前もって許した呼び出しの {rest} 件目は、{until} までウィンドウなしで打てます (それぞれ 1 回、書いたとおりの引数で、この呼び手がこのディレクトリから)。ほかの op を打つと終わります。今終えるなら op-reason --pre-approve end。"
+        ),
+    }
+}
+
+/// The first call ran, but the pre-approval did not start (`why`: denied, timeout, no session, …).
+pub fn not_held(lang: Lang, why: &str) -> String {
+    match lang {
+        Lang::En => format!(
+            "the pre-approval did not start ({why}): the other calls show the window and ask as usual."
+        ),
+        Lang::Ja => format!(
+            "前もって許すのは始まりませんでした ({why})。残りの呼び出しはふつうどおりウィンドウを出して確認します。"
+        ),
+    }
+}
+
+/// A call that ran in the holder, without a window.
+pub fn passed(lang: Lang, n: usize, of: usize, until: &str) -> String {
+    match lang {
+        Lang::En => {
+            format!("ran without a window: call {n} of {of} of the pre-approval (until {until}).")
+        }
+        Lang::Ja => format!(
+            "ウィンドウなしで打ちました: 前もって許した {of} 件中 {n} 件目 ({until} まで)。"
+        ),
+    }
+}
+
+/// The pre-approval could not start: the holder could not be started or reached, or its window could not be shown.
+pub fn hold_cannot_start(lang: Lang, error: &str) -> String {
+    match lang {
+        Lang::En => format!("the pre-approval cannot start ({error}); nothing was run."),
+        Lang::Ja => format!("前もって許すのを始められません ({error})。何も打っていません。"),
+    }
+}
+
+/// `--pre-approve end`: the holder ended it, but its sign-out did not succeed (`detail`).
+pub fn hold_end_unsigned(lang: Lang, detail: &str) -> String {
+    match lang {
+        Lang::En => format!(
+            "ended the pre-approval, but did not sign out ({detail}): the next op call signs out what it left."
+        ),
+        Lang::Ja => format!(
+            "前もって許したものを終えましたが、sign out できていません ({detail})。次の op の呼び出しが残ったものを sign out します。"
+        ),
+    }
+}
+
+/// `--pre-approve end`: the holder of the running pre-approval could not be reached or did not end it.
+pub fn hold_unreachable(lang: Lang, error: &str) -> String {
+    match lang {
+        Lang::En => format!("cannot end the pre-approval ({error})."),
+        Lang::Ja => format!("前もって許したものを終えられません ({error})。"),
+    }
+}
+
+/// `--pre-approve end`: whether one was running.
+pub fn hold_end(lang: Lang, ended: bool) -> String {
+    match (lang, ended) {
+        (Lang::En, true) => "ended the pre-approval and signed out.".into(),
+        (Lang::En, false) => "no pre-approval runs.".into(),
+        (Lang::Ja, true) => "前もって許したものを終え、sign out しました。".into(),
+        (Lang::Ja, false) => "前もって許したものはありません。".into(),
     }
 }
 

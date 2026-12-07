@@ -54,6 +54,9 @@ fn call_table() {
             Plan::Hook(_) => "hook",
             Plan::Batch(Some(_)) => "batch",
             Plan::Batch(None) => "error",
+            Plan::PreApprove(args::PreApprove::File(_)) => "pre-approve",
+            Plan::PreApprove(args::PreApprove::End) => "pre-approve-end",
+            Plan::PreApprove(args::PreApprove::Usage) => "error",
             Plan::Refuse(_) => "refuse",
             Plan::Run { .. } => "run",
         };
@@ -71,7 +74,9 @@ fn call_table() {
         if let Some(exit) = expect.get("exit") {
             let code = match &plan {
                 Plan::Refuse(_) => args::EXIT_NO_REASON,
-                Plan::UsageError(_) | Plan::Batch(None) => 2,
+                Plan::UsageError(_)
+                | Plan::Batch(None)
+                | Plan::PreApprove(args::PreApprove::Usage) => 2,
                 _ => 0,
             };
             assert_eq!(i64::from(code), exit.as_i64().unwrap(), "{name}: exit");

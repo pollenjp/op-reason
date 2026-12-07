@@ -118,6 +118,13 @@ pub fn run() -> i32 {
     {
         return super::relay::run(&rest[1..]);
     }
+    // The holder of a pre-approval, started by the call that declared it (design 2026-12-06-batch-approval-design.md §4)
+    if rest
+        .first()
+        .is_some_and(|a| a == op_reason_core::hold::HOLD_ARG)
+    {
+        return super::hold::holder();
+    }
     // The runner face: the WSL binary starts `op-reason.exe --run` with the call in OPREASON_PAYLOAD
     if rest.first().is_some_and(|a| a == contract::RUN_ARG) {
         if rest.len() > 1 {
@@ -168,6 +175,12 @@ pub fn run() -> i32 {
         Plan::Settings(rest) => return super::settings::run(&rest, lang),
         Plan::Hook(rest) => return hook(&rest, lang),
         Plan::Batch(file) => return super::batch::entry(lang, file),
+        Plan::PreApprove(args::PreApprove::Usage) => {
+            say(&[messages::pre_approve_usage(lang)]);
+            return contract::EXIT_USAGE;
+        }
+        Plan::PreApprove(args::PreApprove::End) => return super::hold::end(lang),
+        Plan::PreApprove(args::PreApprove::File(file)) => return super::hold::entry(lang, file),
         Plan::Refuse(refusal) => {
             let line = match refusal {
                 Refusal::EmptyReason => messages::empty_reason(lang),
@@ -375,6 +388,11 @@ struct EndKey {
 
 /// The `end` line, timed now.
 fn end_line(key: &EndKey, o: &Outcome) -> String {
+    end_line_with(key, o, None)
+}
+
+/// The `end` line, with the mark of a call that ran in the holder of a pre-approval.
+fn end_line_with(key: &EndKey, o: &Outcome, hold: Option<&log::BatchMark>) -> String {
     let now = time::now();
     log::line(&log::End {
         v: 1,
@@ -396,6 +414,7 @@ fn end_line(key: &EndKey, o: &Outcome) -> String {
         },
         runner: None,
         fallback: None,
+        hold,
     })
 }
 
@@ -539,6 +558,61 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         }));
     }
 
+    // A call that a pre-approval allowed runs in its holder, without a window (design 2026-12-06-batch-approval-design.md
+    // §4.2); any other desktop call ends the pre-approval before it runs
+    if mode == Mode::Desktop && held.is_some() {
+        let stdin = super::hold::has_stdin(&op_text, !matches!(input, opexe::Input::Null));
+        match super::hold::try_pass(
+            &op,
+            &parsed.op_args,
+            &super::hold::who_here(),
+            &ctx.place.cwd,
+            &ctx.reason,
+            &ctx.display,
+            stdin,
+        ) {
+            super::hold::Pass::Ran(ran) => {
+                let (ended, answer) = *ran;
+                let mark = log::BatchMark {
+                    id: answer.id.clone(),
+                    n: answer.n,
+                    of: answer.of,
+                    reason: args::clip(&answer.reason, 500, "…"),
+                };
+                if ended.why != super::hold::INTERRUPTED {
+                    say(&[messages::passed(
+                        lang,
+                        answer.n,
+                        answer.of,
+                        &time::at(ended.until).hms,
+                    )]);
+                }
+                let o = Outcome {
+                    result: super::hold::pass_result(&ended, false).to_owned(),
+                    exit: ended.exit,
+                    window: Some("skipped".to_owned()),
+                    toast: Some("skipped".to_owned()),
+                    others: Some(0),
+                    signout: Some(if ended.held {
+                        "held".to_owned()
+                    } else {
+                        ended.signout.clone()
+                    }),
+                    started: true,
+                    ..Outcome::default()
+                };
+                console::without_close_hook(|| {
+                    ctx.append(end_line_with(&key, &o, Some(&mark)));
+                    if let Some(dir) = &ctx.state_dir {
+                        holder::remove(dir);
+                    }
+                });
+                drop(held);
+                return ended.exit;
+            }
+            super::hold::Pass::Over | super::hold::Pass::None => {}
+        }
+    }
     let facts = Facts {
         time: start.ymd_hms.clone(),
         caller: ctx.facts_caller.clone(),

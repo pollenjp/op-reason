@@ -2,11 +2,12 @@
 //! opening an item in the 1Password app ([`shell`]), the screen the windows open on ([`screen`]), Windows' app mode and
 //! the windows' frame ([`theme`]), the relay's toasts ([`pass_window`]), the full text of a command the relay's window
 //! cuts ([`whole`]), and the flows that tie them together (the entry face in [`app`], the runner face in [`run`], a batch
-//! of calls in [`batch`], the SSH relay in [`relay`]).
+//! of calls in [`batch`], calls approved ahead in [`hold`], the SSH relay in [`relay`]).
 
 pub mod app;
 pub mod batch;
 pub mod console;
+pub mod hold;
 pub mod holder;
 pub mod job;
 pub mod mutex;

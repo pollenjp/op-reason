@@ -33,7 +33,7 @@ use windows::core::{HSTRING, PWSTR};
 const BUFFER: u32 = 64 * 1024;
 
 /// The current user's SID as text (`S-1-5-21-…`).
-fn user_sid() -> io::Result<String> {
+pub(crate) fn user_sid() -> io::Result<String> {
     // SAFETY: the token handle is closed below; the buffer outlives GetTokenInformation and the SID string is freed with
     // LocalFree after it is copied.
     unsafe {
@@ -60,12 +60,17 @@ fn user_sid() -> io::Result<String> {
     }
 }
 
-/// The security descriptor of the relay's pipe: full access for the current user, nobody else (`D:P(A;;GA;;;<SID>)`).
-struct Security(PSECURITY_DESCRIPTOR);
+/// A security descriptor made from SDDL: the relay's pipe (full access for the current user, nobody else:
+/// `D:P(A;;GA;;;<SID>)`), the process of a pre-approval's holder.
+pub(crate) struct Security(pub(crate) PSECURITY_DESCRIPTOR);
 
 impl Security {
     fn for_user() -> io::Result<Security> {
-        let sddl = HSTRING::from(format!("D:P(A;;GA;;;{})", user_sid()?));
+        Security::from_sddl(&format!("D:P(A;;GA;;;{})", user_sid()?))
+    }
+
+    pub(crate) fn from_sddl(text: &str) -> io::Result<Security> {
+        let sddl = HSTRING::from(text);
         let mut sd = PSECURITY_DESCRIPTOR::default();
         // SAFETY: a valid SDDL string; the descriptor is freed in Drop.
         unsafe {

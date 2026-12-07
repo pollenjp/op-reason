@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 
 use op_reason_core::base64;
-use op_reason_core::contract::{CONTRACT_VERSION, CallStatus, Payload};
+use op_reason_core::contract::{CONTRACT_VERSION, CallStatus, Payload, StatusHold};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -41,11 +41,25 @@ pub fn parse(raw: &str) -> Result<Payload, String> {
     }
     let p: Payload =
         serde_json::from_value(v).map_err(|e| format!("the payload cannot be read: {e}"))?;
-    if !["desktop", "help", "service", "notify", "batch"].contains(&p.mode.as_str()) {
+    if ![
+        "desktop",
+        "help",
+        "service",
+        "notify",
+        "batch",
+        "pre-approve",
+    ]
+    .contains(&p.mode.as_str())
+    {
         return Err(format!("unknown mode: {}", p.mode));
     }
     if p.mode == "batch" && p.calls.is_empty() {
         return Err("a batch without calls".to_owned());
+    }
+    if p.mode == "pre-approve"
+        && (p.calls.len() < 2 || p.hold.is_none() || p.who.is_none() || p.facts.is_none())
+    {
+        return Err("a pre-approval needs its calls, who calls, its facts and its end".to_owned());
     }
     Ok(p)
 }
@@ -106,6 +120,9 @@ pub struct Status {
     /// A batch: what each call did so far, in order (design `2026-12-06-batch-approval-design.md` §3.4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calls: Option<Vec<CallStatus>>,
+    /// A call that ran in the holder of a pre-approval, or its first call (§4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<StatusHold>,
 }
 
 impl Default for Status {
@@ -126,6 +143,7 @@ impl Default for Status {
             ui: None,
             chosen_lang: None,
             calls: None,
+            hold: None,
         }
     }
 }
