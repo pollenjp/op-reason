@@ -23,17 +23,18 @@ see [SSH keys: the relay](#ssh-keys-the-relay).
 
 ## Why a wrapper
 
-- **One approval leaks to later calls.** The 1Password desktop app binds a CLI approval to the process that started
-  `op.exe`. From WSL every `op.exe` is a child of the same `wslhost` that all terminals share, so a single approval
-  reaches later calls and other terminals. For every call op-reason starts a fresh `op-reason.exe` on Windows, which
-  starts `op.exe` and signs out at the end. Called from Windows, `op-reason.exe` is itself the fresh process of the
-  call.
+- **One approval leaks to later calls.** The 1Password desktop app binds a CLI approval to the Windows parent process
+  that started `op.exe`. Inside a WSL session, later calls, subshells and AI agents all start `op.exe` under the same
+  `wsl.exe` (or `wslhost.exe`), and panes that share that parent (such as under `tmux` or `systemd`) inherit it too, so
+  a single approval reaches later calls without another prompt (separate WSL terminals have their own `wsl.exe` and do
+  not share it). For every call op-reason starts a fresh `op-reason.exe` on Windows, which starts `op.exe` and signs out
+  at the end. Called from Windows, `op-reason.exe` is itself the fresh process of the call.
 - **The prompt does not say who asks.** 1Password's prompt names only the terminal ("WindowsTerminal", or "wslhost"
   from WSL), whatever process asked. op-reason's window shows the caller (a person or Claude Code with its process id),
   the repository, branch and directory, the reason and the command.
 - **Nothing records what agents did.** op-reason logs every call, refusal and finding as JSON Lines.
 
-![Animation of two screens side by side. Left, op alone from WSL: terminal 1 calls op and you approve the 1Password prompt in the middle of the screen once; when terminal 2 calls op, the value comes out with no prompt at all. Right, op-reason: every call opens op-reason's window at the top right with the caller and the reason, along with the prompt, so terminal 2 is asked again and you see who asks and why.](docs/images/readme-2-approval-leak.en.svg)
+![Animation of two screens side by side. Left, op alone in one WSL session: the first op call opens the 1Password prompt in the middle of the screen and you approve it once; when a later call runs in the same WSL session, the value comes out with no prompt at all. Right, op-reason: every call opens op-reason's window at the top right with the caller and the reason, along with the prompt, so the next call in the same session is asked again and you see who asks and why.](docs/images/readme-2-approval-leak.en.svg)
 
 ## How it works
 
@@ -617,8 +618,9 @@ of their own and are recorded with `from: tray`.
   `op.exe` and its prompt end with it (a Job Object); how a stop from WSL reaches `op-reason.exe` is still to be
   checked by hand ([docs/manual-verification.md](docs/manual-verification.md)).
 - **Shared approvals.** Before and after each call op-reason runs `op.exe whoami` directly from WSL. If that succeeds,
-  an approval usable from every terminal exists (someone approved a prompt without the window, or a tool ran `op.exe`
-  directly); op-reason signs it out, logs it and shows a notification.
+  an approval reusable by later calls in the same WSL session — and any panes sharing its parent — exists (someone
+  approved a prompt without the window, or a tool ran `op.exe` directly); op-reason signs it out, logs it and shows a
+  notification.
 - **Ctrl+C on Windows**: `op-reason.exe` stops `op`, signs out, logs `interrupted` and exits with 130. Through the
   PowerShell entry, a call stopped by Ctrl+C is logged as `interrupted` (exit 130) when PowerShell lets the entry clean
   up; the exit code of the PowerShell process itself is PowerShell's.

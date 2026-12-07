@@ -40,7 +40,8 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
   600000 ms). If your tool stops the call while the prompt is open, the window disappears and only the prompt remains.
 - No reason needed (and no prompt): `op --version`, `op --help`, `op <command> --help`.
 - Never run `op.exe` (or any other copy of the 1Password CLI) directly: it bypasses the reason, the window and the
-  log, and from WSL its approval would be shared by every terminal.
+  log, and from WSL its approval would be reused by later calls and subshells in the same WSL session (and any panes
+  sharing that parent, such as under `tmux`).
 - The full usage: `op` without arguments, or `op-reason --help`.
 
 ## When a call fails

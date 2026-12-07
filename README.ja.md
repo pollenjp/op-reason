@@ -22,16 +22,18 @@ op-reason は 1Password の SSH agent の前にも立てます。SSH の鍵を�
 
 ## なぜ wrapper が要るのか
 
-- **1 回の承認が後の呼び出しに漏れる。** 1Password のデスクトップアプリは、CLI の承認を `op.exe` を起こしたプロセスに
-  付けます。WSL からはどの `op.exe` も、すべての端末が共有する同じ `wslhost` の子になるので、1 回の承認が後の呼び出しにも
-  ほかの端末にも届きます。op-reason は呼び出しごとに Windows で新しい `op-reason.exe` を起こし、それが `op.exe` を起こして、
-  終わったら sign out します。Windows から呼ぶときは、`op-reason.exe` 自身が呼び出しごとの新しいプロセスです。
+- **1 回の承認が後の呼び出しに漏れる。** 1Password のデスクトップアプリは、CLI の承認を `op.exe` を起こした Windows 側の
+  親プロセスに付けます。同じ WSL セッションの中では、後続の呼び出し・サブシェル・AI エージェントが起こす `op.exe` がどれも
+  同じ `wsl.exe` (または `wslhost.exe`) の子になり、`tmux` や `systemd` 配下など親を共有するペイン間でも引き継がれるため、
+  1 回の承認が後の呼び出しに確認なしで届きます (別々に開いた WSL 端末どうしは親の `wsl.exe` が別なので共有しません)。
+  op-reason は呼び出しごとに Windows で新しい `op-reason.exe` を起こし、それが `op.exe` を起こして、終わったら sign out
+  します。Windows から呼ぶときは、`op-reason.exe` 自身が呼び出しごとの新しいプロセスです。
 - **画面は誰が頼んでいるかを言わない。** 1Password の承認の画面は、どのプロセスが頼んでも端末の名前 (「WindowsTerminal」、
   WSL からは「wslhost」) しか出しません。op-reason のウィンドウは、呼び手 (人か、process id つきの Claude Code)・repo・branch・
   ディレクトリ・理由・コマンドを出します。
 - **エージェントが何をしたかが残らない。** op-reason はすべての呼び出し・断り・見つけたことを JSON Lines で記録します。
 
-![アニメーション。2 つの画面を並べる。左は WSL から op だけを使うとき: 端末 1 が op を呼び、画面の真ん中に出る 1Password の承認の画面で 1 回許可すると、端末 2 が op を呼んだときは画面なしで値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason のウィンドウが呼び手と理由を出すので、端末 2 もまた承認を求められ、誰が・なぜが分かる。](docs/images/readme-2-approval-leak.ja.svg)
+![アニメーション。2 つの画面を並べる。左は 1 つの WSL セッションで op だけを使うとき: 1 回目の op で画面の真ん中に出る 1Password の承認の画面を許可すると、同じ WSL セッションの次の op では画面なしで値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason のウィンドウが呼び手と理由を出すので、同じセッションの次の op もまた承認を求められ、誰が・なぜが分かる。](docs/images/readme-2-approval-leak.ja.svg)
 
 ## 仕組み
 
@@ -587,8 +589,9 @@ op-reason の中継を起こし直し・止め (op-reason のタスクが起こ�
   プロセスに付いたまま 1Password の 10 分の期限まで残ります)。`op-reason.exe` そのものが止められたときは、`op.exe` と
   その画面も一緒に終わります (Job Object)。WSL から止めたときにそれが `op-reason.exe` へどう届くかは、まだ手で確かめていま
   せん ([docs/manual-verification.ja.md](docs/manual-verification.ja.md))。
-- **共有の承認。** op-reason は各呼び出しの前と後に、WSL から直に `op.exe whoami` を打ちます。通れば、どの端末からも使える
-  承認がある (ウィンドウの出ていない画面を許可したか、道具が `op.exe` を直に打った) ので、sign out して記録し、通知を出します。
+- **共有の承認。** op-reason は各呼び出しの前と後に、WSL から直に `op.exe whoami` を打ちます。通れば、同じ WSL セッションの
+  後続の呼び出し (や親を共有するペイン) からそのまま使える承認がある (ウィンドウの出ていない画面を許可したか、道具が `op.exe` を
+  直に打った) ので、sign out して記録し、通知を出します。
 - **Windows の Ctrl+C**: `op-reason.exe` は `op` を止め、sign out し、`中断` と記録して 130 で終わります。PowerShell の入口
   では、Ctrl+C で止めた呼び出しは、PowerShell が入口の後始末を走らせれば `中断` (終了コード 130) として記録します。
   PowerShell のプロセス自身の終了コードは PowerShell が決めます。

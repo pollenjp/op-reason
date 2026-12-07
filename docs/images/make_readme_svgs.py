@@ -689,23 +689,25 @@ TEXTS = {
         ),
         "leak.title": "One approval and the next calls: op alone and op-reason",
         "leak.desc": (
-            "Animation of two screens side by side. Left, op alone from WSL: terminal 1 calls op and you approve the "
-            "1Password prompt in the middle of the screen once; when terminal 2 calls op, the value comes out with no "
-            "prompt at all. Right, op-reason: every call opens op-reason's window at the top right with the caller and "
-            "the reason, along with the prompt, so terminal 2 is asked again and you see who asks and why."
+            "Animation of two screens side by side. Left, op alone in one WSL session: the first op call opens the "
+            "1Password prompt in the middle of the screen and you approve it once; when a later call runs in the same "
+            "WSL session, the value comes out with no prompt at all. Right, op-reason: every call opens op-reason's "
+            "window at the top right with the caller and the reason, along with the prompt, so the next call in the "
+            "same session is asked again and you see who asks and why."
         ),
-        "leak.heads": (("op alone", "op.exe started from WSL"), ("op-reason", "a fresh op-reason.exe for every call")),
-        "leak.terminal": ("Terminal 1 · Claude Code", "Terminal 2 · Claude Code"),
+        "leak.heads": (("op alone", "op.exe in one WSL session"), ("op-reason", "a fresh op-reason.exe for every call")),
+        "leak.terminal": "WSL · Claude Code",
+        "leak.later": "later in the same WSL session",
         "leak.approved": "approved",
         "leak.noprompt": "no prompt",
         "leak.steps": (
             (
-                "1. Terminal 1 calls op: you approve the prompt",
-                "2. Terminal 2 calls op: no prompt, the value comes out",
+                "1. First call in WSL: you approve the prompt",
+                "2. Next call (same session): no prompt, value comes out",
             ),
             (
-                "1. Terminal 1 calls op: the window and the prompt",
-                "2. Terminal 2 calls op: asked again, with who and why",
+                "1. First call in WSL: the window and the prompt",
+                "2. Next call (same session): asked again, with who and why",
             ),
         ),
         "refuse.title": "op-reason: a call without a reason",
@@ -804,20 +806,21 @@ TEXTS = {
         ),
         "leak.title": "1 回の承認と次の呼び出し: op だけと op-reason",
         "leak.desc": (
-            "アニメーション。2 つの画面を並べる。左は WSL から op だけを使うとき: 端末 1 が op を呼び、"
-            "画面の真ん中に出る 1Password の承認の画面で 1 回許可すると、端末 2 が op を呼んだときは画面なしで"
+            "アニメーション。2 つの画面を並べる。左は 1 つの WSL セッションで op だけを使うとき: 1 回目の op で"
+            "画面の真ん中に出る 1Password の承認の画面を許可すると、同じ WSL セッションの次の op では画面なしで"
             "値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason のウィンドウが呼び手と理由を出すので、"
-            "端末 2 もまた承認を求められ、誰が・なぜが分かる。"
+            "同じセッションの次の op もまた承認を求められ、誰が・なぜが分かる。"
         ),
-        "leak.heads": (("op だけ", "WSL から op.exe を起こす"), ("op-reason", "呼ぶたびに新しい op-reason.exe")),
-        "leak.terminal": ("端末 1 · Claude Code", "端末 2 · Claude Code"),
+        "leak.heads": (("op だけ", "同じ WSL セッションで op.exe"), ("op-reason", "呼ぶたびに新しい op-reason.exe")),
+        "leak.terminal": "WSL · Claude Code",
+        "leak.later": "同じ WSL セッションの 2 回目",
         "leak.approved": "許可した",
         "leak.noprompt": "画面なし",
         "leak.steps": (
-            ("1. 端末 1 が op を呼ぶ: 画面で許可する", "2. 端末 2 が op を呼ぶ: 画面なしで値が出る"),
+            ("1. 1 回目の op: 画面で許可する", "2. 同じセッションの 2 回目: 画面なしで値が出る"),
             (
-                "1. 端末 1 が op を呼ぶ: ウィンドウと承認の画面が出る",
-                "2. 端末 2 が op を呼ぶ: また承認を求め、誰が・なぜを出す",
+                "1. 1 回目の op: ウィンドウと承認の画面が出る",
+                "2. 同じセッションの 2 回目: また承認を求め、誰が・なぜを出す",
             ),
         ),
         "refuse.title": "op-reason: 理由の無い呼び出し",
@@ -2298,48 +2301,66 @@ def scene_call(lang: str) -> str:
 
 
 def scene_leak(lang: str) -> str:
-    """One approval and the next call: op alone (left) and op-reason (right)."""
+    """One approval and the next call in the same WSL session: op alone (left) and op-reason (right)."""
     tx = TEXTS[lang]
     r = REASONS[lang]
     d = 12.0
-    # The two screens: op-reason's window at the top right, terminal 1, the approval prompt in the middle of the
-    # screen, terminal 2
+    # The two screens: op-reason's window at the top right, one WSL terminal with two calls in the same session,
+    # and the approval prompt in the middle of the screen
     pw, sy, sh = 422, 62, 416
     h = sy + sh + 58
-    # without motion: terminal 2's call, the value without a prompt on the left, asked again on the right
+    # without motion: the second call in the same session, the value without a prompt on the left, asked again on the right
     c = Canvas(h, d, rest=6.2)
     m = c.m
     c.add(f'<rect width="{W}" height="{h}" fill="#e9edf2"/>')
-    calls = (  # (call, prompt and window, click, value, window closes): terminal 1, then terminal 2
+    calls = (  # (call, prompt and window, click, value, window closes): first call, then later in the same session
         (0.6, 1.2, 2.9, 3.0, 3.6),
         (5.0, 5.5, 7.3, 7.4, 8.0),
     )
     step2 = 4.6
+    ty, th = sy + 98, 282
+    call_ys = (ty + 42, ty + 224)
     for side, px in enumerate((12, 446)):
         reason = side == 1
         head, sub = tx["leak.heads"][side]
         c.add(text(px + 4, 32, head, 16, INK, True), text(px + 4, 52, sub, 12, MUTED))
         c.add(desk(px, sy, pw, sh, 8))
+        term = Term(c, px + 10, ty, pw - 20, th, tx["leak.terminal"], 11, small=True)
         presses, moves, clicks = [], [], []
-        rest = (px + 384, sy + 372)
+        rest = (px + 384, sy + 392)
+        parts = []
+        # Subtle divider inside the single terminal before the second call
+        mid_y = ty + 146
+        later = tx["leak.later"]
+        later_w = max(est_width(later, 10) * 1.15, est_width(later, 10) + 12)
+        cx = term.x + term.w / 2
+        parts.append(
+            g(
+                m.at(4.2, None, 0.2),
+                f'<line x1="{num(term.x + 14)}" y1="{num(mid_y - 3)}" x2="{num(cx - later_w / 2 - 10)}" '
+                f'y2="{num(mid_y - 3)}" stroke="#30363d" stroke-dasharray="3 3"/>',
+                f'<line x1="{num(cx + later_w / 2 + 10)}" y1="{num(mid_y - 3)}" x2="{num(term.x + term.w - 14)}" '
+                f'y2="{num(mid_y - 3)}" stroke="#30363d" stroke-dasharray="3 3"/>',
+                text(cx, mid_y, later, 10, "#8b949e", anchor="middle"),
+            )
+        )
         for k, (t_call, t_ask, t_click, t_value, _) in enumerate(calls):
-            ty = sy + 96 + k * 152
-            term = Term(c, px + 10, ty, pw - 20, 88, tx["leak.terminal"][k], 11, small=True)
+            cy = call_ys[k]
             item = PROXMOX if k == 0 else DB
             if reason:
                 why = r["staging"] if k == 0 else r["migration"]
                 first, second = f'op --reason "{why}"', f"read {item})"
             else:
                 first, second = f"op read {item})", ""
-            asked = reason or k == 0  # op alone asks once: terminal 2 gets no prompt
+            asked = reason or k == 0  # op alone asks once: later calls in the same WSL session get no prompt
             value_at = t_value if asked else t_ask
             lines = [
-                tool_dot(term, ty + 42, m.track([(0.0, f"fill:{TOOL_WAIT}"), (value_at, f"fill:{TOOL_DONE}")])),
-                term.line(ty + 42, [("Bash", TERM_FG, True), ("(" + first, TERM_FG)], 2),
+                tool_dot(term, cy, m.track([(0.0, f"fill:{TOOL_WAIT}"), (value_at, f"fill:{TOOL_DONE}")])),
+                term.line(cy, [("Bash", TERM_FG, True), ("(" + first, TERM_FG)], 2),
             ]
             if second:
-                lines.append(term.line(ty + 58, [(second, TERM_FG)], 7))
-            out_y = ty + (74 if second else 58)
+                lines.append(term.line(cy + 16, [(second, TERM_FG)], 7))
+            out_y = cy + (32 if second else 16)
             label = tx["leak.approved"] if asked else tx["leak.noprompt"]
             pill_w = cols(label) * 10 * ADVANCE + 14
             pill_x = px + pw - 22 - pill_w
@@ -2347,28 +2368,34 @@ def scene_leak(lang: str) -> str:
                 f'<rect x="{num(pill_x)}" y="{num(out_y - 11.5)}" width="{num(pill_w)}" height="16" rx="8" '
                 f'fill="{"#374151" if asked else RED}"/>' + mono(pill_x + 7, out_y, label, 10, "#ffffff", True)
             )
-            result = g(m.at(value_at), result_hook(term, out_y), hidden_value(term, out_y, 5, 12), pill)
-            c.add(term.frame, term.content(g(m.at(t_call), *lines), result))
             if not asked:
-                c.add(term.outline(RED, m.at(t_ask, None, 0.2)))
+                parts.append(
+                    f'<rect x="{num(term.x + 6)}" y="{num(cy - 19)}" width="{num(term.w - 12)}" height="48" rx="6" '
+                    f'fill="{RED}" fill-opacity="0.14" stroke="{RED}" stroke-width="2"{m.at(t_ask, None, 0.2)}/>'
+                )
+            result = g(m.at(value_at), result_hook(term, out_y), hidden_value(term, out_y, 5, 12), pill)
+            parts.append(g(m.at(t_call), *lines))
+            parts.append(result)
             if asked:
                 presses.append(t_click)
                 clicks.append(t_click)
                 moves.append((t_click - 0.9, t_click - 0.1, None))
                 moves.append((t_click + 0.4, t_click + 1.2, rest))
+        c.add(term.frame, term.content(*parts))
         # the prompt (each call that asks) and op-reason's window (each call)
         spans = [(a, v) for (_, a, _, v, _), asks in zip(calls, (True, reason), strict=True) if asks]
-        # in the middle, between the first line of terminal 1 and terminal 2's: in front of terminal 1's lower lines
-        # as on a real desktop
+        # in the middle of the single terminal, between the first call and the second call
         bw = 180
         bh = prompt_h(bw, lang)
-        top = sy + 145 + (133 - bh) / 2
-        assert bh <= 133, f"approval prompt ({bh:.1f}) hides a terminal's call"
+        gap_top = call_ys[0] + 36.5
+        gap_h = (call_ys[1] - 11.5) - gap_top
+        top = gap_top + (gap_h - bh) / 2
+        assert bh <= gap_h, f"approval prompt ({bh:.1f}) hides a call in the terminal ({gap_h:.1f})"
         prompt, approve, _ = prompt_box(m, px + (pw - bw) / 2, top, bw, lang, tuple(presses))
         c.add(g(m.shown(spans, 0.2), prompt))
         if reason:
             for k, (_, t_ask, _, _, t_close) in enumerate(calls):
-                caller = "Claude Code (pid 4242)" if k == 0 else "Claude Code (pid 5150)"
+                caller = "Claude Code (pid 4242)"
                 why = r["staging"] if k == 0 else r["migration"]
                 c.add(g(m.at(t_ask, t_close, 0.25), mini_window(px + pw - 10 - 300, sy + 8, 300, lang, caller, why)))
         moves = tuple((t0, t1, approve if to is None else to) for t0, t1, to in moves)
