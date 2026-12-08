@@ -519,7 +519,10 @@ fn the_exe_asks_for_no_console_of_its_own() {
         "the manifest has the console allocation policy"
     );
     assert!(
-        has("permonitorv2") && has(r#"level="asInvoker""#),
+        has("permonitorv2")
+            && has(r#"level="asInvoker""#)
+            && has(r#"name="Microsoft.Windows.Common-Controls""#)
+            && has(&format!(r#"version="{}.0""#, env!("CARGO_PKG_VERSION"))),
         "the rest of the manifest stays"
     );
 }

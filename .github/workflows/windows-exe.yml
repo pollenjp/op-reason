@@ -59,6 +59,9 @@ jobs:
         run: cargo test --locked --workspace
       - name: Release build
         run: cargo build --locked --release -p op-reason-win
+      - name: PE VersionInfo and embedded manifest
+        shell: pwsh
+        run: ../../tests/windows/exe-resources.test.ps1 -Exe target/release/op-reason.exe
       # .cargo/config.toml links the C runtime statically: the exe must start on a Windows without the Visual C++
       # Redistributable.
       - name: No Visual C++ runtime DLL among the imports
@@ -129,8 +132,13 @@ jobs:
           Expand-Archive dist/op-reason-windows.zip -DestinationPath unpacked
           $exe = (Get-ChildItem unpacked -Recurse -Filter op-reason.exe | Select-Object -First 1).FullName
           $version = (& $exe --version) -join "`n"
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^op-reason \d+\.\d+\.\d+$') {
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^op-reason (\d+\.\d+\.\d+)$') {
             throw "op-reason.exe --version: exit $LASTEXITCODE, '$version'"
+          }
+          $wantVer = [version]"$($Matches[1]).0"
+          $cmdVer = (Get-Command -Name $exe).Version
+          if ($cmdVer -ne $wantVer) {
+            throw "Get-Command Version: got '$cmdVer', want '$wantVer'"
           }
           $status = (& $exe --ssh-agent --status) -join "`n"
           if ($LASTEXITCODE -ne 1 -or -not $status) {
