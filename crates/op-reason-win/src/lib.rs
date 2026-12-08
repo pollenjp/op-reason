@@ -20,6 +20,7 @@
 pub mod account;
 pub mod cmdline;
 pub mod look;
+pub mod manifest;
 pub mod messages;
 pub mod pass_toast;
 pub mod payload;

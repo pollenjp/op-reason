@@ -1,53 +1,74 @@
-//! Embeds the manifest into op-reason.exe: per-monitor DPI awareness (V2), run as the invoker, the version from
-//! Cargo.toml, comctl32 version 6 (the settings window's standard controls in today's look), and the console allocation
-//! policy `detached`: Windows 11 24H2 and later (and Windows Server 2025) make op-reason.exe no console that it does not
-//! inherit, so that a scheduled task's relay and a double click show no console window (design
-//! `docs/superpowers/specs/2026-11-24-relay-no-console-window-design.md`; older Windows ignore the element). No rc.exe
-//! is needed, so cross builds work too.
+//! Embeds Windows resources (`RT_VERSION` / `VS_VERSION_INFO` and `RT_MANIFEST`) into `op-reason.exe` in a single
+//! `.res` compiled with the Windows SDK's `rc.exe` via `winresource`.
+//!
+//! `RT_VERSION` populates `FileVersion` / `ProductVersion` (both numeric `VS_FIXEDFILEINFO` and string table, tracking
+//! `Cargo.toml`) and metadata (`ProductName`, `FileDescription`, `OriginalFilename`, `InternalName`, `CompanyName`) so
+//! PowerShell's `Get-Command op-reason` and `(Get-Item op-reason.exe).VersionInfo` report the real version instead of
+//! `0.0.0.0`.
+//!
+//! `RT_MANIFEST` configures per-monitor DPI awareness (V2), `asInvoker`, the version from `Cargo.toml`, comctl32
+//! version 6 (modern standard controls for the settings window), Windows compatibility / UTF-8 code page, and the
+//! console allocation policy `detached` (Windows 11 24H2 and later / Windows Server 2025 make `op-reason.exe` no
+//! console that it does not inherit; design `docs/superpowers/specs/2026-11-24-relay-no-console-window-design.md`;
+//! older Windows ignore the element).
 
-use std::path::PathBuf;
+#[cfg(windows)]
+#[path = "src/manifest.rs"]
+mod manifest;
 
-use embed_manifest::manifest::DpiAwareness;
-use embed_manifest::{embed_manifest_file, new_manifest};
-
-/// Asks Windows for no console unless one is inherited (embed-manifest has no setter for it).
-const CONSOLE_POLICY: &str = r#"<consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>"#;
-/// The end of the Windows settings that the builder writes: the policy goes before it.
-const SETTINGS_END: &str = "</asmv3:windowsSettings>";
-
-fn part(name: &str) -> u16 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| panic!("{name} does not fit a manifest version part (0..=65535)"))
+#[cfg(windows)]
+fn env_part(name: &str) -> u16 {
+    let raw = std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    manifest::parse_version_part(name, &raw)
 }
 
-/// The builder's manifest with the console allocation policy among its Windows settings. Fails the build when the end
-/// of those settings is not there exactly once, so that a change of embed-manifest cannot drop the policy silently.
-fn with_console_policy(xml: &str) -> String {
-    assert_eq!(
-        xml.matches(SETTINGS_END).count(),
-        1,
-        "the manifest should end its Windows settings once with {SETTINGS_END}: {xml}"
-    );
-    xml.replacen(SETTINGS_END, &format!("{CONSOLE_POLICY}{SETTINGS_END}"), 1)
+#[cfg(windows)]
+fn embed_resources() {
+    let major = env_part("CARGO_PKG_VERSION_MAJOR");
+    let minor = env_part("CARGO_PKG_VERSION_MINOR");
+    let patch = env_part("CARGO_PKG_VERSION_PATCH");
+    let ver_str = manifest::format_version_quad(major, minor, patch);
+    let ver_num = manifest::pack_version_u64(major, minor, patch);
+
+    // Write the manifest to a file and pass it via `set_manifest_file` (`1 24 "<path>"`) rather than `set_manifest`:
+    // `winresource::set_manifest` wraps each line in RC string literals with leading/trailing spaces, which places a
+    // space before `<?xml ...?>` (malformed XML for Windows SxS).
+    let manifest_path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"))
+        .join("op-reason.exe.manifest");
+    std::fs::write(
+        &manifest_path,
+        manifest::render_manifest(major, minor, patch),
+    )
+    .expect("could not write the manifest");
+
+    let mut res = winresource::WindowsResource::new();
+    res.set_language(manifest::LANG_EN_US)
+        .set_version_info(winresource::VersionInfo::FILEVERSION, ver_num)
+        .set_version_info(winresource::VersionInfo::PRODUCTVERSION, ver_num)
+        .set("FileVersion", &ver_str)
+        .set("ProductVersion", &ver_str)
+        .set("ProductName", manifest::PRODUCT_NAME)
+        .set("FileDescription", manifest::FILE_DESCRIPTION)
+        .set("OriginalFilename", manifest::ORIGINAL_FILENAME)
+        .set("InternalName", manifest::INTERNAL_NAME)
+        .set("CompanyName", manifest::COMPANY_NAME)
+        .set_manifest_file(
+            manifest_path
+                .to_str()
+                .expect("OUT_DIR manifest path must be valid UTF-8"),
+        );
+
+    // Link only into the `op-reason` binary (`cargo:rustc-link-arg-bin=op-reason=...`), leaving integration test
+    // harnesses untouched.
+    res.compile_for("op-reason")
+        .expect("could not compile and link Windows resources");
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/manifest.rs");
+    #[cfg(windows)]
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
-        let manifest = new_manifest("op-reason")
-            .version(
-                part("CARGO_PKG_VERSION_MAJOR"),
-                part("CARGO_PKG_VERSION_MINOR"),
-                part("CARGO_PKG_VERSION_PATCH"),
-                0,
-            )
-            .dpi_awareness(DpiAwareness::PerMonitorV2);
-        let file = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"))
-            .join("op-reason.exe.manifest");
-        std::fs::write(&file, with_console_policy(&manifest.to_string()))
-            .expect("could not write the manifest");
-        embed_manifest_file(&file).expect("could not embed the manifest");
+        embed_resources();
     }
 }

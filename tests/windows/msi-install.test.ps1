@@ -128,6 +128,12 @@ try {
   $pwshVer = Run-WithFreshPath -FilePath 'pwsh.exe' -Arguments @('-NoProfile', '-Command', 'op-reason --version')
   Check 'fresh pwsh runs op-reason --version via PATH' ($pwshVer.Code -eq 0 -and $pwshVer.Out -match '^op-reason \d+\.\d+\.\d+$') "code=$($pwshVer.Code) out='$($pwshVer.Out)' err='$($pwshVer.Err)'"
 
+  $wantFourPart = if ($pwshVer.Out -match '^op-reason (\d+\.\d+\.\d+)$') { "$($Matches[1]).0" } else { '' }
+  $cmdInfoVer = Run-WithFreshPath -FilePath 'pwsh.exe' -Arguments @('-NoProfile', '-Command', '(Get-Command op-reason).Version.ToString()')
+  Check 'fresh pwsh Get-Command op-reason reports PE FileVersion (not 0.0.0.0)' `
+    ($cmdInfoVer.Code -eq 0 -and $wantFourPart -ne '' -and $cmdInfoVer.Out -eq $wantFourPart) `
+    "code=$($cmdInfoVer.Code) got='$($cmdInfoVer.Out)' want='$wantFourPart' err='$($cmdInfoVer.Err)'"
+
   Check 'Start Menu shortcut exists by default' (Test-Path -LiteralPath $startMenuLnk -PathType Leaf) $startMenuLnk
   Check 'Desktop shortcut does not exist by default' (-not (Test-Path -LiteralPath $desktopLnk)) $desktopLnk
 

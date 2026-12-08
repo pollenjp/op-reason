@@ -89,9 +89,9 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
-[build-dependencies]
-# Embeds the manifest (Per-Monitor V2 DPI, asInvoker, version, comctl32 version 6) without rc.exe.
-embed-manifest = "1.5.1"
+[target.'cfg(windows)'.build-dependencies]
+# Embeds RT_VERSION (VS_VERSION_INFO) and RT_MANIFEST into op-reason.exe in one .res via Windows SDK rc.exe.
+winresource = { version = "0.1.34", default-features = false }
 
 [lints]
 workspace = true
