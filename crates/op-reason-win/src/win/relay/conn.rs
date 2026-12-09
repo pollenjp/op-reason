@@ -18,7 +18,7 @@ use op_reason_core::log::{self, Caller as LogCaller};
 use op_reason_core::place;
 use op_reason_core::ssh::call::{self, REASON_MAX};
 use op_reason_core::ssh::cmdline;
-use op_reason_core::ssh::decide::{Answer, Decision, Mark, Origin, ProcId};
+use op_reason_core::ssh::decide::{About, Answer, Decision, Mark, Named, Origin, ProcId};
 use op_reason_core::ssh::record::{
     CallRec, ClientRec, HostRec, KeyRec, ProcRec, PromptRec, PurposeRec, Sign,
 };
@@ -470,6 +470,21 @@ impl<'a> Conn<'a> {
         facts.per_ssh = matches!(origin, Origin::Root(_))
             && matches!(facts.caller, Caller::Claude { .. })
             && facts.root.as_ref().is_some_and(|r| r.claude_powershell);
+        let about = About {
+            key: fp.clone(),
+            comment: self.shared.lock().comments.get(&fp).map(|c| tidy(c)),
+            rule: who.rule.to_owned(),
+            root: who.root_rec.as_ref().map(|r| Named {
+                pid: r.pid,
+                name: r.name.clone(),
+            }),
+            client: Some(Named {
+                pid: who.client.pid,
+                name: who.client.exe.clone(),
+            }),
+            reason: facts.reason.clone(),
+            distro: who.distro.clone(),
+        };
         let mark = Mark {
             origin,
             key: fp,
@@ -484,6 +499,7 @@ impl<'a> Conn<'a> {
             &self.client,
             facts.clone(),
             &id,
+            &about,
         ) {
             Outcome::Passed(d) => {
                 let toast = relay_ui::pass_texts(&facts, d.answer, shared.lang());

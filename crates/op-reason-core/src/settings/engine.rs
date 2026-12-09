@@ -130,6 +130,11 @@ pub trait System {
     fn open_records(&self) -> Result<(), String>;
     /// Writes a `settings` record of the changes tried.
     fn record(&self, from: &str, changes: &[Change]);
+    /// Sends a request line to the control pipe of the relay that answers on the agent's pipe `pipe`, once its server is
+    /// that relay, and returns the reply line (design `2026-12-10-forget-answers-design.md` §4).
+    fn relay_ctl(&self, pipe: &str, line: &str) -> Result<String, crate::ssh::ctl::CtlError>;
+    /// Who runs the settings, for the relay's records: `claude` or `human`.
+    fn caller(&self) -> String;
 }
 
 /// What a command works with.

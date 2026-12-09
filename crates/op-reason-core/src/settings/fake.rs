@@ -44,6 +44,9 @@ pub(crate) struct Fake {
     pub(crate) fail_write: Cell<bool>,
     /// The Start menu's shortcut.
     pub(crate) shortcut: RefCell<ShortcutState>,
+    /// The book of the relay that answers (with its control pipe), and the requests it got.
+    pub(crate) book: RefCell<Option<crate::ssh::decide::Book>>,
+    pub(crate) ctl_lines: RefCell<Vec<String>>,
 }
 
 impl Fake {
@@ -83,6 +86,8 @@ impl Fake {
             refuse_quietly: Cell::new(false),
             fail_write: Cell::new(false),
             shortcut: RefCell::new(ShortcutState::Missing),
+            book: RefCell::new(None),
+            ctl_lines: RefCell::new(Vec::new()),
         }
     }
 
@@ -336,5 +341,21 @@ impl System for Fake {
     fn record(&self, from: &str, changes: &[Change]) {
         assert_eq!(from, "cli");
         self.records.borrow_mut().push(changes.to_vec());
+    }
+    fn relay_ctl(&self, pipe: &str, line: &str) -> Result<String, crate::ssh::ctl::CtlError> {
+        use crate::ssh::ctl::{self, CtlError};
+        let Some(pid) = self.pid.get() else {
+            return Err(CtlError::NotRunning);
+        };
+        assert!(!pipe.is_empty());
+        self.ctl_lines.borrow_mut().push(line.to_owned());
+        let mut book = self.book.borrow_mut();
+        let Some(book) = book.as_mut() else {
+            return Err(CtlError::Old(pid));
+        };
+        Ok(ctl::serve(book, line, pid, 1000, &|_| true).reply.render())
+    }
+    fn caller(&self) -> String {
+        "human".into()
     }
 }

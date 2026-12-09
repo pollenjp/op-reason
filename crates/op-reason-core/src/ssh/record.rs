@@ -192,7 +192,8 @@ pub struct HostRec {
 
 /// The relay itself: a `ssh-relay` record. `what`: `start`, `exit`, `no-prompt` (show-only: a signature passed too
 /// fast for a prompt), `no-parent`, `parent-ended`, `window-stuck` (a window has not appeared within five seconds;
-/// `detail` names the step it waits in) and `window-unstuck` (it went on; `detail` says after how long).
+/// `detail` names the step it waits in), `window-unstuck` (it went on; `detail` says after how long) and `no-control`
+/// (the control pipe could not be made; `detail` says why).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Relay {
     pub v: u32,
@@ -214,6 +215,42 @@ pub struct Relay {
     /// relay had: `console: none`, `console: own` or `console: shared`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+}
+
+/// An answer forgotten through the control pipe: an `ssh-forget` record (design `2026-12-10-forget-answers-design.md`
+/// §8), one per answer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Forget {
+    pub v: u32,
+    pub id: String,
+    pub event: &'static str,
+    pub time: String,
+    pub epoch: i64,
+    /// The record of the click that gave the answer.
+    pub decision: String,
+    /// `allow`, `allow-ssh`, `allow-terminal`, `deny`.
+    pub answer: String,
+    /// `call`, `ssh`, `terminal`.
+    pub covers: Vec<String>,
+    /// When the answer was given (UNIX seconds).
+    pub answered: i64,
+    /// The request asked for every answer.
+    pub all: bool,
+    /// `cli`, `window` or `tray`.
+    pub from: String,
+    /// `human` or `claude`.
+    pub caller: String,
+    /// The process that connected to the control pipe.
+    pub by: ClientRec,
+    pub key: KeyRec,
+    pub rule: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<ProcRec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<ClientRec>,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distro: Option<String>,
 }
 
 #[cfg(test)]

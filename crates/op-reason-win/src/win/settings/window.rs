@@ -12,10 +12,12 @@ use std::time::{Duration, Instant};
 
 use op_reason_core::contract;
 use op_reason_core::lang::{self, Lang};
+use op_reason_core::settings::answers::{self, Act};
 use op_reason_core::settings::catalog::{Name, Want};
 use op_reason_core::settings::cli::RelayAct;
 use op_reason_core::settings::engine::{self, Change, Ctx, Item, System};
 use op_reason_core::settings::text;
+use op_reason_core::ssh::ctl::{CtlError, Entry, Reply, Which};
 use windows::Win32::Foundation::{
     COLORREF, CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED,
     WAIT_OBJECT_0, WPARAM,
@@ -34,8 +36,9 @@ use windows::Win32::System::Threading::{
     STARTUPINFOW, WaitForSingleObject,
 };
 use windows::Win32::UI::Controls::{
+    CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
     ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX,
-    InitCommonControlsEx, LVN_ITEMCHANGED, NMHDR,
+    InitCommonControlsEx, LVN_ITEMCHANGED, NM_CUSTOMDRAW, NMHDR, NMLVCUSTOMDRAW,
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus};
@@ -325,6 +328,8 @@ enum Job {
     Forget,
     /// Opens the records folder.
     OpenRecords,
+    /// Forgets answers the relay remembers (design `2026-12-10-forget-answers-design.md` §7).
+    ForgetAnswers(Which),
 }
 
 /// What a job did, and everything read again after it.
@@ -334,6 +339,10 @@ struct Outcome {
     items: Vec<Item>,
     records: String,
     accounts: usize,
+    /// The answers the relay remembers now, or why they could not be read.
+    answers: Result<Vec<Entry>, CtlError>,
+    /// What a forget did.
+    forgot: Option<Result<Reply, CtlError>>,
 }
 
 /// The worker: one job at a time with the engine, each followed by a read of every setting.
@@ -350,6 +359,7 @@ fn work(jobs: Receiver<Job>, done: Sender<Outcome>, hwnd: usize) {
         };
         for job in jobs {
             let mut checked = None;
+            let mut forgot = None;
             let changes = match job {
                 Job::Load => Vec::new(),
                 Job::Write(wants) => engine::write(&ctx, &wants),
@@ -366,6 +376,10 @@ fn work(jobs: Receiver<Job>, done: Sender<Outcome>, hwnd: usize) {
                 }
                 Job::Forget => engine::forget_accounts(&ctx),
                 Job::OpenRecords => engine::open_records(&ctx),
+                Job::ForgetAnswers(which) => {
+                    forgot = Some(answers::ask(&ctx, None, &Act::Forget(which)));
+                    Vec::new()
+                }
             };
             // A window that is gone (closed while jobs waited) needs no read: the process ends sooner
             // SAFETY: a plain question about a window handle.
@@ -378,6 +392,9 @@ fn work(jobs: Receiver<Job>, done: Sender<Outcome>, hwnd: usize) {
                 items: engine::list(&ctx),
                 records: sys.records_where(),
                 accounts: sys.accounts(),
+                answers: answers::ask(&ctx, None, &Act::List)
+                    .map(|r| answers::window_order(r.answers.as_deref().unwrap_or(&[]))),
+                forgot,
             };
             if done.send(outcome).is_err() {
                 break;
@@ -408,6 +425,8 @@ struct App {
     lang: Cell<Lang>,
     items: RefCell<Vec<Item>>,
     rows: RefCell<Vec<SkillRow>>,
+    /// The answers' rows, in the list's order.
+    answer_rows: RefCell<Vec<Entry>>,
     accounts: Cell<usize>,
     /// Jobs handed to the worker and not done yet: the controls that act are greyed out until none is left. A job
     /// asked for meanwhile (by a question's answer, the folder picker, a field's timer) waits for its turn.
@@ -415,6 +434,7 @@ struct App {
     /// What the jobs since the window was last idle did, shown when the last one is done.
     batch: RefCell<Vec<Change>>,
     batch_checked: RefCell<Option<Item>>,
+    batch_forgot: RefCell<Option<Result<Reply, CtlError>>>,
     /// A time field was changed and is not written yet.
     times_dirty: Cell<bool>,
     /// A line to show with the next result (a time field out of its bounds).
@@ -469,10 +489,12 @@ impl App {
             lang: Cell::new(lang),
             items: RefCell::new(Vec::new()),
             rows: RefCell::new(Vec::new()),
+            answer_rows: RefCell::new(Vec::new()),
             accounts: Cell::new(0),
             pending: Cell::new(0),
             batch: RefCell::new(Vec::new()),
             batch_checked: RefCell::new(None),
+            batch_forgot: RefCell::new(None),
             times_dirty: Cell::new(false),
             note: RefCell::new(None),
             updating: Cell::new(false),
@@ -574,6 +596,17 @@ impl App {
             WM_NOTIFY => {
                 // SAFETY: lparam points at the NMHDR of this notification.
                 let hdr = unsafe { &*(lparam.0 as *const NMHDR) };
+                if hdr.idFrom == usize::from(ids::ANSWERS) && hdr.code == NM_CUSTOMDRAW {
+                    // SAFETY: a list view's NM_CUSTOMDRAW comes with an NMLVCUSTOMDRAW.
+                    let draw = unsafe { &mut *(lparam.0 as *mut NMLVCUSTOMDRAW) };
+                    return Some(self.draw_answer(draw));
+                }
+                if hdr.idFrom == usize::from(ids::ANSWERS)
+                    && hdr.code == LVN_ITEMCHANGED
+                    && !self.updating.get()
+                {
+                    self.enable_answer_buttons();
+                }
                 if hdr.idFrom == usize::from(ids::SKILLS)
                     && hdr.code == LVN_ITEMCHANGED
                     && !self.updating.get()
@@ -750,6 +783,16 @@ impl App {
                     self.run(Job::Forget);
                 }
             }
+            (ids::FORGET_ANSWER, BN_CLICKED) => {
+                if let Some(e) = self.selected_answer() {
+                    self.run(Job::ForgetAnswers(Which::Ids(vec![e.id])));
+                }
+            }
+            (ids::FORGET_ALL, BN_CLICKED) => {
+                if self.confirm(self.texts().confirm_forget_answers) {
+                    self.run(Job::ForgetAnswers(Which::All));
+                }
+            }
             (ids::REFRESH, BN_CLICKED) => self.run(Job::Load),
             (ids::CLOSE, BN_CLICKED) => {
                 // SAFETY: closes this window (Esc comes here too).
@@ -871,12 +914,17 @@ impl App {
             if outcome.checked.is_some() {
                 *self.batch_checked.borrow_mut() = outcome.checked.clone();
             }
+            if outcome.forgot.is_some() {
+                *self.batch_forgot.borrow_mut() = outcome.forgot.clone();
+            }
             if !self.busy() {
                 let changes = self.batch.take();
                 let checked = self.batch_checked.take();
+                let forgot = self.batch_forgot.take();
                 self.show(Outcome {
                     changes,
                     checked,
+                    forgot,
                     ..outcome
                 });
             }
@@ -891,6 +939,8 @@ impl App {
             items,
             records,
             accounts,
+            answers: read,
+            forgot,
         } = outcome;
         // The window speaks the language of `lang` as it is now
         let chosen = items
@@ -925,9 +975,30 @@ impl App {
         controls::set_text(self.ui.time_limit, &settings_ui::time_limit_text(&items));
         controls::set_text(self.ui.answer_wait, &settings_ui::answer_wait_text(&items));
         controls::set_text(self.ui.apply_note, settings_ui::apply_note(lang, &items));
+        let before_answer = self.selected_answer().map(|e| e.id);
+        list::clear(self.ui.answers);
+        let answer_rows = read.clone().unwrap_or_default();
+        for (index, e) in answer_rows.iter().enumerate() {
+            let cells = settings_ui::answer_row(lang, e);
+            let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
+            list::insert(self.ui.answers, index, &cells);
+        }
+        if let Some(keep) = before_answer.and_then(|id| answer_rows.iter().position(|e| e.id == id))
+        {
+            list::select(self.ui.answers, keep);
+        }
+        controls::set_text(
+            self.ui.answers_note,
+            &settings_ui::answers_note(lang, &read),
+        );
+        *self.answer_rows.borrow_mut() = answer_rows;
         list::clear(self.ui.skills);
         for (index, row) in rows.iter().enumerate() {
-            list::insert(self.ui.skills, index, [&row.place, &row.state, &row.where_]);
+            list::insert(
+                self.ui.skills,
+                index,
+                &[&row.place, &row.state, &row.where_],
+            );
         }
         let keep = before
             .and_then(|name| rows.iter().position(|r| r.name == name))
@@ -947,7 +1018,11 @@ impl App {
                 settings_ui::place_label(lang, &item.name),
                 settings_ui::skill_state(lang, item, version)
             ),
-            None => settings_ui::result_line(lang, &changes),
+            None => match &forgot {
+                Some(Ok(reply)) => answers::forget_status(lang, reply),
+                Some(Err(e)) => answers::error_line(lang, e),
+                None => settings_ui::result_line(lang, &changes),
+            },
         };
         let status = match self.note.take() {
             Some(note) if status.is_empty() => note,
@@ -974,6 +1049,7 @@ impl App {
         controls::enable(self.ui.apply, restart);
         controls::enable(self.ui.forget, self.accounts.get() > 0);
         self.enable_skill_buttons();
+        self.enable_answer_buttons();
         if let Some(focus) = self.focus.take() {
             // SAFETY: the focus goes back where it was, or to Refresh when that control may not act now.
             unsafe {
@@ -985,6 +1061,42 @@ impl App {
                 let _ = SetFocus(Some(to));
             }
         }
+    }
+
+    /// The chosen answer.
+    fn selected_answer(&self) -> Option<Entry> {
+        let index = list::selected(self.ui.answers)?;
+        self.answer_rows.borrow().get(index).cloned()
+    }
+
+    fn enable_answer_buttons(&self) {
+        if self.busy() {
+            return;
+        }
+        let any = !self.answer_rows.borrow().is_empty();
+        controls::enable(self.ui.answers, any);
+        controls::enable(self.ui.forget_all, any);
+        controls::enable(self.ui.forget_answer, self.selected_answer().is_some());
+    }
+
+    /// A denial's row in red on a light red background, so that a denial given by mistake stands out.
+    fn draw_answer(&self, draw: &mut NMLVCUSTOMDRAW) -> LRESULT {
+        if draw.nmcd.dwDrawStage == CDDS_PREPAINT {
+            return LRESULT(CDRF_NOTIFYITEMDRAW as isize);
+        }
+        if draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
+            let deny = self
+                .answer_rows
+                .borrow()
+                .get(draw.nmcd.dwItemSpec)
+                .is_some_and(Entry::is_deny);
+            if deny {
+                draw.clrText = COLORREF(0x0000_10B0);
+                draw.clrTextBk = COLORREF(0x00E0_E4FF);
+                return LRESULT(CDRF_NEWFONT as isize);
+            }
+        }
+        LRESULT(CDRF_DODEFAULT as isize)
     }
 
     fn enable_skill_buttons(&self) {

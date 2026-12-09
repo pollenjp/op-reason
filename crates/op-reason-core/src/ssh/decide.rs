@@ -73,13 +73,75 @@ pub struct Decision {
     pub at: i64,
 }
 
+/// A process as the settings show it: its PID and name (design `2026-12-10-forget-answers-design.md` §5).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Named {
+    pub pid: u32,
+    pub name: String,
+}
+
+/// What the settings show of a remembered answer, from the request whose window got the click (the facts of its
+/// `ssh-sign` record).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    /// The key's fingerprint.
+    pub key: String,
+    /// The key's comment (its name in 1Password), when the key list gave one.
+    pub comment: Option<String>,
+    /// The rule that found the root (`claude`, `shell`, `parent`).
+    pub rule: String,
+    pub root: Option<Named>,
+    /// The process that asked.
+    pub client: Option<Named>,
+    pub reason: String,
+    /// A WSL call's distribution.
+    pub distro: Option<String>,
+}
+
+/// What an answer covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cover {
+    Call,
+    Ssh,
+    Terminal,
+}
+
+impl Cover {
+    /// The word of the settings and the records.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Cover::Call => "call",
+            Cover::Ssh => "ssh",
+            Cover::Terminal => "terminal",
+        }
+    }
+}
+
+/// A remembered answer as the settings list it: one per record ID, with every place that holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remembered {
+    pub decision: Decision,
+    /// Seconds left before the time limit.
+    pub left: i64,
+    /// What it covers, in this order: the call, one ssh, the terminal.
+    pub covers: Vec<Cover>,
+    pub about: About,
+}
+
+/// An answer in the book, with what the settings show of it.
+#[derive(Debug, Clone)]
+struct Kept {
+    d: Decision,
+    about: About,
+}
+
 /// The answers the relay remembers, in memory only.
 #[derive(Debug)]
 pub struct Book {
-    calls: HashMap<Mark, Decision>,
+    calls: HashMap<Mark, Kept>,
     /// One ssh of a call: the call's mark and the client process.
-    ssh: HashMap<(Mark, ProcId), Decision>,
-    terminals: HashMap<(ProcId, String), Decision>,
+    ssh: HashMap<(Mark, ProcId), Kept>,
+    terminals: HashMap<(ProcId, String), Kept>,
     limit: i64,
 }
 
@@ -109,37 +171,39 @@ impl Book {
         now: i64,
         alive: &dyn Fn(&ProcId) -> bool,
     ) -> Option<Decision> {
-        if let Some(d) = self.calls.get(mark) {
+        if let Some(k) = self.calls.get(mark) {
             let root_alive = match &mark.origin {
                 Origin::Root(p) => alive(p),
                 Origin::Alone(_) => true,
             };
-            if self.current(d, now) && root_alive {
-                return Some(d.clone());
+            if self.current(&k.d, now) && root_alive {
+                return Some(k.d.clone());
             }
             self.calls.remove(mark);
         }
         if let Some(client) = client {
             let key = (mark.clone(), client.clone());
-            if let Some(d) = self.ssh.get(&key) {
-                if self.current(d, now) && alive(client) {
-                    return Some(d.clone());
+            if let Some(k) = self.ssh.get(&key) {
+                if self.current(&k.d, now) && alive(client) {
+                    return Some(k.d.clone());
                 }
                 self.ssh.remove(&key);
             }
         }
         let shell = shell?;
         let key = (shell.clone(), mark.key.clone());
-        let d = self.terminals.get(&key)?;
-        if self.current(d, now) && alive(shell) {
-            return Some(d.clone());
+        let k = self.terminals.get(&key)?;
+        if self.current(&k.d, now) && alive(shell) {
+            return Some(k.d.clone());
         }
         self.terminals.remove(&key);
         None
     }
 
     /// Remembers an answer for the call (never for an [`Origin::Alone`] request); `AllowSsh` for the client process
-    /// only (nothing without one); `AllowTerminal` also for the terminal (`shell` and the key).
+    /// only (nothing without one); `AllowTerminal` also for the terminal (`shell` and the key). `about`: what the
+    /// settings show of it.
+    #[allow(clippy::too_many_arguments)]
     pub fn remember(
         &mut self,
         mark: &Mark,
@@ -148,14 +212,18 @@ impl Book {
         answer: Answer,
         id: &str,
         now: i64,
+        about: &About,
     ) {
         if matches!(mark.origin, Origin::Alone(_)) {
             return;
         }
-        let d = Decision {
-            id: id.to_owned(),
-            answer,
-            at: now,
+        let d = Kept {
+            d: Decision {
+                id: id.to_owned(),
+                answer,
+                at: now,
+            },
+            about: about.clone(),
         };
         if answer == Answer::AllowSsh {
             if let Some(client) = client {
@@ -175,17 +243,109 @@ impl Book {
     /// Forgets every answer past the time limit or whose root (or client, or shell) has ended.
     pub fn sweep(&mut self, now: i64, alive: &dyn Fn(&ProcId) -> bool) {
         let limit = self.limit;
-        self.calls.retain(|m, d| {
-            now - d.at < limit
+        self.calls.retain(|m, k| {
+            now - k.d.at < limit
                 && match &m.origin {
                     Origin::Root(p) => alive(p),
                     Origin::Alone(_) => true,
                 }
         });
         self.ssh
-            .retain(|(_, client), d| now - d.at < limit && alive(client));
+            .retain(|(_, client), k| now - k.d.at < limit && alive(client));
         self.terminals
-            .retain(|(shell, _), d| now - d.at < limit && alive(shell));
+            .retain(|(shell, _), k| now - k.d.at < limit && alive(shell));
+    }
+
+    /// The answers remembered now, one per record ID, newest first, after forgetting what ran out (as [`Book::sweep`]).
+    pub fn answers(&mut self, now: i64, alive: &dyn Fn(&ProcId) -> bool) -> Vec<Remembered> {
+        self.sweep(now, alive);
+        let mut out: Vec<Remembered> = Vec::new();
+        let places = self
+            .calls
+            .values()
+            .map(|k| (Cover::Call, k))
+            .chain(self.ssh.values().map(|k| (Cover::Ssh, k)))
+            .chain(self.terminals.values().map(|k| (Cover::Terminal, k)));
+        for (cover, k) in places {
+            match out.iter_mut().find(|r| r.decision.id == k.d.id) {
+                Some(r) => {
+                    if !r.covers.contains(&cover) {
+                        r.covers.push(cover);
+                        r.covers.sort();
+                    }
+                }
+                None => out.push(Remembered {
+                    decision: k.d.clone(),
+                    left: (k.d.at + self.limit - now).max(0),
+                    covers: vec![cover],
+                    about: k.about.clone(),
+                }),
+            }
+        }
+        out.sort_by(|a, b| {
+            b.decision
+                .at
+                .cmp(&a.decision.at)
+                .then_with(|| b.decision.id.cmp(&a.decision.id))
+        });
+        out
+    }
+
+    /// Forgets the answer of record `id` everywhere it is kept (the call and the terminal of an "allow this
+    /// terminal"); what it was, when it was remembered.
+    pub fn forget(&mut self, id: &str, now: i64) -> Option<Remembered> {
+        let mut found: Option<Remembered> = None;
+        let limit = self.limit;
+        let mut note = |cover: Cover, k: &Kept| {
+            let r = found.get_or_insert_with(|| Remembered {
+                decision: k.d.clone(),
+                left: (k.d.at + limit - now).max(0),
+                covers: Vec::new(),
+                about: k.about.clone(),
+            });
+            if !r.covers.contains(&cover) {
+                r.covers.push(cover);
+            }
+        };
+        self.calls.retain(|_, k| {
+            let hit = k.d.id == id;
+            if hit {
+                note(Cover::Call, k);
+            }
+            !hit
+        });
+        self.ssh.retain(|_, k| {
+            let hit = k.d.id == id;
+            if hit {
+                note(Cover::Ssh, k);
+            }
+            !hit
+        });
+        self.terminals.retain(|_, k| {
+            let hit = k.d.id == id;
+            if hit {
+                note(Cover::Terminal, k);
+            }
+            !hit
+        });
+        if let Some(r) = found.as_mut() {
+            r.covers.sort();
+        }
+        found
+    }
+
+    /// Forgets every answer; what they were, newest first.
+    pub fn forget_all(&mut self, now: i64) -> Vec<Remembered> {
+        let all = self.answers(now, &|_| true);
+        self.calls.clear();
+        self.ssh.clear();
+        self.terminals.clear();
+        all
+    }
+
+    /// How long an answer lasts, in seconds.
+    pub fn limit(&self) -> i64 {
+        self.limit
     }
 
     /// How many answers are remembered.
@@ -309,7 +469,7 @@ mod tests {
         let mut b = Book::new(HOUR);
         let m = mark(10, "K", "deploy");
         assert_eq!(b.lookup(&m, None, None, 0, &everyone), None);
-        b.remember(&m, None, None, Answer::Allow, "r1", 0);
+        b.remember(&m, None, None, Answer::Allow, "r1", 0, &About::default());
         let d = b.lookup(&m, None, None, 5, &everyone).unwrap();
         assert_eq!((d.id.as_str(), d.answer), ("r1", Answer::Allow));
         assert_eq!(
@@ -336,7 +496,15 @@ mod tests {
             None,
             "a reused PID"
         );
-        b.remember(&mark(12, "K", ""), None, None, Answer::Deny, "r2", 7);
+        b.remember(
+            &mark(12, "K", ""),
+            None,
+            None,
+            Answer::Deny,
+            "r2",
+            7,
+            &About::default(),
+        );
         assert_eq!(
             b.lookup(&mark(12, "K", ""), None, None, 8, &everyone)
                 .map(|d| d.answer),
@@ -350,14 +518,14 @@ mod tests {
     fn forgotten_at_the_time_limit_or_when_the_root_ends() {
         let mut b = Book::new(HOUR);
         let m = mark(10, "K", "r");
-        b.remember(&m, None, None, Answer::Allow, "r1", 100);
+        b.remember(&m, None, None, Answer::Allow, "r1", 100, &About::default());
         assert!(
             b.lookup(&m, None, None, 100 + HOUR - 1, &everyone)
                 .is_some()
         );
         assert!(b.lookup(&m, None, None, 100 + HOUR, &everyone).is_none());
         assert!(b.is_empty(), "forgotten, not only hidden");
-        b.remember(&m, None, None, Answer::Allow, "r2", 200);
+        b.remember(&m, None, None, Answer::Allow, "r2", 200, &About::default());
         let ended = |p: &ProcId| p.pid != 10;
         assert!(b.lookup(&m, None, None, 201, &ended).is_none());
         assert!(b.is_empty());
@@ -371,7 +539,7 @@ mod tests {
             key: "K".into(),
             reason: String::new(),
         };
-        b.remember(&m, None, None, Answer::Allow, "r1", 0);
+        b.remember(&m, None, None, Answer::Allow, "r1", 0, &About::default());
         assert!(b.is_empty());
         assert_eq!(b.lookup(&m, None, None, 1, &everyone), None);
     }
@@ -387,6 +555,7 @@ mod tests {
             Answer::AllowTerminal,
             "r1",
             0,
+            &About::default(),
         );
         let later = mark(61, "K", "");
         let d = b.lookup(&later, None, Some(&shell), 10, &everyone).unwrap();
@@ -413,6 +582,7 @@ mod tests {
             Answer::Allow,
             "r2",
             20,
+            &About::default(),
         );
         assert_eq!(
             b.lookup(&mark(71, "K", ""), None, Some(&shell), 21, &everyone)
@@ -427,8 +597,24 @@ mod tests {
     #[test]
     fn a_sweep_forgets_what_ran_out() {
         let mut b = Book::new(HOUR);
-        b.remember(&mark(1, "K", ""), None, None, Answer::Allow, "a", 0);
-        b.remember(&mark(2, "K", ""), None, None, Answer::Allow, "b", HOUR / 2);
+        b.remember(
+            &mark(1, "K", ""),
+            None,
+            None,
+            Answer::Allow,
+            "a",
+            0,
+            &About::default(),
+        );
+        b.remember(
+            &mark(2, "K", ""),
+            None,
+            None,
+            Answer::Allow,
+            "b",
+            HOUR / 2,
+            &About::default(),
+        );
         b.remember(
             &mark(3, "K", ""),
             None,
@@ -436,6 +622,7 @@ mod tests {
             Answer::AllowTerminal,
             "c",
             HOUR / 2,
+            &About::default(),
         );
         assert_eq!(b.len(), 4, "two calls, a terminal and its call");
         b.sweep(HOUR, &|p| p.pid != 2);
@@ -449,7 +636,15 @@ mod tests {
         let mut b = Book::new(HOUR);
         let m = mark(10, "K", "check");
         let ssh = proc(20);
-        b.remember(&m, Some(&ssh), None, Answer::AllowSsh, "r1", 0);
+        b.remember(
+            &m,
+            Some(&ssh),
+            None,
+            Answer::AllowSsh,
+            "r1",
+            0,
+            &About::default(),
+        );
         let d = b.lookup(&m, Some(&ssh), None, 5, &everyone).unwrap();
         assert_eq!((d.id.as_str(), d.answer), ("r1", Answer::AllowSsh));
         assert_eq!(
@@ -489,7 +684,15 @@ mod tests {
         let mut b = Book::new(HOUR);
         let m = mark(10, "K", "");
         let ssh = proc(20);
-        b.remember(&m, Some(&ssh), None, Answer::AllowSsh, "r1", 100);
+        b.remember(
+            &m,
+            Some(&ssh),
+            None,
+            Answer::AllowSsh,
+            "r1",
+            100,
+            &About::default(),
+        );
         assert!(
             b.lookup(&m, Some(&ssh), None, 100 + HOUR - 1, &everyone)
                 .is_some()
@@ -499,17 +702,41 @@ mod tests {
                 .is_none()
         );
         assert!(b.is_empty(), "forgotten, not only hidden");
-        b.remember(&m, Some(&ssh), None, Answer::AllowSsh, "r2", 200);
+        b.remember(
+            &m,
+            Some(&ssh),
+            None,
+            Answer::AllowSsh,
+            "r2",
+            200,
+            &About::default(),
+        );
         let ssh_ended = |p: &ProcId| p.pid != 20;
         assert!(b.lookup(&m, Some(&ssh), None, 201, &ssh_ended).is_none());
         assert!(b.is_empty());
-        b.remember(&m, Some(&ssh), None, Answer::AllowSsh, "r3", 300);
+        b.remember(
+            &m,
+            Some(&ssh),
+            None,
+            Answer::AllowSsh,
+            "r3",
+            300,
+            &About::default(),
+        );
         b.sweep(301, &ssh_ended);
         assert!(
             b.is_empty(),
             "the sweep forgets it when its process has ended"
         );
-        b.remember(&m, Some(&ssh), None, Answer::AllowSsh, "r4", 400);
+        b.remember(
+            &m,
+            Some(&ssh),
+            None,
+            Answer::AllowSsh,
+            "r4",
+            400,
+            &About::default(),
+        );
         b.sweep(400 + HOUR, &everyone);
         assert!(b.is_empty(), "and at the time limit");
     }
@@ -517,14 +744,30 @@ mod tests {
     #[test]
     fn allowing_an_ssh_is_remembered_only_for_a_known_process_of_a_call() {
         let mut b = Book::new(HOUR);
-        b.remember(&mark(10, "K", ""), None, None, Answer::AllowSsh, "r1", 0);
+        b.remember(
+            &mark(10, "K", ""),
+            None,
+            None,
+            Answer::AllowSsh,
+            "r1",
+            0,
+            &About::default(),
+        );
         assert!(b.is_empty(), "no client: this request only");
         let alone = Mark {
             origin: Origin::Alone(7),
             key: "K".into(),
             reason: String::new(),
         };
-        b.remember(&alone, Some(&proc(20)), None, Answer::AllowSsh, "r2", 0);
+        b.remember(
+            &alone,
+            Some(&proc(20)),
+            None,
+            Answer::AllowSsh,
+            "r2",
+            0,
+            &About::default(),
+        );
         assert!(b.is_empty(), "a request that cannot be tied to a call");
     }
 
@@ -532,7 +775,15 @@ mod tests {
     fn the_answers_for_the_call_still_cover_every_ssh() {
         let mut b = Book::new(HOUR);
         let m = mark(10, "K", "");
-        b.remember(&m, Some(&proc(20)), None, Answer::Allow, "r1", 0);
+        b.remember(
+            &m,
+            Some(&proc(20)),
+            None,
+            Answer::Allow,
+            "r1",
+            0,
+            &About::default(),
+        );
         assert_eq!(
             b.lookup(&m, Some(&proc(21)), None, 1, &everyone)
                 .map(|d| d.id),
@@ -540,7 +791,15 @@ mod tests {
             "allow this call"
         );
         let n = mark(11, "K", "");
-        b.remember(&n, Some(&proc(30)), None, Answer::Deny, "r2", 0);
+        b.remember(
+            &n,
+            Some(&proc(30)),
+            None,
+            Answer::Deny,
+            "r2",
+            0,
+            &About::default(),
+        );
         assert_eq!(
             b.lookup(&n, Some(&proc(31)), None, 1, &everyone)
                 .map(|d| d.answer),
@@ -549,8 +808,24 @@ mod tests {
         );
         // this ssh, then (in the window of another ssh of the call) this call: the call's answer first
         let o = mark(12, "K", "");
-        b.remember(&o, Some(&proc(40)), None, Answer::AllowSsh, "r3", 0);
-        b.remember(&o, Some(&proc(41)), None, Answer::Allow, "r4", 1);
+        b.remember(
+            &o,
+            Some(&proc(40)),
+            None,
+            Answer::AllowSsh,
+            "r3",
+            0,
+            &About::default(),
+        );
+        b.remember(
+            &o,
+            Some(&proc(41)),
+            None,
+            Answer::Allow,
+            "r4",
+            1,
+            &About::default(),
+        );
         assert_eq!(
             b.lookup(&o, Some(&proc(40)), None, 2, &everyone)
                 .map(|d| d.id),
@@ -608,5 +883,183 @@ mod tests {
         assert_eq!(q.asking(&mark(2, "K", "a")), None);
         q.done(t);
         assert_eq!(q.asking(&a), None);
+    }
+
+    fn about(name: &str) -> About {
+        About {
+            key: "K".into(),
+            comment: Some("GitHub".into()),
+            rule: "parent".into(),
+            root: Some(Named {
+                pid: 10,
+                name: "explorer.exe".into(),
+            }),
+            client: Some(Named {
+                pid: 20,
+                name: name.into(),
+            }),
+            reason: String::new(),
+            distro: None,
+        }
+    }
+
+    #[test]
+    fn the_answers_are_listed_once_each_newest_first_after_a_sweep() {
+        let mut b = Book::new(HOUR);
+        b.remember(
+            &mark(1, "K", ""),
+            None,
+            None,
+            Answer::Allow,
+            "a",
+            0,
+            &about("a.exe"),
+        );
+        b.remember(
+            &mark(2, "K", ""),
+            None,
+            Some(&proc(9)),
+            Answer::AllowTerminal,
+            "t",
+            10,
+            &about("t.exe"),
+        );
+        b.remember(
+            &mark(3, "K", ""),
+            Some(&proc(30)),
+            None,
+            Answer::AllowSsh,
+            "s",
+            20,
+            &about("s.exe"),
+        );
+        b.remember(
+            &mark(4, "K", ""),
+            None,
+            None,
+            Answer::Deny,
+            "d",
+            30,
+            &about("Orca.exe"),
+        );
+        b.remember(
+            &mark(5, "K", ""),
+            None,
+            None,
+            Answer::Allow,
+            "gone",
+            40,
+            &about("x.exe"),
+        );
+        let list = b.answers(100, &|p| p.pid != 5);
+        let seen: Vec<(&str, Vec<Cover>, i64)> = list
+            .iter()
+            .map(|r| (r.decision.id.as_str(), r.covers.clone(), r.left))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("d", vec![Cover::Call], HOUR - 70),
+                ("s", vec![Cover::Ssh], HOUR - 80),
+                ("t", vec![Cover::Call, Cover::Terminal], HOUR - 90),
+                ("a", vec![Cover::Call], HOUR - 100),
+            ],
+            "one entry for the terminal answer; the ended root is swept"
+        );
+        assert_eq!(list[0].decision.answer, Answer::Deny);
+        assert_eq!(list[0].about, about("Orca.exe"));
+        assert_eq!(b.len(), 5, "the terminal answer is kept in two places");
+    }
+
+    #[test]
+    fn a_forgotten_denial_no_longer_covers_its_call() {
+        let mut b = Book::new(HOUR);
+        let m = mark(10, "K", "");
+        b.remember(&m, None, None, Answer::Deny, "d", 0, &about("Orca.exe"));
+        b.remember(
+            &mark(11, "K", ""),
+            None,
+            None,
+            Answer::Allow,
+            "a",
+            0,
+            &about("x.exe"),
+        );
+        assert_eq!(
+            b.lookup(&m, None, None, 5, &everyone).map(|d| d.answer),
+            Some(Answer::Deny)
+        );
+        assert_eq!(b.forget("nope", 5), None, "an ID not remembered");
+        let gone = b.forget("d", 5).expect("remembered");
+        assert_eq!(
+            (gone.decision.answer, gone.covers.clone()),
+            (Answer::Deny, vec![Cover::Call])
+        );
+        assert_eq!(
+            gone.about.client.map(|c| c.name),
+            Some("Orca.exe".to_owned())
+        );
+        assert_eq!(
+            b.lookup(&m, None, None, 6, &everyone),
+            None,
+            "the next request of the call finds no answer: its window asks again"
+        );
+        assert_eq!(b.forget("d", 6), None, "forgotten once");
+        assert_eq!(b.len(), 1, "the other answer stays");
+    }
+
+    #[test]
+    fn forgetting_a_terminal_answer_forgets_its_call_and_its_terminal() {
+        let mut b = Book::new(HOUR);
+        let shell = proc(50);
+        b.remember(
+            &mark(60, "K", ""),
+            None,
+            Some(&shell),
+            Answer::AllowTerminal,
+            "t",
+            0,
+            &About::default(),
+        );
+        let r = b.forget("t", 1).expect("remembered");
+        assert_eq!(r.covers, [Cover::Call, Cover::Terminal]);
+        assert!(b.is_empty());
+        assert_eq!(
+            b.lookup(&mark(61, "K", ""), None, Some(&shell), 2, &everyone),
+            None
+        );
+    }
+
+    #[test]
+    fn forgetting_all_empties_the_book() {
+        let mut b = Book::new(HOUR);
+        b.remember(
+            &mark(1, "K", ""),
+            None,
+            None,
+            Answer::Deny,
+            "a",
+            0,
+            &About::default(),
+        );
+        b.remember(
+            &mark(2, "K", ""),
+            Some(&proc(3)),
+            None,
+            Answer::AllowSsh,
+            "b",
+            1,
+            &About::default(),
+        );
+        let all = b.forget_all(2);
+        assert_eq!(
+            all.iter()
+                .map(|r| r.decision.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        assert!(b.is_empty());
+        assert!(b.forget_all(3).is_empty());
+        assert_eq!(Cover::Terminal.as_str(), "terminal");
     }
 }

@@ -832,6 +832,138 @@ fn the_pipe_is_for_this_user_only_and_the_relay_needs_its_name_free() {
     assert!(err.contains("cannot serve"), "{err}");
 }
 
+/// `op-reason.exe --settings answers …` for this sandbox's relay (design
+/// `docs/superpowers/specs/2026-12-10-forget-answers-design.md` §6).
+fn answers_cli(sb: &Sandbox, args: &[&str]) -> Output {
+    Command::new(exe())
+        .args(["--settings", "answers"])
+        .args(args)
+        .arg("--pipe")
+        .arg(sb.pipe())
+        .env("LOCALAPPDATA", sb.lad())
+        .env("OPREASON_LANG", "en")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run --settings answers")
+}
+
+#[test]
+fn the_control_pipe_is_for_this_user_only_and_answers_what_the_relay_remembers() {
+    let _g = serial();
+    let sb = Sandbox::new("ctl");
+    let _agent = sb.agent();
+    let relay = sb.relay(&[], &[]);
+    let pid = relay.0.id();
+    let ctl = format!(r"\\.\pipe\op-reason-ssh-relay-ctl-{pid}");
+    assert!(
+        wait_until(Duration::from_secs(5), || answers_cli(&sb, &["--json"])
+            .status
+            .code()
+            == Some(0)),
+        "the control pipe is up"
+    );
+    let dacl = pipe_dacl(&ctl);
+    let sid = user_sid();
+    assert_eq!(dacl.matches("(A;").count(), 1, "one entry: {dacl}");
+    let named = dacl.contains(&sid) || (sid.ends_with("-500") && dacl.contains(";;;LA)"));
+    assert!(named && dacl.starts_with("D:P"), "{dacl} for {sid}");
+    let out = answers_cli(&sb, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: Value = serde_json::from_str(&text(&out)).expect("JSON");
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["pid"], pid);
+    assert_eq!(v["answers"], serde_json::json!([]));
+    let out = answers_cli(&sb, &[]);
+    assert_eq!(text(&out), "no answers are remembered\n", "{out:?}");
+    let out = answers_cli(&sb, &["forget", "nope"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(text(&out), "not remembered: nope\n");
+    assert!(
+        !sb.records().iter().any(|r| r["event"] == "ssh-forget"),
+        "nothing forgotten, nothing recorded"
+    );
+    drop(relay);
+    let out = answers_cli(&sb, &["--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(text(&out).contains(r#""error":"not-running""#), "{out:?}");
+}
+
+#[test]
+fn a_forgotten_denial_asks_again() {
+    if !on_ci() {
+        eprintln!("skipped: it clicks with the real mouse (set CI=1 to run it)");
+        return;
+    }
+    let _g = serial();
+    let sb = Sandbox::new("forget");
+    let _agent = sb.agent();
+    let _relay = sb.relay(&[], &[]);
+    let a = sb.client(Some("forget check"), &["sign"]).spawn().unwrap();
+    answer(false);
+    assert_eq!(text(&a.wait_with_output().unwrap()), "sign 5\n");
+    let t0 = Instant::now();
+    let b = sb.client(Some("forget check"), &["sign"]).output().unwrap();
+    assert_eq!(text(&b), "sign 5\n", "the denial covers the call");
+    assert!(t0.elapsed() < Duration::from_secs(5), "at once");
+    let denied = sb.signs()[0]["id"].as_str().unwrap().to_owned();
+    let out = answers_cli(&sb, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: Value = serde_json::from_str(&text(&out)).expect("JSON");
+    let list = v["answers"].as_array().expect("answers");
+    assert_eq!(list.len(), 1, "{v}");
+    assert_eq!(list[0]["id"], denied.as_str());
+    assert_eq!(list[0]["answer"], "deny");
+    assert_eq!(list[0]["covers"], serde_json::json!(["call"]));
+    assert_eq!(list[0]["key"]["fp"], KEY_FP);
+    assert_eq!(list[0]["reason"], "forget check");
+    assert!(
+        list[0]["client"]["name"]
+            .as_str()
+            .is_some_and(|e| e.to_ascii_lowercase().ends_with("fake-ssh.exe")),
+        "{v}"
+    );
+    let out = answers_cli(&sb, &["forget", &denied]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(text(&out).starts_with("forgotten: Denied"), "{out:?}");
+    // the same call asks again
+    let c = sb.client(Some("forget check"), &["sign"]).spawn().unwrap();
+    answer(true);
+    assert_eq!(
+        text(&c.wait_with_output().unwrap()),
+        "sign 14\n",
+        "the window asked again and allowed it"
+    );
+    let forgets: Vec<Value> = sb
+        .records()
+        .into_iter()
+        .filter(|r| r["event"] == "ssh-forget")
+        .collect();
+    assert_eq!(forgets.len(), 1, "{forgets:?}");
+    let f = &forgets[0];
+    assert_eq!(f["decision"], denied.as_str());
+    assert_eq!(f["answer"], "deny");
+    assert_eq!(f["from"], "cli");
+    assert_eq!(f["all"], false);
+    assert!(
+        f["by"]["exe"]
+            .as_str()
+            .is_some_and(|e| e.to_ascii_lowercase().ends_with("op-reason.exe")),
+        "{f}"
+    );
+    let signs = sb.signs();
+    let results: Vec<&str> = signs
+        .iter()
+        .map(|s| s["result"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(results, ["denied", "denied", "allowed"]);
+    let out = answers_cli(&sb, &["forget", "--all"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        text(&out).starts_with("forgotten: Allowed (this call)"),
+        "{out:?}"
+    );
+}
+
 #[test]
 fn one_relay_per_logon_session_and_status() {
     let _g = serial();

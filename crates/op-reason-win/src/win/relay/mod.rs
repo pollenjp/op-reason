@@ -7,11 +7,14 @@
 //! on, and shows the window when its turn comes ([`ask`]); one forgets decisions once a minute; one watches the relay's
 //! parent process (§15); one waits for Ctrl+C while a console is attached; one records a window that does not appear
 //! within five seconds (design `2026-11-22-front-after-allow-design.md` §12); one holds the icon in the notification
-//! area ([`tray`], design `2026-11-23-settings-design.md` §12); and, from the first signature that passes without a
-//! window, one shows the toasts (design `2026-11-18-pass-toasts-design.md` §4).
+//! area ([`tray`], design `2026-11-23-settings-design.md` §12); one serves the control pipe, where the settings list
+//! the remembered answers and forget them ([`ctl`], design `2026-12-10-forget-answers-design.md` §4), with a thread per
+//! request; and, from the first signature that passes without a window, one shows the toasts (design
+//! `2026-11-18-pass-toasts-design.md` §4).
 
 mod ask;
 mod conn;
+mod ctl;
 mod peer;
 pub(crate) mod pipe;
 mod tray;
@@ -259,6 +262,7 @@ pub fn run(args: &[OsString]) -> i32 {
     let shared = Arc::new(Shared::new(opts));
     watch_stop(&shared);
     write_info(&shared, &args);
+    ctl::start(&shared);
     tray::start(shared.opts.mode.as_str(), shared.opts.task.is_some());
     let parent = Parent::find();
     shared.relay_record_with(
