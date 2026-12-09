@@ -52,8 +52,9 @@
 # The settings window (op-reason.exe --settings) in English and in Japanese, with a temporary profile where the skill is
 # placed on Windows, and, with -FakeSsh, two WSL distributions through the fake wsl.exe: one that runs without the
 # skill and one that does not run (docs/superpowers/specs/2026-11-23-settings-design.md). With -FakeSsh, then once
-# more with a relay on the default pipe that remembers a denial (a click on Deny) and an allowance: the group of the
-# remembered answers, the denial first and in red (docs/superpowers/specs/2026-12-10-forget-answers-design.md).
+# more with a relay on the default pipe that remembers a denial (a click on Deny) and an allowance: the row of the
+# remembered answers in the SSH relay group, the denial first and in red
+# (docs/superpowers/specs/2026-12-10-forget-answers-design.md).
 #
 # ASCII only: Japanese strings are written as \u escapes (Windows PowerShell would misread a file without a BOM).
 [CmdletBinding()]

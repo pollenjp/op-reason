@@ -1182,13 +1182,17 @@ impl App {
             SetBkMode(item.hDC, TRANSPARENT);
             SetTextColor(item.hDC, COLORREF(fore));
             rc.left += controls::scale(4, self.dpi.get());
-            let mut text = text;
-            DrawTextW(
-                item.hDC,
-                &mut text,
-                &mut rc,
-                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-            );
+            // Nothing to write for an empty line (the field before the first read): DrawTextW is never handed an empty
+            // slice, whose pointer is dangling
+            if !text.is_empty() {
+                let mut text = text;
+                DrawTextW(
+                    item.hDC,
+                    &mut text,
+                    &mut rc,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+            }
             if (state.0 & ODS_FOCUS.0) != 0 {
                 let _ = DrawFocusRect(item.hDC, &item.rcItem);
             }
