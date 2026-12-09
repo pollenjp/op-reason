@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **An app started from a launcher is the root of its own SSH call.** The relay made the client's parent the root of a
+  call that no Claude Code and no interactive shell is above, for a program that starts `ssh.exe` itself. For an app
+  that talks to the agent's pipe itself (an Electron app such as Orca, started from the Start menu), that parent was
+  `explorer.exe`: an answer outlived the app (starting it again did not undo a denial) and covered every other app
+  started from Explorer for 60 minutes. Now, when the client's parent is a launcher (`explorer.exe`, `sihost.exe`,
+  `StartMenuExperienceHost.exe`, `userinit.exe`, `winlogon.exe`, `wininit.exe`, `services.exe`, `svchost.exe`,
+  `taskhostw.exe`; on Linux `systemd` and `init` for `op-reason-ssh`), the client itself is the root, and the records
+  say `"rule":"client"`. An `ssh.exe` started from a shortcut or as a scheduled task's action is likewise one call per
+  ssh. Programs that start ssh themselves (`git`, herdr-core, an editor) keep their root. An older relay reads a WSL
+  call's `client` as `parent`, with the same root.
+
 ## 0.11.0 — 2026-12-07
 
 - **Per-user Windows MSI installer (`op-reason-windows.msi`, with `.sha256`).** Each release now ships an x64 WiX

@@ -271,8 +271,10 @@ no GPU, no swap chain, no wait for the display's refresh); the windows of `op` c
    snapshot (a parent created after its child ends the chain), each process's command line
    (`ProcessCommandLineInformation`), and the client's environment and directory (from its PEB). The root by the rules
    of `tests/cases/roots.json`: a `claude.exe` ancestor's child; else an interactive shell's child (a shell whose
-   arguments run no command and no script; this rule also gives the shell, for the terminal answer); else the client's
-   parent. The facts that `op-reason-ssh` puts first on `ssh.exe`'s command line (`-o#OPREASON_SSH_CALL=<base64>`,
+   arguments run no command and no script; this rule also gives the shell, for the terminal answer); else, when the
+   client's parent is a launcher (`explorer.exe`, `sihost.exe`, `StartMenuExperienceHost.exe`, `userinit.exe`,
+   `winlogon.exe`, `wininit.exe`, `services.exe`, `svchost.exe`, `taskhostw.exe`), the client itself (rule `client`: an
+   app that speaks to the agent itself, started from the Start menu); else the client's parent. The facts that `op-reason-ssh` puts first on `ssh.exe`'s command line (`-o#OPREASON_SSH_CALL=<base64>`,
    which OpenSSH skips as a comment) are taken off the arguments of the client and of the processes above it before
    anything reads or shows them. A client
    whose parent is `wsl.exe`, `wslhost.exe` or `C:\Windows\System32\bash.exe` is a WSL call: its root, caller, place and
@@ -356,7 +358,7 @@ the record with that answer.
 
 | `event` | Fields |
 | --- | --- |
-| `ssh-sign` | `v`, `id`, `time`, `epoch`, `mode` (`per-call`, `show-only`), `result` (`allowed`, `passed`, `denied`, `timeout`, `dismissed`, `gone`, `signed`, `failed` (1Password refused), `no-answer`, `no-upstream`, `lock-timeout`, `no-window`, `malformed`), `seconds` (to a tenth), `answer` (`allow`, `allow-ssh`, `allow-terminal`, `deny`), `decision` (the `id` of the record whose answer covered it; then the call's facts are there), `by` (with `decision`: that record's answer), `call` (`rule`: `claude`, `shell`, `parent`, `alone`, `unbound`; `root` and `shell`: `pid`, `start`, `name`, `cmd`; `distro`), `caller` (as in `start`; `type` also `program`), `session`, `reason` (≤ 500), `reason_source` (where the reason came from, `OPREASON_SSH_REASON_SOURCE`: `bash-description`, `powershell-description`; only with a reason that carried one), `client` (`pid`, `exe`, `cmd` masked, ≤ 1000), `key` (`fp`, `comment`, `type`), `purpose` (`kind`: `userauth` with `user`, `sshsig` with `namespace`, `other`), `host` (`name` from the command line, `fp`, and `onward` for a forwarded connection), `forwarded`, `prompt` (after a click that allows: `front`, whether the window came to the front; `seen`, the seconds to 1Password's prompt or null; `hint`, the seconds to the guide (the window lit up, and the pointer at the tray) or null) |
+| `ssh-sign` | `v`, `id`, `time`, `epoch`, `mode` (`per-call`, `show-only`), `result` (`allowed`, `passed`, `denied`, `timeout`, `dismissed`, `gone`, `signed`, `failed` (1Password refused), `no-answer`, `no-upstream`, `lock-timeout`, `no-window`, `malformed`), `seconds` (to a tenth), `answer` (`allow`, `allow-ssh`, `allow-terminal`, `deny`), `decision` (the `id` of the record whose answer covered it; then the call's facts are there), `by` (with `decision`: that record's answer), `call` (`rule`: `claude`, `shell`, `client`, `parent`, `alone`, `unbound`; `root` and `shell`: `pid`, `start`, `name`, `cmd`; `distro`), `caller` (as in `start`; `type` also `program`), `session`, `reason` (≤ 500), `reason_source` (where the reason came from, `OPREASON_SSH_REASON_SOURCE`: `bash-description`, `powershell-description`; only with a reason that carried one), `client` (`pid`, `exe`, `cmd` masked, ≤ 1000), `key` (`fp`, `comment`, `type`), `purpose` (`kind`: `userauth` with `user`, `sshsig` with `namespace`, `other`), `host` (`name` from the command line, `fp`, and `onward` for a forwarded connection), `forwarded`, `prompt` (after a click that allows: `front`, whether the window came to the front; `seen`, the seconds to 1Password's prompt or null; `hint`, the seconds to the guide (the window lit up, and the pointer at the tray) or null) |
 | `ssh-relay` | `v`, `id`, `time`, `epoch`, `what` (`start`, `exit`, `no-prompt`, `no-parent`, `parent-ended`, `window-stuck`, `window-unstuck`), `mode`, `pipe`, `upstream`, `limit` (seconds), `pid`, `parent`, `detail` (`start`: the console it had, `console: none`, `console: own` or `console: shared`; `window-stuck`: the step its thread waits in, one of `factories`, `layout`, `create`, `show`, `target`, `draw`, `holder`, `toast`; `window-unstuck`: `after <seconds> s`) |
 
 Command lines are masked with the rules of `op` calls, without the rule for what follows `--`, and inside every argument
@@ -377,9 +379,9 @@ built that way (§2 of the same design).
 ### op-reason-ssh (WSL)
 
 The WSL executable under the name `op-reason-ssh` walks `/proc` from itself (stat and cmdline; a parent that started
-after its child ends the chain), applies the same rules to find the root (`claude`, an interactive shell, the parent),
-collects the caller as the wrapper does (Claude Code, `CLAUDE_CODE_SESSION_ID`, herdr's workspace with its label within
-a second, the place), `WSL_DISTRO_NAME`, `OPREASON_SSH_REASON` (a `pct:` value decoded, then normalized) and, with a
+after its child ends the chain), applies the same rules to find the root (`claude`, an interactive shell, itself when
+its parent is `systemd` or `init`, the parent), collects the caller as the wrapper does (Claude Code,
+`CLAUDE_CODE_SESSION_ID`, herdr's workspace with its label within a second, the place), `WSL_DISTRO_NAME`, `OPREASON_SSH_REASON` (a `pct:` value decoded, then normalized) and, with a
 reason, `OPREASON_SSH_REASON_SOURCE` (as `reason_source`, at most 50 characters), and puts them first on `ssh.exe`'s
 command line as `-o#OPREASON_SSH_CALL=<base64 of the ASCII JSON>`, an option that every OpenSSH skips as a comment
 (the JSON is at most 24,000 characters, and short enough that the command line stays within 32,000: the root's masked
