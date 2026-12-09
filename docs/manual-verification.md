@@ -6,7 +6,8 @@ CI runs op-reason with fake `op-reason.exe`, `powershell.exe` and `op.exe` only:
 there, and the Windows runners have no WSL2. These checks need a person, a Windows machine with the 1Password app and
 the 1Password CLI, and WSL. The WSL checks (1–14 and R) take about 30 minutes and show about fifteen approval prompts.
 The checks of the references (F) add about ten minutes, the checks of a batch (B) about ten minutes, the checks of calls approved ahead (P) about fifteen minutes, the checks of the SSH relay (S) about an hour, the checks of
-the settings (G) about twenty minutes, the checks of the look (V) about fifteen minutes.
+the settings (G) about twenty minutes, the checks of the remembered answers (K) about ten minutes, the checks of the look
+(V) about fifteen minutes.
 
 ## Rules while checking
 
@@ -499,6 +500,23 @@ Preparation:
 | G17 | Restart Explorer (Task Manager → **Windows Explorer** → **Restart**) | The relay's icon comes back within a few seconds |
 | G18 | With the relay running (G2's task), log off and on again | The relay's icon is in the notification area after the logon (the task may start the relay before the taskbar is there) |
 | G19 | `& $exe --settings set relay.autostart off`; restore the `settings.json` of preparation 3; turn the other task of preparation 2 on again | The task is gone, no relay of op-reason's task answers, and its icon is gone |
+
+## Checks of the remembered answers (K1–K6)
+
+The settings list the answers the relay remembers and forget one
+([2026-12-10-forget-answers-design.md](superpowers/specs/2026-12-10-forget-answers-design.md)). It needs a per-call
+relay on `\\.\pipe\op-reason-ssh-agent` of this pull request (op-reason's task, as in G2), the real 1Password, and a
+PowerShell with `$env:SSH_AUTH_SOCK = '\\.\pipe\op-reason-ssh-agent'`. K5 also needs a program that talks to the relay's
+pipe directly and lives on (the case that made this change: an Electron app such as Orca started from Explorer).
+
+| # | Do | Expect |
+| --- | --- | --- |
+| K1 | `$env:OPREASON_SSH_REASON = 'check K1'; ssh -T git@github.com`; click **Deny**. Run it again | The second run fails at once without a window (`denied`, `"by":"deny"` in `ssh-log.jsonl`) |
+| K2 | `& $exe --settings answers`; then `--json` | One line: "Denied", the caller (the root with its PID and rule, then `ssh.exe` with its PID), the key's name in 1Password, the time and the minutes left, and the record ID of K1's click. The JSON has `"answer":"deny"`, `"covers":["call"]` and that `id` |
+| K3 | `& $exe --settings`: the group **Remembered answers** | The denial's row in red on a light red background, first; **Forget this answer** acts once the row is chosen. Choose it and click **Forget this answer**: the row goes | 
+| K4 | Run K1's command again | op-reason's window asks again. Allow it and approve 1Password: `Hi <user>!`. `& $exe --log --since 10m` has "SSH answer forgotten (deny)" with "Human (window)" and the record ID |
+| K5 | Start the program of the preparation from Explorer, let it ask for the key, and **Deny**; then forget that answer from the settings window, and let the program ask again (without restarting it) | Before the forget, its requests fail at once (the root `explorer.exe`, rule `parent`, or the program itself once approach B is in); after it, op-reason's window asks again |
+| K6 | Allow two calls; `& $exe --settings answers forget --all`; from WSL, `op-reason --settings answers` | Two "forgotten:" lines; `ssh-log.jsonl` has two `ssh-forget` records with `"all":true` and `"from":"cli"`; from WSL, "no answers are remembered" |
 
 ## Checks of the console window (N1–N11)
 

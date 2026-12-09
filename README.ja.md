@@ -277,7 +277,7 @@ op-reason のウィンドウ・トースト・通知 (と `op-reason --log`) は
 | `op-reason --skill` | AI エージェント向けの手引き (SKILL.md)。断るときの文からも案内します |
 | `op-reason --completion fish [<コマンド>]` | `op` (か `<コマンド>`) の fish の補完 |
 | `op-reason-log`・`op-reason --log` | 記録を見る (下) |
-| `op-reason --settings …` | op-reason の設定: `list`・`get`・`set`・`check`・SSH の中継。後ろに何も無ければ設定ウィンドウ ([設定](#設定)) |
+| `op-reason --settings …` | op-reason の設定: `list`・`get`・`set`・`check`・SSH の中継とその覚えている答え (`answers`)。後ろに何も無ければ設定ウィンドウ ([設定](#設定)) |
 | `op-reason --hook claude\|codex\|agy` | SSH の呼び出しごとに理由を渡す、Claude Code・Codex CLI・Antigravity CLI の hook ([コーディングエージェント: SSH の呼び出しごとの理由](#コーディングエージェント-ssh-の呼び出しごとの理由)) |
 | `op-reason --batch <ファイル>` | 10 件までの op を 1 回の承認で打つ ([まとめて承認する](#まとめて承認する)) |
 | `op-reason --pre-approve <ファイル>`・`op-reason --pre-approve end` | 最初の 1 件をすぐ打ち、残りを数分だけ前もって許す。今すぐ終える ([前もって許す](#前もって許す)) |
@@ -482,8 +482,8 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 client は、それ自身が起点です。エージェントに自分でつなぐアプリ (Electron のアプリなど) や、ショートカットの先の `ssh.exe` がそれで、
 答えはそのアプリが終わると消え、同じ起動役が起こしたほかのアプリには効きません ([設計](docs/superpowers/specs/2026-12-10-launcher-client-root-design.md))。
 許可した呼び出しの後の署名はウィンドウなしで通り、左上のトーストに出ます ([ウィンドウ・トースト・通知](#ウィンドウトースト通知)。ansible の fork は
-1 つの答えを待ちます)。拒否した呼び出しの後の署名はすぐに断ります。答えは、起点の process が終わるか (WSL の起点は時間切れだけ)、60 分たつか (`--time-limit`)、中継が止まるまで効き、
-メモリーにだけ置きます。ターミナルの答えが効くのは、その shell で後から打った ssh の仲間のコマンドで、動き続けるプログラム
+1 つの答えを待ちます)。拒否した呼び出しの後の署名はすぐに断ります。答えは、起点の process が終わるか (WSL の起点は時間切れだけ)、60 分たつか (`--time-limit`)、中継が止まるか、
+設定から忘れるまで ([覚えている答え](#覚えている答え)) 効き、メモリーにだけ置きます。ターミナルの答えが効くのは、その shell で後から打った ssh の仲間のコマンドで、動き続けるプログラム
 (端末のプログラム・ほかの AI エージェントのコマンドラインの道具) には効きません。リモートのホストから転送で戻ってきた依頼
 (`ssh -A`) は、1 つずつが別の呼び出しです。中継はそれを `session-bind@openssh.com` で見分けます。OpenSSH が送るのは 8.9 から
 なので、それより古い `ssh.exe` では署名のたびに聞きます。
@@ -765,7 +765,8 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 前の答えで通った署名と断った署名の記録は、その答えの記録 (`decision`) を指し、答えの種類 (`by`: `allow`・`allow-ssh`・`allow-terminal`・
 `deny`) を書きます。その答えか、押した答えが 1 つの ssh かターミナルに効くものなら、行の結果の後ろに「(この ssh)」か
 「(ターミナル)」が付きます。hook が tool の呼び出しの説明から取った理由には `reason_source` が付き、行の理由の頭に
-「(説明から)」が付きます。
+「(説明から)」が付きます。設定から忘れた答えは `ssh-forget` の記録になります (「SSH の答えを忘れた (deny)」。押下の記録は
+`decision`、誰が忘れたかは `from`・`caller`・`by`)。
 
 ウィンドウと記録は、コマンド行を `op` の呼び出しと同じ規則で伏せます (`--session`・`--secret-key` の値と `name=value` の値)。
 引数が抱えるコマンド行 (`bash -c "…"`・`eval '…'`・遠隔のコマンド) の中も、シェルが分けるとおりに語ごとに伏せ、引用が閉じない
@@ -823,6 +824,8 @@ op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
 op-reason --settings relay stop                    # relay start まで止まったまま (ログオンし直しても)
 op-reason --settings set skill.windows on          # Claude Code が見つける所へ手引きを置く
+op-reason --settings answers                       # SSH の中継が今覚えている答え
+op-reason --settings answers forget 20261210T072351-25568-7   # 1 つ忘れる: その呼び出しの次の求めでもう一度尋ねる
 ```
 
 - **終了コード**: `check` はどの値も望みどおりなら 0、違うものがあれば 1、読めないものがあれば (か打ち方の誤りなら) 2。
@@ -846,6 +849,34 @@ op-reason --settings set skill.windows on          # Claude Code が見つける
 - 変えたことはすべて、打った人とともにログに残ります (`op-reason --log`)。エージェントには、ユーザーに頼まれたときだけ
   設定を変えるよう伝えてあります。`op` と同じく、あなたのアカウントのプログラムは変えられてしまいます。
 
+### 覚えている答え
+
+呼び出しの起点が動き続けるとき (Explorer から起こしたプログラム・端末のプログラム)、誤って押した **拒否** は time limit
+(60 分) の間ずっと効きます。中継が覚えている答えは、中継を起こし直さずに一覧し、忘れられます (起こし直すとすべての答えを
+忘れ、1Password がもう一度尋ねます)
+([設計](docs/superpowers/specs/2026-12-10-forget-answers-design.md) (英語)):
+
+```powershell
+op-reason --settings answers [--json]                  # 中継が今覚えている答え
+op-reason --settings answers forget <id>… [--json]     # これらを忘れる (押下の記録の ID)
+op-reason --settings answers forget --all [--json]     # すべて忘れる
+```
+
+- 答えごとに、答えとそれが効く範囲 (この呼び出し・この ssh・このターミナル)、呼び手 (起点の PID と、それを見つけた規則、
+  続けて求めたプログラム)、鍵 (1Password の名前、無ければ fingerprint)、理由、答えた時刻と残りの分、押下の記録の ID
+  (その `ssh-sign` の記録の `id`) を出します。
+- 答えを忘れると、その呼び出しの次の求めで op-reason のウィンドウがもう一度出ます。「このターミナルを許可」は呼び出しと
+  ターミナルの両方に効き、1 つとして並び、1 つとして忘れます。
+- `--pipe <名前>` は `--pipe` で起こした中継を読みます。**終了コード**: 済めば 0 (一覧が空でも)。中継が動いていない・
+  この op-reason より古い・覚えていない ID があったとき (ほかは忘れます) は 1。打ち方の誤りは 2。`--json` は中継の返事か、
+  `{"v":1,"ok":false,"error":"not-running"}` (`old-relay`・`failed`) を出します。
+- 設定は、2 本目の named pipe `\\.\pipe\op-reason-ssh-relay-ctl-<中継の PID>` で中継に届きます。エージェントのパイプと
+  同じ守り (あなたのユーザーだけ・ネットワーク越しの client を断る) を持ちます。SSH はここにつながないので、エージェントを
+  転送した先 (`ssh -A`) からは一覧も忘れることもできません。設定は、そのパイプの server がエージェントのパイプで答える中継で
+  あることを確かめてから送ります。
+- 忘れた答えは 1 つずつ `ssh-forget` の記録になります ([記録](#記録-1))。エージェントには、ユーザーに頼まれたときだけ答えを
+  忘れ、拒否をくぐるためには忘れないよう伝えてあります。
+
 ### ウィンドウ・スタートメニュー・アイコン
 
 後ろに何も付けない `op-reason --settings` と、`op-reason.exe` のダブルクリックは、設定ウィンドウを開いてすぐに戻ります
@@ -857,6 +888,9 @@ op-reason --settings set skill.windows on          # Claude Code が見つける
   **適用** が問いの後に op-reason の中継をその値で起こし直します (1Password がもう一度尋ね、覚えた答えは忘れます)。
 - **AI エージェント向けの skill**: 置き場とその状態です。**置く・更新する**・**消す**・**確かめる**・**フォルダを足す…**。
   動いていない WSL の distro はウィンドウを開いたときには見に行きません。その行で操作すると、それで起こします。
+- **覚えている答え (SSH の中継)**: 中継が覚えている答え。拒否が先頭に、薄い赤の地に赤い字で出て、続けてほかの答えが
+  新しい順に並びます。**この答えを忘れる** (選んだ行) と **すべて忘れる** (問いの後)。中継が動いていない・答えを教えない
+  ときは、一覧の下の行がそう言います。
 - **スタートメニューと記録**: `start-menu`・記録のフォルダ (**開く**)・リンクのために覚えたアカウント (**忘れる**)。
 - どの操作もコマンドラインと同じ層を通り (`set`。`settings.json` に置く値は、中継を起こし直さずに書きます)、ウィンドウとは別の
   thread で動き、`from: window` として記録に残ります。
@@ -936,7 +970,9 @@ python3 docs/images/make_readme_svgs.py      # README の動く図 (docs/images/
   Claude Code の hook は [docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md](docs/superpowers/specs/2026-12-06-ssh-reason-hook-design.md) (英語)、
   まとめて 1 回で承認する呼び出しは [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md) (英語)、
   Windows MSI インストーラーは
-  [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md) (英語)
+  [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md) (英語)、
+  設定から一覧し忘れる中継の答えは
+  [docs/superpowers/specs/2026-12-10-forget-answers-design.md](docs/superpowers/specs/2026-12-10-forget-answers-design.md) (英語)
 - 版ごとに変わったこと: [CHANGELOG.md](CHANGELOG.md) (英語)
 - どこに何があるか: [docs/README.md](docs/README.md)
 

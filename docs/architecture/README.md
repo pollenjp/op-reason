@@ -252,7 +252,8 @@ before 11 24H2, it lets go of with `FreeConsole`; its `start` record names the c
 `shared`); one
 looks once a second at the step a window's thread waits in (making the window, showing it, drawing it, `holder.json`,
 the notification: process-wide atomics of `src/win/window.rs`) and records `window-stuck` with the step when one has
-lasted five seconds, and `window-unstuck` when it ends (`src/relay_watch.rs` decides); and, from the first signature
+lasted five seconds, and `window-unstuck` when it ends (`src/relay_watch.rs` decides); one serves the control pipe
+(`win/relay/ctl.rs`, below), with a thread per request; and, from the first signature
 that passes without a window, one owns the toasts' window
 ([2026-11-18-pass-toasts-design.md](../superpowers/specs/2026-11-18-pass-toasts-design.md)). At start the relay also
 reads its ancestors (PID, creation time, name), to tell whether the window in front belongs to the program that
@@ -472,6 +473,15 @@ changes op-reason's settings through one layer:
   registered message `op-reason-settings-changed`; its menu runs `op-reason.exe --settings …` with
   `OPREASON_SETTINGS_FROM=tray` (`from: tray`), for the relay of op-reason's task with Explorer as the parent process
   (out of Task Scheduler's job). `start-menu` makes `op-reason.lnk` through `IShellLinkW`.
+- The remembered answers ([2026-12-10-forget-answers-design.md](../superpowers/specs/2026-12-10-forget-answers-design.md)):
+  the relay's `Book` (`op_reason_core::ssh::decide`) keeps, next to each answer, what the settings show of it (`About`:
+  the key, the rule, the root, the client, the reason) and lists, forgets one by record ID or forgets all. The relay
+  serves `\\.\pipe\op-reason-ssh-relay-ctl-<pid>` (`win/relay/ctl.rs`, the agent pipe's security; SSH never connects to
+  it): one line of JSON each way per connection (`op_reason_core::ssh::ctl`: the requests `list` and `forget`, the
+  replies, `serve` on a book), and an `ssh-forget` record per answer forgotten. The settings find the relay by the
+  process that answers on the agent's pipe and check that the control pipe's server is that process
+  (`win/settings/relayctl.rs::ctl`); `settings::answers` makes the request (`System::relay_ctl`) and the texts of
+  `answers` and of the window's group **Remembered answers**, whose denials are drawn in red (`NM_CUSTOMDRAW`).
 
 ## The runner contract
 

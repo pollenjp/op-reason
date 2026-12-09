@@ -282,7 +282,7 @@ is (`txt.exe` drawn as `exe.txt`) or hide words ([design](docs/superpowers/specs
 | `op-reason --skill` | a guide for AI agents (a SKILL.md file); refusals point agents to it |
 | `op-reason --completion fish [<command>]` | the fish completion for `op` (or `<command>`) |
 | `op-reason-log`, `op-reason --log` | the log viewer (below) |
-| `op-reason --settings …` | op-reason's settings: `list`, `get`, `set`, `check`, the SSH relay; without more words, the settings window ([Settings](#settings)) |
+| `op-reason --settings …` | op-reason's settings: `list`, `get`, `set`, `check`, the SSH relay and its remembered answers (`answers`); without more words, the settings window ([Settings](#settings)) |
 | `op-reason --hook claude\|codex\|agy` | a hook for Claude Code, Codex CLI and Antigravity CLI that gives each SSH call a reason ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call)) |
 | `op-reason --batch <file>` | up to 10 op calls with one approval ([A batch](#a-batch-several-calls-one-approval)) |
 | `op-reason --pre-approve <file>`, `op-reason --pre-approve end` | run the first call now and allow the others for a few minutes; end that now ([Calls approved ahead](#calls-approved-ahead---pre-approve)) |
@@ -494,7 +494,8 @@ Electron app, or an `ssh.exe` behind a shortcut, so that an answer ends with tha
 launcher started ([design](docs/superpowers/specs/2026-12-10-launcher-client-root-design.md)). Once allowed, the call's later signatures pass without a window, each shown in a toast at the top left
 ([Windows, toasts and notifications](#windows-toasts-and-notifications); ansible's forks wait for one answer); a denied
 call fails at once. An answer lasts until the root process ends (a root on WSL only times out), until 60 minutes
-have passed (`--time-limit`), or until the relay stops, and it is kept in memory only. The terminal answer covers the
+have passed (`--time-limit`), until the relay stops, or until you forget it from the settings
+([Remembered answers](#remembered-answers)), and it is kept in memory only. The terminal answer covers the
 ssh-family commands typed later in that shell, not programs that live on (a terminal program, another AI agent's
 command-line tool). Requests forwarded back from a remote host (`ssh -A`) are each a call of their own: the relay
 tells them by `session-bind@openssh.com`, which OpenSSH sends from 8.9 on; with an older `ssh.exe` every signature asks.
@@ -794,7 +795,9 @@ Time      Result       Secs  Caller           Reason              Command
 A signature that an earlier answer let through or refused refers to that answer's record (`decision`) and names the answer
 (`by`: `allow`, `allow-ssh`, `allow-terminal`, `deny`); the line says "(this ssh)" or "(terminal)" after the result
 when that answer, or the click, covered one ssh or the terminal. A reason that the hook took from a tool call's
-description has `reason_source` next to it, and the line starts it with "(description)".
+description has `reason_source` next to it, and the line starts it with "(description)". An answer forgotten from the
+settings is an `ssh-forget` record ("SSH answer forgotten (deny)": the record of the click in `decision`, who forgot it
+in `from`, `caller` and `by`).
 
 The window and the records mask command lines with the rules of `op` calls (the values of `--session` and
 `--secret-key`, and of `name=value`), also inside the command lines that an argument holds (`bash -c "…"`, `eval '…'`, a
@@ -856,6 +859,8 @@ op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
 op-reason --settings relay stop                    # stopped until relay start, also after a logon
 op-reason --settings set skill.windows on          # place the guide where Claude Code finds it
+op-reason --settings answers                       # the answers the SSH relay remembers now
+op-reason --settings answers forget 20261210T072351-25568-7   # forget one: the next request of its call asks again
 ```
 
 - **Exit codes**: `check` exits 0 when every value is as wanted, 1 when one differs and 2 when one could not be read
@@ -880,6 +885,35 @@ op-reason --settings set skill.windows on          # place the guide where Claud
 - Every change is recorded in the log with its caller (`op-reason --log` shows it). Agents are told to change settings
   only when the user asks; as for `op`, a program of your account can still change them.
 
+### Remembered answers
+
+A **Deny** clicked by mistake holds for the whole time limit (60 minutes) when the call's root lives on: a program
+started from Explorer, a terminal program. The relay's remembered answers can be listed and forgotten without restarting
+it (a restart forgets every answer and makes 1Password ask again)
+([design](docs/superpowers/specs/2026-12-10-forget-answers-design.md)):
+
+```powershell
+op-reason --settings answers [--json]                  # the answers the relay remembers now
+op-reason --settings answers forget <id>… [--json]     # forget these (the record ID of the click)
+op-reason --settings answers forget --all [--json]     # forget every answer
+```
+
+- Each answer shows what it is and what it covers (this call, this ssh, this terminal), the caller (the root with its
+  PID and the rule that found it, then the program that asked), the key (its name in 1Password, else its fingerprint),
+  the reason, when it was given and the minutes left, and the record ID of the click (the `id` of its `ssh-sign`
+  record).
+- After an answer is forgotten, the next request of its call opens op-reason's window again. "Allow this terminal"
+  covers the call and the terminal, and is listed and forgotten as one.
+- `--pipe <name>` reads a relay started with `--pipe`. **Exit codes**: 0 done (also an empty list); 1 when the relay
+  does not run, is older than this op-reason, or an ID is not remembered (the others are forgotten); 2 for a wrong
+  command. `--json` prints the relay's reply, or `{"v":1,"ok":false,"error":"not-running"}` (`old-relay`, `failed`).
+- The settings reach the relay through a second named pipe, `\\.\pipe\op-reason-ssh-relay-ctl-<the relay's PID>`, with
+  the same protections as the agent's pipe (your user only, no client over the network). SSH never connects to it, so
+  a host you forwarded the agent to (`ssh -A`) cannot list or forget answers. The settings check that its server is the
+  relay that answers on the agent's pipe before they send anything.
+- Every answer forgotten is an `ssh-forget` record ([The records](#the-records)). Agents are told to forget an answer
+  only when the user asks, never to get past a denial.
+
 ### The window, the Start menu and the icon
 
 `op-reason --settings` without more words, and a double click on `op-reason.exe`, open the settings window and return
@@ -894,6 +928,9 @@ and changes it at once:
 - **Skill for AI agents**: the places and their states. **Place or update**, **Remove**, **Check** and **Add a
   folder…**. A WSL distribution that does not run is not looked at when the window opens; an action on its row starts
   it.
+- **Remembered answers (SSH relay)**: the answers the relay remembers, denials first and in red on a light red row,
+  then the others, newest first. **Forget this answer** (the chosen row) and **Forget all** (after a question); a line
+  under the list says when the relay does not run or does not tell its answers.
 - **Start menu and records**: `start-menu`, the records folder (**Open**) and the accounts remembered for links
   (**Forget**).
 - Every action goes through the same layer as the command line (`set`; the values kept in `settings.json` are
@@ -982,7 +1019,9 @@ python3 docs/images/make_readme_svgs.py      # the animations of the READMEs (do
   a batch of calls with one approval:
   [docs/superpowers/specs/2026-12-06-batch-approval-design.md](docs/superpowers/specs/2026-12-06-batch-approval-design.md);
   the Windows MSI installer:
-  [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md).
+  [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md);
+  the relay's remembered answers, listed and forgotten from the settings:
+  [docs/superpowers/specs/2026-12-10-forget-answers-design.md](docs/superpowers/specs/2026-12-10-forget-answers-design.md).
 - What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 - Where to read what: [docs/README.md](docs/README.md).
 
