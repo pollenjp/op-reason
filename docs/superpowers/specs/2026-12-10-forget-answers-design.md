@@ -152,15 +152,17 @@ op-reason --settings answers forget --all [--json] [--pipe <name>] forget every 
 
 ## 7. The window
 
-- A group **Remembered answers** (「覚えている答え」) between **SSH relay** and **Skill for AI agents**:
-  - a list of five columns: answer (with what it covers), caller (root with its PID and rule, then the client), key,
-    answered at and minutes left, record ID;
+- A row at the bottom of the group **SSH relay**:
+  - a label with the count (`Remembered answers: 2 (1 denied)`, 「覚えている答え: 2 件 (拒否 1)」), left out when the
+    window is too narrow for it;
+  - a drop-down list with one line per answer: answer (with what it covers), caller (root with its PID and rule, then
+    the client), key, answered at and minutes left, record ID;
   - denials first (newest first among them), then the others, newest first;
-  - denials in red on a light red row, so that the mistake stands out;
-  - **Forget** (the chosen row) and **Forget all** (after a question), and a line under the list when the relay does
-    not run or does not tell its answers.
+  - denials drawn in red on a light red background (an owner-drawn combo box), so that the mistake stands out;
+  - **Forget** (the chosen line) and **Forget all** (after a question); when the relay does not run or does not tell
+    its answers, the list holds one greyed line that says so.
 - The list is read with everything else: when the window opens, after every action and at **Refresh**.
-- The list keeps four rows; the skill list still takes the height that is left.
+- One row, not a list view: the window must still fit a 768-pixel screen (§21 of the settings design).
 - Forgetting goes through the worker like every other action, with `from: window`.
 
 ## 8. The record
@@ -211,4 +213,4 @@ The relay writes one `ssh-forget` record per answer it forgot, to `ssh-log.jsonl
 | The relay writes the record, not the settings | the relay knows the answer it removed; a settings record without the answer's facts would say less |
 | An answer forgotten while its window's call is still asking changes nothing for the requests that follow that window | they follow the window, not the book (§5.5 of the relay's design) |
 | A relay that cannot create its control pipe goes on without it, with an `ssh-relay` `no-control` record | the agent's pipe matters more; the settings then say the relay does not tell its answers |
-| The window's list has four rows and puts denials first, in red | the mistake to take back is a denial; the skill list keeps the height that is left |
+| The window shows the answers in one owner-drawn drop-down list in the relay's group, denials first and in red | a list view of four rows made the window too high for the runner's 768-pixel screen (CI); the mistake to take back is a denial, so it comes first |

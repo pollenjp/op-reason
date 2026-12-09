@@ -25,10 +25,11 @@ use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_GROUPBOX, BS_PUSHBUTTON, CB_ADDSTRING,
-    CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, ES_AUTOHSCROLL,
-    ES_NUMBER, GetWindowTextW, HMENU, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE,
-    SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_SETFONT, WS_CHILD, WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CB_SETDROPPEDWIDTH, CBS_DROPDOWNLIST,
+    CBS_HASSTRINGS, CBS_OWNERDRAWFIXED, CreateWindowExW, ES_AUTOHSCROLL, ES_NUMBER, GetWindowTextW,
+    HMENU, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetWindowPos, SetWindowTextW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD,
+    WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -88,7 +89,7 @@ pub fn choose(combo: HWND, index: usize) {
     unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None) };
 }
 
-fn fill(combo: HWND, items: &[&str]) {
+pub fn fill(combo: HWND, items: &[&str]) {
     // SAFETY: orders to a combo box; each string outlives its call.
     unsafe {
         SendMessageW(combo, CB_RESETCONTENT, None, None);
@@ -177,7 +178,6 @@ pub struct Controls {
     pub wait_spin: HWND,
     pub apply_note: HWND,
     pub apply: HWND,
-    pub answers_group: HWND,
     pub answers: HWND,
     pub forget_answer: HWND,
     pub forget_all: HWND,
@@ -243,8 +243,14 @@ impl Controls {
             wait_spin: make(UPDOWN_CLASSW, spin, none, ids::ANSWER_WAIT_SPIN)?,
             apply_note: make(WC_STATICW, line, none, ids::APPLY_NOTE)?,
             apply: make(WC_BUTTONW, button, none, ids::APPLY)?,
-            answers_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
-            answers: make(WC_LISTVIEWW, list, WS_EX_CLIENTEDGE, ids::ANSWERS)?,
+            answers: make(
+                WC_COMBOBOXW,
+                WINDOW_STYLE((CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32)
+                    | WS_TABSTOP
+                    | WS_VSCROLL,
+                none,
+                ids::ANSWERS,
+            )?,
             forget_answer: make(WC_BUTTONW, button, none, ids::FORGET_ANSWER)?,
             forget_all: make(WC_BUTTONW, button, none, ids::FORGET_ALL)?,
             answers_note: make(WC_STATICW, line, none, ids::ANSWERS_NOTE)?,
@@ -272,7 +278,6 @@ impl Controls {
         };
         fill(c.mode, &MODES);
         init_list(c.skills, 3);
-        init_list(c.answers, 5);
         let max_minutes = (values::MAX_TIME_LIMIT / 60) as isize;
         let max_seconds = values::MAX_ANSWER_WAIT as isize;
         // SAFETY: orders to the up-downs (their range).
@@ -308,7 +313,6 @@ impl Controls {
             (self.time_label, t.time_limit),
             (self.wait_label, t.answer_wait),
             (self.apply, t.apply),
-            (self.answers_group, t.answers),
             (self.forget_answer, t.forget_answer),
             (self.forget_all, t.forget_all),
             (self.skill_group, t.skill),
@@ -330,10 +334,9 @@ impl Controls {
         fill(self.lang, &t.lang_choices);
         choose(self.lang, index);
         name_columns(self.skills, &t.columns);
-        name_columns(self.answers, &t.answer_columns);
     }
 
-    fn all(&self) -> [HWND; 41] {
+    fn all(&self) -> [HWND; 40] {
         [
             self.lang_group,
             self.lang_label,
@@ -355,7 +358,6 @@ impl Controls {
             self.wait_spin,
             self.apply_note,
             self.apply,
-            self.answers_group,
             self.answers,
             self.forget_answer,
             self.forget_all,
@@ -546,49 +548,41 @@ impl Controls {
         let aw = self.button_width(self.apply, m);
         put(self.apply_note, rect(ix, y, iw - aw - gap, button));
         put(self.apply, rect(ix + iw - aw, y, aw, button));
-        y += button + pad;
-        put(self.relay_group, rect(x, top, w, y - top));
-        y += gap;
-
-        // Remembered answers: a list of four rows, denials first
-        let top = y;
-        y += caption;
-        let rows = self.list_rows(m, 4);
-        put(self.answers, rect(ix, y, iw, rows));
-        if apply {
-            let parts = [18, 34, 16, 17];
-            let mut used = 0;
-            for (index, pct) in parts.iter().chain([&0]).enumerate() {
-                let cx = if *pct == 0 {
-                    iw - used - s(24)
-                } else {
-                    iw * pct / 100
-                };
-                used += cx;
-                // SAFETY: an order to the list view.
-                unsafe {
-                    SendMessageW(
-                        self.answers,
-                        LVM_SETCOLUMNWIDTH,
-                        Some(WPARAM(index)),
-                        Some(LPARAM(cx.max(s(60)) as isize)),
-                    )
-                };
-            }
-        }
-        y += rows + gap;
-        let mut bx = ix;
-        for b in [self.forget_answer, self.forget_all] {
-            let bw = self.button_width(b, m);
-            put(b, rect(bx, y, bw, button));
-            bx += bw + gap;
-        }
+        y += button + gap;
+        // The remembered answers: one drop-down list, denials first and in red, and its buttons; the label when there
+        // is room for it (design 2026-12-10-forget-answers-design.md §7)
+        let (fw, lw) = (
+            self.button_width(self.forget_answer, m),
+            self.button_width(self.forget_all, m),
+        );
+        let label = self.label_width(self.answers_note, m);
+        let rest = iw - fw - lw - gap * 2;
+        let show_label = rest - label - gap >= s(220);
+        let cx = if show_label { ix + label + gap } else { ix };
         put(
             self.answers_note,
-            rect(bx, y, (ix + iw - bx).max(0), button),
+            rect(ix, y, if show_label { label } else { 0 }, button),
         );
+        let cw = (ix + rest - cx).max(s(80));
+        put(self.answers, rect(cx, y, cw, button + s(200)));
+        put(
+            self.forget_answer,
+            rect(ix + iw - fw - gap - lw, y, fw, button),
+        );
+        put(self.forget_all, rect(ix + iw - lw, y, lw, button));
+        if apply {
+            // SAFETY: orders to the combo box: the drop-down shows the answers' whole lines.
+            unsafe {
+                SendMessageW(
+                    self.answers,
+                    CB_SETDROPPEDWIDTH,
+                    Some(WPARAM(cw.max(s(640)) as usize)),
+                    None,
+                );
+            }
+        }
         y += button + pad;
-        put(self.answers_group, rect(x, top, w, y - top));
+        put(self.relay_group, rect(x, top, w, y - top));
         y += gap;
 
         // Skill

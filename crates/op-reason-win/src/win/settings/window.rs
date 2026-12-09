@@ -23,8 +23,11 @@ use windows::Win32::Foundation::{
     WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, COLOR_WINDOWTEXT, GetMonitorInfoW, GetSysColor, GetSysColorBrush, HBRUSH, HDC,
-    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, SetBkColor, SetTextColor,
+    COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW,
+    COLOR_WINDOWTEXT, CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    DeleteObject, DrawFocusRect, DrawTextW, FillRect, GetMonitorInfoW, GetSysColor,
+    GetSysColorBrush, HBRUSH, HDC, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED,
@@ -36,9 +39,9 @@ use windows::Win32::System::Threading::{
     STARTUPINFOW, WaitForSingleObject,
 };
 use windows::Win32::UI::Controls::{
-    CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
-    ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX,
-    InitCommonControlsEx, LVN_ITEMCHANGED, NM_CUSTOMDRAW, NMHDR, NMLVCUSTOMDRAW,
+    DRAWITEMSTRUCT, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS,
+    INITCOMMONCONTROLSEX, InitCommonControlsEx, LVN_ITEMCHANGED, MEASUREITEMSTRUCT, NMHDR,
+    ODS_DISABLED, ODS_FOCUS, ODS_SELECTED,
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus};
@@ -47,16 +50,18 @@ use windows::Win32::UI::Shell::{
     SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, BN_CLICKED, CBN_SELCHANGE, CS_HREDRAW, CS_VREDRAW,
-    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EN_CHANGE,
-    EN_KILLFOCUS, FindWindowW, GWLP_USERDATA, GetClientRect, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, IDC_ARROW, IDOK, IsDialogMessageW, IsIconic, IsWindow, KillTimer,
-    LoadCursorW, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_OKCANCEL, MINMAXINFO, MSG, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_NCDESTROY, WM_NOTIFY,
-    WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW,
+    ASFW_ANY, AllowSetForegroundWindow, BN_CLICKED, CB_GETLBTEXT, CB_GETLBTEXTLEN,
+    CB_SETITEMHEIGHT, CBN_SELCHANGE, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, EN_CHANGE, EN_KILLFOCUS, FindWindowW,
+    GWLP_USERDATA, GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, IDC_ARROW, IDOK,
+    IsDialogMessageW, IsIconic, IsWindow, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONQUESTION,
+    MB_OK, MB_OKCANCEL, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_GETMINMAXINFO, WM_MEASUREITEM,
+    WM_NCDESTROY, WM_NOTIFY, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_CONTROLPARENT,
+    WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
@@ -295,6 +300,14 @@ unsafe extern "system" fn window_proc(
     // SAFETY: GWLP_USERDATA holds the App of `open` from its making until WM_NCDESTROY, and the App outlives the window.
     unsafe {
         let app = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const App;
+        if msg == WM_MEASUREITEM {
+            // the answers' drop-down list, while it is made (before the App): a first height, set again with the font
+            let item = &mut *(lparam.0 as *mut MEASUREITEMSTRUCT);
+            if item.CtlID == u32::from(ids::ANSWERS) {
+                item.itemHeight = controls::scale(20, GetDpiForWindow(hwnd)) as u32;
+                return LRESULT(1);
+            }
+        }
         if msg == WM_NCDESTROY {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         } else if let Some(app) = app.as_ref()
@@ -508,6 +521,7 @@ impl App {
     /// Reads everything (the controls are greyed before the window shows), and shows the window in front, in the middle
     /// of the work area where the pointer is, as high as its layout wants and the work area allows.
     fn start(&self) {
+        self.answer_item_height();
         self.run(Job::Load);
         let dpi = self.dpi.get();
         let width = controls::scale(WIDTH, dpi);
@@ -593,20 +607,18 @@ impl App {
                 self.on_command(loword(wparam.0), u32::from(hiword(wparam.0)));
                 Some(LRESULT(0))
             }
+            WM_DRAWITEM => {
+                // SAFETY: lparam points at the DRAWITEMSTRUCT of this message.
+                let item = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+                if item.CtlID != u32::from(ids::ANSWERS) {
+                    return None;
+                }
+                self.draw_answer(item);
+                Some(LRESULT(1))
+            }
             WM_NOTIFY => {
                 // SAFETY: lparam points at the NMHDR of this notification.
                 let hdr = unsafe { &*(lparam.0 as *const NMHDR) };
-                if hdr.idFrom == usize::from(ids::ANSWERS) && hdr.code == NM_CUSTOMDRAW {
-                    // SAFETY: a list view's NM_CUSTOMDRAW comes with an NMLVCUSTOMDRAW.
-                    let draw = unsafe { &mut *(lparam.0 as *mut NMLVCUSTOMDRAW) };
-                    return Some(self.draw_answer(draw));
-                }
-                if hdr.idFrom == usize::from(ids::ANSWERS)
-                    && hdr.code == LVN_ITEMCHANGED
-                    && !self.updating.get()
-                {
-                    self.enable_answer_buttons();
-                }
                 if hdr.idFrom == usize::from(ids::SKILLS)
                     && hdr.code == LVN_ITEMCHANGED
                     && !self.updating.get()
@@ -638,6 +650,7 @@ impl App {
         self.ui.set_font(fonts.normal);
         // the old font goes once the controls have the new one
         *self.fonts.borrow_mut() = fonts;
+        self.answer_item_height();
         // SAFETY: lparam points at the suggested rectangle of this message.
         let r = unsafe { &*(lparam.0 as *const RECT) };
         // SAFETY: moves this window to the rectangle Windows suggests.
@@ -975,23 +988,31 @@ impl App {
         controls::set_text(self.ui.time_limit, &settings_ui::time_limit_text(&items));
         controls::set_text(self.ui.answer_wait, &settings_ui::answer_wait_text(&items));
         controls::set_text(self.ui.apply_note, settings_ui::apply_note(lang, &items));
+        // the remembered answers (design 2026-12-10-forget-answers-design.md §7): denials first, drawn in red
         let before_answer = self.selected_answer().map(|e| e.id);
-        list::clear(self.ui.answers);
         let answer_rows = read.clone().unwrap_or_default();
-        for (index, e) in answer_rows.iter().enumerate() {
-            let cells = settings_ui::answer_row(lang, e);
-            let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
-            list::insert(self.ui.answers, index, &cells);
-        }
-        if let Some(keep) = before_answer.and_then(|id| answer_rows.iter().position(|e| e.id == id))
-        {
-            list::select(self.ui.answers, keep);
-        }
+        let lines: Vec<String> = if answer_rows.is_empty() {
+            vec![settings_ui::answers_note(lang, &read)]
+        } else {
+            answer_rows
+                .iter()
+                .map(|e| settings_ui::answer_line(lang, e))
+                .collect()
+        };
+        *self.answer_rows.borrow_mut() = answer_rows;
+        controls::fill(
+            self.ui.answers,
+            &lines.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let keep = before_answer
+            .and_then(|id| self.answer_rows.borrow().iter().position(|e| e.id == id))
+            .unwrap_or(0);
+        controls::choose(self.ui.answers, keep);
         controls::set_text(
             self.ui.answers_note,
-            &settings_ui::answers_note(lang, &read),
+            &settings_ui::answers_label(lang, &read),
         );
-        *self.answer_rows.borrow_mut() = answer_rows;
+        self.arrange();
         list::clear(self.ui.skills);
         for (index, row) in rows.iter().enumerate() {
             list::insert(
@@ -1065,7 +1086,7 @@ impl App {
 
     /// The chosen answer.
     fn selected_answer(&self) -> Option<Entry> {
-        let index = list::selected(self.ui.answers)?;
+        let index = controls::chosen(self.ui.answers);
         self.answer_rows.borrow().get(index).cloned()
     }
 
@@ -1076,27 +1097,102 @@ impl App {
         let any = !self.answer_rows.borrow().is_empty();
         controls::enable(self.ui.answers, any);
         controls::enable(self.ui.forget_all, any);
-        controls::enable(self.ui.forget_answer, self.selected_answer().is_some());
+        controls::enable(self.ui.forget_answer, any);
     }
 
-    /// A denial's row in red on a light red background, so that a denial given by mistake stands out.
-    fn draw_answer(&self, draw: &mut NMLVCUSTOMDRAW) -> LRESULT {
-        if draw.nmcd.dwDrawStage == CDDS_PREPAINT {
-            return LRESULT(CDRF_NOTIFYITEMDRAW as isize);
-        }
-        if draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
-            let deny = self
-                .answer_rows
-                .borrow()
-                .get(draw.nmcd.dwItemSpec)
-                .is_some_and(Entry::is_deny);
-            if deny {
-                draw.clrText = COLORREF(0x0000_10B0);
-                draw.clrTextBk = COLORREF(0x00E0_E4FF);
-                return LRESULT(CDRF_NEWFONT as isize);
+    /// The height of the drop-down list's lines, for the window's font.
+    fn answer_item_height(&self) {
+        let h = self.fonts.borrow().char_height + controls::scale(8, self.dpi.get());
+        // SAFETY: orders to the combo box: the selection field (-1) and the list's lines (0).
+        unsafe {
+            for which in [usize::MAX, 0] {
+                SendMessageW(
+                    self.ui.answers,
+                    CB_SETITEMHEIGHT,
+                    Some(WPARAM(which)),
+                    Some(LPARAM(h as isize)),
+                );
             }
         }
-        LRESULT(CDRF_DODEFAULT as isize)
+    }
+
+    /// One line of the answers' drop-down list (owner-drawn): a denial in red on a light red background, so that a
+    /// denial given by mistake stands out; the chosen line in the system's colors.
+    fn draw_answer(&self, item: &DRAWITEMSTRUCT) {
+        let index = item.itemID as usize;
+        let text = {
+            let mut buf = [0u16; 1024];
+            // SAFETY: a question to the combo box; CB_GETLBTEXTLEN bounds the copy below.
+            let len = unsafe {
+                SendMessageW(self.ui.answers, CB_GETLBTEXTLEN, Some(WPARAM(index)), None)
+            }
+            .0;
+            if item.itemID == u32::MAX || len < 0 || len as usize >= buf.len() {
+                Vec::new()
+            } else {
+                // SAFETY: the buffer is larger than the line (checked above).
+                unsafe {
+                    SendMessageW(
+                        self.ui.answers,
+                        CB_GETLBTEXT,
+                        Some(WPARAM(index)),
+                        Some(LPARAM(buf.as_mut_ptr() as isize)),
+                    )
+                };
+                buf[..len as usize].to_vec()
+            }
+        };
+        let deny = self
+            .answer_rows
+            .borrow()
+            .get(index)
+            .is_some_and(Entry::is_deny);
+        let state = item.itemState;
+        let selected = (state.0 & ODS_SELECTED.0) != 0;
+        let disabled = (state.0 & ODS_DISABLED.0) != 0;
+        let mut rc = item.rcItem;
+        // SAFETY: the DC and the rectangle of this message; brushes made here are deleted here.
+        unsafe {
+            let (back, fore, own) = if selected {
+                (
+                    GetSysColorBrush(COLOR_HIGHLIGHT),
+                    GetSysColor(COLOR_HIGHLIGHTTEXT),
+                    None,
+                )
+            } else if deny {
+                let b = CreateSolidBrush(COLORREF(0x00E0_E4FF));
+                (b, 0x0000_10B0, Some(b))
+            } else if disabled {
+                (
+                    GetSysColorBrush(COLOR_BTNFACE),
+                    GetSysColor(COLOR_GRAYTEXT),
+                    None,
+                )
+            } else {
+                (
+                    GetSysColorBrush(COLOR_WINDOW),
+                    GetSysColor(COLOR_WINDOWTEXT),
+                    None,
+                )
+            };
+            FillRect(item.hDC, &rc, back);
+            if let Some(b) = own {
+                let _ = DeleteObject(b.into());
+            }
+            SetBkMode(item.hDC, TRANSPARENT);
+            SetTextColor(item.hDC, COLORREF(fore));
+            rc.left += controls::scale(4, self.dpi.get());
+            let mut text = text;
+            DrawTextW(
+                item.hDC,
+                &mut text,
+                &mut rc,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            if (state.0 & ODS_FOCUS.0) != 0 {
+                let _ = DrawFocusRect(item.hDC, &item.rcItem);
+            }
+        }
     }
 
     fn enable_skill_buttons(&self) {

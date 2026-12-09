@@ -924,13 +924,12 @@ and changes it at once:
   and **Restart** are greyed when op-reason may not act, for example on a relay that another task started. The check
   boxes are `relay.autostart` and `relay.tray-icon`. The mode and the times are written when they change and used when
   the relay starts again: **Apply** restarts op-reason's relay with them, after a question (1Password asks once more,
-  and remembered answers are forgotten).
+  and remembered answers are forgotten). Its last row holds the **remembered answers**: their count, a drop-down list
+  with one line per answer (denials first, in red on a light red background, then the others, newest first),
+  **Forget** (the chosen line) and **Forget all** (after a question).
 - **Skill for AI agents**: the places and their states. **Place or update**, **Remove**, **Check** and **Add a
   folder…**. A WSL distribution that does not run is not looked at when the window opens; an action on its row starts
   it.
-- **Remembered answers (SSH relay)**: the answers the relay remembers, denials first and in red on a light red row,
-  then the others, newest first. **Forget this answer** (the chosen row) and **Forget all** (after a question); a line
-  under the list says when the relay does not run or does not tell its answers.
 - **Start menu and records**: `start-menu`, the records folder (**Open**) and the accounts remembered for links
   (**Forget**).
 - Every action goes through the same layer as the command line (`set`; the values kept in `settings.json` are

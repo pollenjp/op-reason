@@ -481,7 +481,8 @@ changes op-reason's settings through one layer:
   replies, `serve` on a book), and an `ssh-forget` record per answer forgotten. The settings find the relay by the
   process that answers on the agent's pipe and check that the control pipe's server is that process
   (`win/settings/relayctl.rs::ctl`); `settings::answers` makes the request (`System::relay_ctl`) and the texts of
-  `answers` and of the window's group **Remembered answers**, whose denials are drawn in red (`NM_CUSTOMDRAW`).
+  `answers` and of the window's row of remembered answers, an owner-drawn combo box whose denials are drawn in red
+  (`WM_DRAWITEM`).
 
 ## The runner contract
 

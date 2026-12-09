@@ -93,10 +93,7 @@ pub struct Texts {
     pub answer_wait: &'static str,
     pub apply: &'static str,
     pub apply_note: &'static str,
-    /// The group of the answers the relay remembers (design `2026-12-10-forget-answers-design.md` §7).
-    pub answers: &'static str,
-    /// Its columns: answer, caller, key, answered, record.
-    pub answer_columns: [&'static str; 5],
+    /// The buttons of the answers the relay remembers (design `2026-12-10-forget-answers-design.md` §7).
     pub forget_answer: &'static str,
     pub forget_all: &'static str,
     pub skill: &'static str,
@@ -137,9 +134,7 @@ pub fn texts(lang: Lang) -> Texts {
             answer_wait: "Answer wait (s)",
             apply: "Apply",
             apply_note: "The mode and the times apply when the relay starts again.",
-            answers: "Remembered answers (SSH relay)",
-            answer_columns: ["Answer", "Caller", "Key", "Answered", "Record"],
-            forget_answer: "Forget this answer",
+            forget_answer: "Forget",
             forget_all: "Forget all",
             skill: "Skill for AI agents (SKILL.md)",
             columns: ["Place", "State", "Where"],
@@ -174,9 +169,7 @@ pub fn texts(lang: Lang) -> Texts {
             answer_wait: "ウィンドウが待つ時間 (秒)",
             apply: "適用",
             apply_note: "モードと時間は、中継を起こし直したときに効きます。",
-            answers: "覚えている答え (SSH の中継)",
-            answer_columns: ["答え", "呼び手", "鍵", "答えた時刻", "記録"],
-            forget_answer: "この答えを忘れる",
+            forget_answer: "忘れる",
             forget_all: "すべて忘れる",
             skill: "AI エージェント向けの skill (SKILL.md)",
             columns: ["置き場", "状態", "場所"],
@@ -199,8 +192,8 @@ pub fn texts(lang: Lang) -> Texts {
     }
 }
 
-/// One row of the answers' list: answer, caller, key, answered (with the minutes left), record.
-pub fn answer_row(lang: Lang, e: &Entry) -> [String; 5] {
+/// One answer in the drop-down list: answer, caller, key, answered (with the minutes left), record.
+pub fn answer_line(lang: Lang, e: &Entry) -> String {
     [
         answers::answer_label(lang, &e.answer),
         answers::caller(lang, e),
@@ -208,23 +201,35 @@ pub fn answer_row(lang: Lang, e: &Entry) -> [String; 5] {
         answers::when(lang, e),
         e.id.clone(),
     ]
+    .join(" · ")
 }
 
-/// The line under the answers' list: why there is no list, or how to read it.
+/// The one line of the drop-down list when it has no answer: why, or that none is remembered.
 pub fn answers_note(lang: Lang, read: &Result<Vec<Entry>, CtlError>) -> String {
     match read {
         Err(e) => answers::error_line(lang, e),
-        Ok(list) if list.is_empty() => answers::none(lang).to_owned(),
-        Ok(_) => match lang {
-            Lang::En => {
-                "Denials are in red. Forget one, and the next request of its call asks again."
-                    .into()
-            }
-            Lang::Ja => {
-                "拒否は赤で出ます。忘れると、その呼び出しの次の求めでもう一度ウィンドウが出ます。"
-                    .into()
-            }
-        },
+        Ok(_) => answers::none(lang).to_owned(),
+    }
+}
+
+/// The label before the drop-down list: how many answers, and how many denials.
+pub fn answers_label(lang: Lang, read: &Result<Vec<Entry>, CtlError>) -> String {
+    let (n, denied) = match read {
+        Ok(list) => (
+            Some(list.len()),
+            list.iter().filter(|e| e.is_deny()).count(),
+        ),
+        Err(_) => (None, 0),
+    };
+    match (lang, n) {
+        (Lang::En, None) => "Remembered answers: -".into(),
+        (Lang::En, Some(0)) => "Remembered answers: none".into(),
+        (Lang::En, Some(n)) if denied > 0 => format!("Remembered answers: {n} ({denied} denied)"),
+        (Lang::En, Some(n)) => format!("Remembered answers: {n}"),
+        (Lang::Ja, None) => "覚えている答え: -".into(),
+        (Lang::Ja, Some(0)) => "覚えている答え: なし".into(),
+        (Lang::Ja, Some(n)) if denied > 0 => format!("覚えている答え: {n} 件 (拒否 {denied})"),
+        (Lang::Ja, Some(n)) => format!("覚えている答え: {n} 件"),
     }
 }
 
@@ -936,25 +941,32 @@ mod tests {
             reason: String::new(),
             distro: None,
         };
-        let row = answer_row(Lang::Ja, &e);
-        assert_eq!(row[0], "拒否");
-        assert_eq!(
-            row[1],
-            "explorer.exe (pid 4321, parent) → Orca.exe (pid 25568)"
+        let line = answer_line(Lang::Ja, &e);
+        assert!(
+            line.starts_with(
+                "拒否 · explorer.exe (pid 4321, parent) → Orca.exe (pid 25568) · GitHub · "
+            ) && line.contains("残り 10 分 · 20261210T072351-25568-7"),
+            "{line}"
         );
-        assert_eq!(row[2], "GitHub");
-        assert!(row[3].ends_with("残り 10 分"), "{}", row[3]);
-        assert_eq!(row[4], "20261210T072351-25568-7");
-        assert!(answers_note(Lang::En, &Ok(vec![e])).contains("red"));
+        assert_eq!(
+            answers_label(Lang::Ja, &Ok(vec![e])),
+            "覚えている答え: 1 件 (拒否 1)"
+        );
+        assert_eq!(
+            answers_label(Lang::En, &Ok(vec![])),
+            "Remembered answers: none"
+        );
+        assert_eq!(
+            answers_label(Lang::En, &Err(CtlError::NotRunning)),
+            "Remembered answers: -"
+        );
         assert_eq!(
             answers_note(Lang::En, &Ok(vec![])),
             "no answers are remembered"
         );
         assert!(answers_note(Lang::En, &Err(CtlError::NotRunning)).contains("not running"));
         for lang in [Lang::En, Lang::Ja] {
-            let t = texts(lang);
-            assert_eq!(t.answer_columns.len(), 5);
-            assert!(!t.confirm_forget_answers.is_empty());
+            assert!(!texts(lang).confirm_forget_answers.is_empty());
         }
     }
 }
