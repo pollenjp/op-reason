@@ -97,6 +97,11 @@ proc_entry "${claude}" 1998 bash 1997 200 /bin/bash -c -l "eval 'git fetch'"
 proc_entry "${claude}" 1997 claude 1996 100 claude
 proc_entry "${claude}" 1996 fish 1 50 fish
 
+# ssh started by the user's service manager itself (a unit's ExecStart): a launcher as the client's parent
+unit="${work}/proc-unit"
+proc_entry "${unit}" 4000 op-reason-ssh 3999 400 op-reason-ssh -N bastion
+proc_entry "${unit}" 3999 systemd 1 100 /lib/systemd/systemd --user
+
 # Claude Code's long command (3000 characters after the assignment) and one too long for the call (39000)
 pad=$(printf 'x%.0s' $(seq 3000))
 long="${work}/proc-long"
@@ -207,6 +212,15 @@ check "the repository and branch" test "$(call_field '"\(.caller.repo) \(.caller
 check "the directory with ~" test "$(call_field .caller.cwd)" = '~/repo/sub'
 check "the reason, normalized" test "$(call_field .reason)" = 'push the fix to review'
 check "a reason given as such has no source" test "$(call_field .reason_source)" = null
+unset detail
+
+echo "== The facts of an ssh that a launcher started"
+run OPREASON_PROC_ROOT="${unit}" OPREASON_PROC_START=4000 -- -N bastion
+detail=$(cat "${work}/rec/call")
+check "rule client: the root is op-reason-ssh itself (pid 4000), not systemd" \
+  test "$(call_field '"\(.rule) \(.root.pid) \(.root.name)"')" = 'client 4000 op-reason-ssh'
+check "no shell for rule client" test "$(call_field .shell)" = null
+check "a program" test "$(call_field .caller.type)" = program
 unset detail
 
 echo "== where the reason came from"

@@ -74,7 +74,7 @@ pub struct WslCall {
     pub v: u32,
     /// `WSL_DISTRO_NAME`.
     pub distro: String,
-    /// `claude`, `shell` or `parent` (the rules of [`super::roots`]).
+    /// `claude`, `shell`, `client` or `parent` (the rules of [`super::roots`]).
     pub rule: String,
     /// The root of the call.
     pub root: Proc,
