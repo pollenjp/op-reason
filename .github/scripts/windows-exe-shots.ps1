@@ -905,6 +905,9 @@ if ($FakeSsh) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while (-not (Test-Path (Join-Path $agentDir2 'agent.ready')) -and $sw.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 50 }
   $defaultPipe = '\\.\pipe\op-reason-ssh-agent'
+  # the relay's windows speak settings.json's language first: English, for the title waited for below
+  Set-Content -LiteralPath (Join-Path $settingsEnv.LOCALAPPDATA 'op-reason\settings.json') -NoNewline `
+    -Value '{"v":1,"lang":"en"}'
   $relay2 = Start-Proc $Exe @('--ssh-agent', '--pipe', $defaultPipe, '--upstream', $up2) `
     @{ LOCALAPPDATA = $settingsEnv.LOCALAPPDATA; OPREASON_LANG = 'en' }
   $sw = [Diagnostics.Stopwatch]::StartNew()
