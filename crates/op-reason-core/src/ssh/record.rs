@@ -129,8 +129,8 @@ pub struct PromptRec {
 /// The call a request belongs to.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct CallRec {
-    /// `claude`, `shell`, `parent`, `alone` (forwarded, a WSL `ssh.exe` without `op-reason-ssh`, a root the relay cannot
-    /// see) or `unbound` (an `ssh.exe` connection without `session-bind@openssh.com`: OpenSSH before 8.9).
+    /// `claude`, `shell`, `client`, `parent`, `alone` (forwarded, a WSL `ssh.exe` without `op-reason-ssh`, a root the
+    /// relay cannot see) or `unbound` (an `ssh.exe` connection without `session-bind@openssh.com`: OpenSSH before 8.9).
     pub rule: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<ProcRec>,

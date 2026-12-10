@@ -478,6 +478,9 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 
 **呼び出し** は、起点の process・鍵・理由の組です。起点は、Claude Code の tool の呼び出し・端末で打ったコマンド (`git push`・
 `ansible-playbook`・`ssh`)・自分で ssh を起こすプログラムのどれかで、WSL では `op-reason-ssh` が Linux の側で見つけます。
+起動役 (Explorer のスタートメニュー・タスクバー・ショートカット、サービス・タスク スケジューラ、Linux の systemd) が直に起こした
+client は、それ自身が起点です。エージェントに自分でつなぐアプリ (Electron のアプリなど) や、ショートカットの先の `ssh.exe` がそれで、
+答えはそのアプリが終わると消え、同じ起動役が起こしたほかのアプリには効きません ([設計](docs/superpowers/specs/2026-12-10-launcher-client-root-design.md))。
 許可した呼び出しの後の署名はウィンドウなしで通り、左上のトーストに出ます ([ウィンドウ・トースト・通知](#ウィンドウトースト通知)。ansible の fork は
 1 つの答えを待ちます)。拒否した呼び出しの後の署名はすぐに断ります。答えは、起点の process が終わるか (WSL の起点は時間切れだけ)、60 分たつか (`--time-limit`)、中継が止まるまで効き、
 メモリーにだけ置きます。ターミナルの答えが効くのは、その shell で後から打った ssh の仲間のコマンドで、動き続けるプログラム

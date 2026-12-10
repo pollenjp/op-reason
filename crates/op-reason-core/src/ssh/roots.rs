@@ -3,7 +3,10 @@
 //!
 //! 1. A Claude Code ancestor (`claude.exe`, `claude`): the root is its child on the chain (one tool call).
 //! 2. Else an interactive shell ancestor: the root is the shell's child (the command a person typed).
-//! 3. Else the client's parent (a program that starts ssh itself).
+//! 3. Else, when the client's parent is a launcher ([`WINDOWS_LAUNCHERS`], [`LINUX_LAUNCHERS`]): the client itself (an
+//!    app that speaks to the agent itself, started from the Start menu; design
+//!    `2026-12-10-launcher-client-root-design.md`).
+//! 4. Else the client's parent (a program that starts ssh itself).
 //!
 //! On Windows a client whose parent is a WSL interop host is a WSL call: its root is on Linux.
 
@@ -29,6 +32,8 @@ pub enum Rule {
     Claude,
     /// An interactive shell ancestor.
     Shell,
+    /// The client itself: its parent is a launcher.
+    Client,
     /// The client's parent.
     Parent,
     /// Windows: the client's parent is a WSL interop host.
@@ -41,6 +46,7 @@ impl Rule {
         match self {
             Rule::Claude => "claude",
             Rule::Shell => "shell",
+            Rule::Client => "client",
             Rule::Parent => "parent",
             Rule::Wsl => "wsl",
         }
@@ -70,6 +76,22 @@ pub const WINDOWS_SHELLS: &[&str] = &[
 pub const LINUX_SHELLS: &[&str] = &[
     "bash", "sh", "dash", "zsh", "fish", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh",
 ];
+/// The Windows processes that start programs they have nothing to do with and live on: the desktop shell (Start menu,
+/// taskbar, shortcuts, Win+R, the Run key), the logon chain, and the service manager and its hosts (services, Task
+/// Scheduler, COM and packaged-app activation). A client started by one is the root of its own call.
+pub const WINDOWS_LAUNCHERS: &[&str] = &[
+    "explorer.exe",
+    "sihost.exe",
+    "StartMenuExperienceHost.exe",
+    "userinit.exe",
+    "winlogon.exe",
+    "wininit.exe",
+    "services.exe",
+    "svchost.exe",
+    "taskhostw.exe",
+];
+/// The Linux launchers (by `comm`): PID 1 (systemd, sysvinit, WSL's `/init`) and the user's service manager.
+pub const LINUX_LAUNCHERS: &[&str] = &["systemd", "init"];
 /// The processes that start Windows programs for WSL.
 pub const WSL_HOSTS: &[&str] = &["wsl.exe", "wslhost.exe"];
 /// The commands a person types that the answer "allow this terminal" covers (design §5.4): ssh and the programs that run
@@ -125,6 +147,17 @@ pub fn find(os: Os, chain: &[Node]) -> Found {
             rule: Rule::Shell,
             root: k - 1,
             shell: Some(k),
+        };
+    }
+    let launchers = match os {
+        Os::Windows => WINDOWS_LAUNCHERS,
+        Os::Linux => LINUX_LAUNCHERS,
+    };
+    if named(os, &chain[1].name, launchers) {
+        return Found {
+            rule: Rule::Client,
+            root: 0,
+            shell: None,
         };
     }
     Found {
@@ -363,6 +396,43 @@ mod tests {
             "Windows names on Linux"
         );
         assert!(interactive_shell(w, &n("bash.exe", &["bash", "-i"])));
+    }
+
+    #[test]
+    fn a_launcher_as_the_parent_makes_the_client_the_root() {
+        let w = Os::Windows;
+        for launcher in [
+            "explorer.exe",
+            "Explorer.EXE",
+            "svchost.exe",
+            "services.exe",
+        ] {
+            let found = find(w, &[n("Orca.exe", &[]), n(launcher, &[])]);
+            assert_eq!(found.rule, Rule::Client, "{launcher}");
+            assert_eq!(found.root, 0, "{launcher}");
+            assert_eq!(found.rule.as_str(), "client");
+        }
+        let program = find(
+            w,
+            &[n("ssh.exe", &[]), n("git.exe", &[]), n("explorer.exe", &[])],
+        );
+        assert_eq!((program.rule, program.root), (Rule::Parent, 1));
+        let l = Os::Linux;
+        for launcher in ["systemd", "init"] {
+            let found = find(l, &[n("op-reason-ssh", &[]), n(launcher, &[])]);
+            assert_eq!((found.rule, found.root), (Rule::Client, 0), "{launcher}");
+        }
+        let cron = find(
+            l,
+            &[n("op-reason-ssh", &[]), n("cron", &[]), n("systemd", &[])],
+        );
+        assert_eq!((cron.rule, cron.root), (Rule::Parent, 1));
+        let alone = find(w, &[n("Orca.exe", &[])]);
+        assert_eq!(
+            (alone.rule, alone.root),
+            (Rule::Parent, 0),
+            "unchanged for a client alone"
+        );
     }
 
     #[test]

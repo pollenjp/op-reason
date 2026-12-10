@@ -142,7 +142,9 @@ counts only when it started before its child (a reused PID is not followed).
    afresh for every tool call (op-reason design §1.2), so one tool call is one call.
 2. Else an interactive shell ancestor: the root is the shell's child on the chain, the command a person typed (`git
    push`, `ansible-playbook`, `ssh`).
-3. Else the client's parent: a program that starts `ssh.exe` itself (herdr-core).
+3. Else the client's parent: a program that starts `ssh.exe` itself (herdr-core). When that parent is a launcher
+   (Explorer, a service host, systemd), the client itself is the root instead (rule `client`,
+   `2026-12-10-launcher-client-root-design.md`).
 
 WSL callers (the client's parent is the WSL interop host, and the client's environment holds `OPREASON_SSH_CALL`) use
 the root that `op-reason-ssh` found on Linux with the same three rules (§7). A WSL `ssh.exe` without `OPREASON_SSH_CALL`

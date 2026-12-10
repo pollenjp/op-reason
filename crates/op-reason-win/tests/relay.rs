@@ -951,6 +951,91 @@ fn a_wsl_call_brings_its_facts_and_a_direct_one_is_alone() {
 }
 
 #[test]
+fn a_client_started_by_a_launcher_is_its_own_root() {
+    // an app that speaks to the agent itself, started from the Start menu: its parent is Explorer, which started every
+    // app of the session; the app is the root (design 2026-12-10-launcher-client-root-design.md), so that an answer
+    // ends with it and covers no other app. A copy of the fake client under Explorer's image name stands for Explorer
+    let _g = serial();
+    let sb = Sandbox::new("launcher");
+    let _agent = sb.agent();
+    let _relay = sb.relay(&["--answer-wait", "2s"], &[]);
+    let dir = sb.root.join("launcher");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(fake_ssh(), dir.join("explorer.exe")).unwrap();
+    let out = Command::new(dir.join("explorer.exe"))
+        .arg("spawn")
+        .arg(fake_ssh())
+        .arg("client")
+        .arg(sb.pipe())
+        .arg("sign")
+        .env_remove("OPREASON_SSH_REASON")
+        .env_remove("OPREASON_SSH_REASON_SOURCE")
+        .env_remove("OPREASON_SSH_CALL")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(text(&out), "sign 5\n", "{out:?}");
+    let signs = sb.signs();
+    let s = signs
+        .first()
+        .unwrap_or_else(|| panic!("{:?}", sb.records()));
+    assert_eq!(s["result"], "timeout");
+    assert_eq!(s["call"]["rule"], "client", "{s}");
+    assert_eq!(s["caller"]["type"], "program", "{s}");
+    assert_eq!(
+        s["call"]["root"]["pid"], s["client"]["pid"],
+        "the client is the root: {s}"
+    );
+    assert_ne!(s["call"]["root"]["name"], "explorer.exe", "{s}");
+}
+
+#[test]
+fn a_wsl_call_found_by_rule_client_keeps_its_word() {
+    // op-reason-ssh started by systemd or init on Linux: the facts say `client`, and the relay keeps the word
+    let _g = serial();
+    let sb = Sandbox::new("wsl-client");
+    let _agent = sb.agent();
+    let _relay = sb.relay(&["--answer-wait", "2s"], &[]);
+    let wsl = sb.root.join("wsl");
+    fs::create_dir_all(&wsl).unwrap();
+    fs::copy(fake_ssh(), wsl.join("wsl.exe")).unwrap();
+    let call = serde_json::json!({
+        "v": 1,
+        "distro": "Ubuntu-Test",
+        "rule": "client",
+        "root": {"pid": 4545, "start": 125, "name": "op-reason-ssh", "cmd": "op-reason-ssh -N bastion"},
+        "caller": {"type": "program", "claude_pid": null, "herdr": null,
+                   "cwd": "~", "repo": null, "branch": null},
+        "session": null,
+        "reason": ""
+    });
+    let out = Command::new(wsl.join("wsl.exe"))
+        .arg("spawn")
+        .arg(fake_ssh())
+        .arg("client")
+        .arg(sb.pipe())
+        .arg("sign")
+        .env_remove("OPREASON_SSH_REASON")
+        .env_remove("OPREASON_SSH_REASON_SOURCE")
+        .env("OPREASON_SSH_CALL", call.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(text(&out), "sign 5\n", "{out:?}");
+    let signs = sb.signs();
+    let s = signs
+        .first()
+        .unwrap_or_else(|| panic!("{:?}", sb.records()));
+    assert_eq!(s["call"]["rule"], "client", "{s}");
+    assert_eq!(s["call"]["root"]["pid"], 4545, "{s}");
+    assert_eq!(s["caller"]["type"], "program", "{s}");
+}
+
+#[test]
 fn a_wsl_call_brings_its_facts_on_ssh_exe_s_command_line() {
     use op_reason_core::ssh::call;
     let _g = serial();

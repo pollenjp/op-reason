@@ -488,7 +488,10 @@ signature, which ansible on WSL (new connections for every task and host) turns 
 
 A **call** is its root process, the key and the reason. The root is Claude Code's tool call, the command you typed in a
 terminal (`git push`, `ansible-playbook`, `ssh`), or the program that runs ssh itself; from WSL, `op-reason-ssh` finds
-it on Linux. Once allowed, the call's later signatures pass without a window, each shown in a toast at the top left
+it on Linux. A client started straight from a launcher (Explorer's Start menu, taskbar or shortcuts, a service or a
+scheduled task, systemd on Linux) is the root of its own call: an app that talks to the agent itself, such as an
+Electron app, or an `ssh.exe` behind a shortcut, so that an answer ends with that app and covers no other app the
+launcher started ([design](docs/superpowers/specs/2026-12-10-launcher-client-root-design.md)). Once allowed, the call's later signatures pass without a window, each shown in a toast at the top left
 ([Windows, toasts and notifications](#windows-toasts-and-notifications); ansible's forks wait for one answer); a denied
 call fails at once. An answer lasts until the root process ends (a root on WSL only times out), until 60 minutes
 have passed (`--time-limit`), or until the relay stops, and it is kept in memory only. The terminal answer covers the

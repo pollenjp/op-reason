@@ -1,5 +1,5 @@
 {
-  "_comment": "Process chains and the root of their call (design 2026-11-17-ssh-relay-design.md §5.2). chain[0] is the client of the agent (Windows: the process that connected to the relay's pipe; Linux: op-reason-ssh itself, which becomes ssh.exe), then its parents, nearest first. Windows nodes have the image name and the command line (null when it cannot be read); Linux nodes have the comm and argv. rule: claude (a claude ancestor: its child), shell (an interactive shell ancestor: its child; shell is the shell's index), parent (the client's parent, or the client alone), wsl (Windows only: the client's parent is a WSL interop host). Run by crates/op-reason-core/tests/roots.rs.",
+  "_comment": "Process chains and the root of their call (design 2026-11-17-ssh-relay-design.md §5.2). chain[0] is the client of the agent (Windows: the process that connected to the relay's pipe; Linux: op-reason-ssh itself, which becomes ssh.exe), then its parents, nearest first. Windows nodes have the image name and the command line (null when it cannot be read); Linux nodes have the comm and argv. rule: claude (a claude ancestor: its child), shell (an interactive shell ancestor: its child; shell is the shell's index), client (the client itself, when its parent is a launcher such as explorer.exe, svchost.exe or systemd; design 2026-12-10-launcher-client-root-design.md), parent (else the client's parent, or the client alone), wsl (Windows only: the client's parent is a WSL interop host). Run by crates/op-reason-core/tests/roots.rs.",
   "cases": [
     {
       "name": "Claude Code's tool call on Windows (the chain seen on the author's machine, 2026-11-17)",
@@ -193,6 +193,87 @@
       "shell": null
     },
     {
+      "name": "an app that connects to the agent itself, started from the Start menu: the app is the root, not Explorer (Orca, 2026-12-10)",
+      "os": "windows",
+      "chain": [
+        { "name": "Orca.exe", "cmd": "\"C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe\"" },
+        { "name": "explorer.exe", "cmd": "C:\\WINDOWS\\Explorer.EXE" }
+      ],
+      "rule": "client",
+      "root": 0,
+      "shell": null
+    },
+    {
+      "name": "an Electron app's helper process that connects: the app's main process is the program, as before",
+      "os": "windows",
+      "chain": [
+        { "name": "Orca.exe", "cmd": "\"C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe\" --type=utility --utility-sub-type=node.mojom.NodeService" },
+        { "name": "Orca.exe", "cmd": "\"C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe\"" },
+        { "name": "explorer.exe", "cmd": "C:\\WINDOWS\\Explorer.EXE" }
+      ],
+      "rule": "parent",
+      "root": 1,
+      "shell": null
+    },
+    {
+      "name": "ssh.exe from a desktop shortcut: the ssh itself, not Explorer",
+      "os": "windows",
+      "chain": [
+        { "name": "ssh.exe", "cmd": "\"C:\\Program Files\\OpenSSH\\ssh.exe\" nas" },
+        { "name": "explorer.exe", "cmd": "C:\\WINDOWS\\Explorer.EXE" }
+      ],
+      "rule": "client",
+      "root": 0,
+      "shell": null
+    },
+    {
+      "name": "ssh.exe as a scheduled task's action: the ssh itself, not the Task Scheduler's service host",
+      "os": "windows",
+      "chain": [
+        { "name": "ssh.exe", "cmd": "ssh.exe -N -L 5432:localhost:5432 db1" },
+        { "name": "svchost.exe", "cmd": "C:\\WINDOWS\\system32\\svchost.exe -k netsvcs -p -s Schedule" }
+      ],
+      "rule": "client",
+      "root": 0,
+      "shell": null
+    },
+    {
+      "name": "launcher names are compared without case on Windows",
+      "os": "windows",
+      "chain": [
+        { "name": "ORCA.EXE", "cmd": "ORCA.EXE" },
+        { "name": "EXPLORER.EXE", "cmd": "C:\\WINDOWS\\EXPLORER.EXE" }
+      ],
+      "rule": "client",
+      "root": 0,
+      "shell": null
+    },
+    {
+      "name": "a launcher further up is not the client's parent: the program below it is the root",
+      "os": "windows",
+      "chain": [
+        { "name": "ssh.exe", "cmd": "ssh.exe -T devbox" },
+        { "name": "Code.exe", "cmd": "\"C:\\Program Files\\Microsoft VS Code\\Code.exe\"" },
+        { "name": "explorer.exe", "cmd": "C:\\WINDOWS\\Explorer.EXE" }
+      ],
+      "rule": "parent",
+      "root": 1,
+      "shell": null
+    },
+    {
+      "name": "an app started from an interactive shell (Start-Process): the command typed, as before",
+      "os": "windows",
+      "chain": [
+        { "name": "Orca.exe", "cmd": "\"C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe\"" },
+        { "name": "pwsh.exe", "cmd": "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoLogo" },
+        { "name": "WindowsTerminal.exe", "cmd": "WindowsTerminal.exe" },
+        { "name": "explorer.exe", "cmd": "C:\\WINDOWS\\Explorer.EXE" }
+      ],
+      "rule": "shell",
+      "root": 0,
+      "shell": 1
+    },
+    {
       "name": "Claude Code's tool call on Linux: its bash is the root",
       "os": "linux",
       "chain": [
@@ -265,6 +346,39 @@
         { "name": "op-reason-ssh", "args": ["op-reason-ssh", "backup@nas"] },
         { "name": "cron", "args": ["/usr/sbin/cron", "-f"] },
         { "name": "systemd", "args": ["/sbin/init"] }
+      ],
+      "rule": "parent",
+      "root": 1,
+      "shell": null
+    },
+    {
+      "name": "ssh started by systemd itself (a unit's ExecStart): the ssh is the root, not PID 1",
+      "os": "linux",
+      "chain": [
+        { "name": "op-reason-ssh", "args": ["op-reason-ssh", "-N", "-R", "2222:localhost:22", "bastion"] },
+        { "name": "systemd", "args": ["/lib/systemd/systemd", "--user"] }
+      ],
+      "rule": "client",
+      "root": 0,
+      "shell": null
+    },
+    {
+      "name": "ssh started by init: the ssh is the root",
+      "os": "linux",
+      "chain": [
+        { "name": "op-reason-ssh", "args": ["op-reason-ssh", "host"] },
+        { "name": "init", "args": ["/init"] }
+      ],
+      "rule": "client",
+      "root": 0,
+      "shell": null
+    },
+    {
+      "name": "Windows launcher names are not launchers on Linux",
+      "os": "linux",
+      "chain": [
+        { "name": "op-reason-ssh", "args": ["op-reason-ssh", "host"] },
+        { "name": "explorer.exe", "args": ["explorer.exe"] }
       ],
       "rule": "parent",
       "root": 1,

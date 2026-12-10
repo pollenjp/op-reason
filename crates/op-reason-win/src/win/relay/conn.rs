@@ -1066,6 +1066,7 @@ fn from_wsl(base: Who, c: call::WslCall, client: TreeProc) -> Who {
     let rule = match c.rule.as_str() {
         "claude" => "claude",
         "shell" => "shell",
+        "client" => "client",
         _ => "parent",
     };
     // the tree shows what the call carries: the caller (Claude Code's PID only, the person's shell), the root, then the
