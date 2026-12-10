@@ -1,5 +1,6 @@
 //! The relay seen from the settings (design `2026-11-23-settings-design.md` §8.2, §9.4): the process that answers on
-//! its pipe, what it tells in `relay.json`, ending it through its stop event, and waiting for a new one to answer.
+//! its pipe, what it tells in `relay.json`, ending it through its stop event, waiting for a new one to answer, and its
+//! control pipe (design `2026-12-10-forget-answers-design.md` §4).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -15,7 +16,12 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, RegisterWindowMessageW};
 use windows::core::{HSTRING, PCWSTR};
 
+use op_reason_core::ssh::ctl::{self, CtlError};
+
 use crate::win::relay::pipe;
+
+/// How long a request on the control pipe waits for its reply.
+const CTL_WAIT: Duration = Duration::from_secs(10);
 
 /// How long the relay gets to end by itself after its stop event (it lets requests with 1Password finish for 25 s).
 const STOP_WAIT: Duration = Duration::from_secs(30);
@@ -31,6 +37,48 @@ pub fn pid() -> Option<u32> {
 pub fn info(state_dir: Option<&Path>) -> Option<RelayInfo> {
     let text = std::fs::read_to_string(state_dir?.join(RELAY_INFO_FILE)).ok()?;
     RelayInfo::parse(&text)
+}
+
+/// Sends one request line to the control pipe of the relay that answers on the agent's pipe `agent`, and returns its
+/// reply line. Nothing is sent unless the control pipe's server is that relay.
+pub fn ctl(agent: &str, line: &str) -> Result<String, CtlError> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let pid = pipe::probe(agent).ok_or(CtlError::NotRunning)?;
+    let mut file = match pipe::connect(&ctl::pipe_name(pid)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(CtlError::Old(pid)),
+        Err(e) => return Err(CtlError::Failed(format!("the relay's control pipe: {e}"))),
+    };
+    match pipe::server_pid(&file) {
+        Some(server) if server == pid => {}
+        other => {
+            return Err(CtlError::Failed(format!(
+                "the control pipe of the relay (pid {pid}) is served by another process ({})",
+                other.map_or_else(|| "unknown".to_owned(), |p| format!("pid {p}"))
+            )));
+        }
+    }
+    let mut data = line.as_bytes().to_vec();
+    data.push(b'\n');
+    file.write_all(&data)
+        .map_err(|e| CtlError::Failed(format!("the relay's control pipe: {e}")))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reply = String::new();
+        let got = BufReader::new(file.take(16 * 1024 * 1024))
+            .read_line(&mut reply)
+            .map(|_| reply);
+        let _ = tx.send(got);
+    });
+    match rx.recv_timeout(CTL_WAIT) {
+        Ok(Ok(reply)) if !reply.trim().is_empty() => Ok(reply),
+        Ok(Ok(_)) => Err(CtlError::Failed("the relay closed without a reply".into())),
+        Ok(Err(e)) => Err(CtlError::Failed(format!("the relay's control pipe: {e}"))),
+        Err(_) => Err(CtlError::Failed(format!(
+            "no reply from the relay (pid {pid}) within {} s",
+            CTL_WAIT.as_secs()
+        ))),
+    }
 }
 
 /// Tells the relay's icon window that `settings.json` changed (its icon follows `relay.tray-icon` at once); nothing

@@ -354,6 +354,18 @@ impl System for WinSystem {
             .map_err(|e| format!("explorer.exe: {e}"))
     }
 
+    fn relay_ctl(
+        &self,
+        pipe: &str,
+        line: &str,
+    ) -> Result<String, op_reason_core::ssh::ctl::CtlError> {
+        relayctl::ctl(pipe, line)
+    }
+
+    fn caller(&self) -> String {
+        user::caller().0.kind
+    }
+
     fn record(&self, from: &str, changes: &[Change]) {
         let Some(dir) = &self.state_dir else {
             return;

@@ -206,6 +206,7 @@ fn relay_label(lang: Lang, what: &str, mode: &str, detail: &str) -> String {
         (Lang::En, "parent-ended") => "SSH relay's parent process ended".to_string(),
         (Lang::En, "window-stuck") => format!("SSH: op-reason's window stuck ({detail})"),
         (Lang::En, "window-unstuck") => format!("SSH: op-reason's window went on ({detail})"),
+        (Lang::En, "no-control") => format!("SSH relay without its control pipe ({detail})"),
         (Lang::En, "stop") if detail.is_empty() => {
             "SSH relay stopped by op-reason --settings".to_string()
         }
@@ -218,6 +219,7 @@ fn relay_label(lang: Lang, what: &str, mode: &str, detail: &str) -> String {
         (Lang::Ja, "window-stuck") => {
             format!("SSH: op-reason のウィンドウが止まっている ({detail})")
         }
+        (Lang::Ja, "no-control") => format!("SSH の中継に制御のパイプが無い ({detail})"),
         (Lang::Ja, "window-unstuck") => {
             format!("SSH: op-reason のウィンドウが動き出した ({detail})")
         }
@@ -452,6 +454,40 @@ fn ssh_row(
     ]
 }
 
+/// The row of an answer of the SSH relay forgotten from the settings (`ssh-forget`, design
+/// `2026-12-10-forget-answers-design.md` §8): the answer, who forgot it and from where, the answer's reason, and the
+/// record of the click with the program that asked.
+fn forget_row(lang: Lang, rec: &Value, when: String) -> [String; 6] {
+    let l = labels(lang);
+    let answer = text(&rec["answer"]);
+    let result = match lang {
+        Lang::En => format!("SSH answer forgotten ({answer})"),
+        Lang::Ja => format!("SSH の答えを忘れた ({answer})"),
+    };
+    let caller = match rec["caller"].as_str() {
+        Some("claude") => "Claude",
+        _ => l.human,
+    };
+    let from = text(&rec["from"]);
+    let client = rec["client"]["exe"]
+        .as_str()
+        .map(|e| e.rsplit(['\\', '/']).next().unwrap_or(e).to_owned())
+        .unwrap_or_default();
+    let mut what = text(&rec["decision"]);
+    if !client.is_empty() {
+        what.push_str(" · ");
+        what.push_str(&client);
+    }
+    [
+        when,
+        result,
+        "-".into(),
+        cell(&format!("{caller} ({from})")),
+        cell(&clip(&text(&rec["reason"]), 48, "…")),
+        cell(&clip(&what, 60, "…")),
+    ]
+}
+
 fn row(lang: Lang, rec: &Value, today: &str, decisions: &HashMap<String, Value>) -> [String; 6] {
     let l = labels(lang);
     let epoch = rec["epoch"].as_i64().unwrap_or(0);
@@ -464,6 +500,7 @@ fn row(lang: Lang, rec: &Value, today: &str, decisions: &HashMap<String, Value>)
     let reason = cell(&clip(&text(&rec["reason"]), 48, "…"));
     match rec["event"].as_str().unwrap_or("") {
         "ssh-sign" => ssh_row(lang, rec, when, decisions),
+        "ssh-forget" => forget_row(lang, rec, when),
         "ssh-relay" => [
             when,
             relay_label(
@@ -731,6 +768,7 @@ pub fn run(
                         | "shared-approval"
                         | "ssh-sign"
                         | "ssh-relay"
+                        | "ssh-forget"
                         | "settings"
                         | "pre-approval"
                 )
@@ -1027,6 +1065,33 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect()
+    }
+
+    #[test]
+    fn a_forgotten_answer_has_a_line() {
+        let dir = std::env::temp_dir().join(format!(
+            "op-reason-logview-forget-{}",
+            crate::log::random_u64()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let forget = r#"{"v":1,"id":"f1","event":"ssh-forget","time":"t","epoch":1000,"decision":"20261210T072351-25568-7","answer":"deny","covers":["call"],"answered":900,"all":false,"from":"window","caller":"human","by":{"pid":9,"exe":"C:\\op\\op-reason.exe","cmd":""},"key":{"fp":"SHA256:x","comment":"GitHub"},"rule":"parent","root":{"pid":4,"start":0,"name":"explorer.exe","cmd":""},"client":{"pid":25568,"exe":"C:\\Orca\\Orca.exe","cmd":""},"reason":""}"#;
+        std::fs::write(dir.join("ssh-log.jsonl"), format!("{forget}\n")).unwrap();
+        let lines = view(&dir, Lang::En, &["--all"]);
+        assert_eq!(lines.len(), 2, "{lines:#?}");
+        assert!(
+            lines[1].contains("SSH answer forgotten (deny)")
+                && lines[1].contains("Human (window)")
+                && lines[1].contains("20261210T072351-25568-7 · Orca.exe"),
+            "{}",
+            lines[1]
+        );
+        let ja = view(&dir, Lang::Ja, &["--all"]);
+        assert!(
+            ja[1].contains("SSH の答えを忘れた (deny)") && ja[1].contains("人 (window)"),
+            "{}",
+            ja[1]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

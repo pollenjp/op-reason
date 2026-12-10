@@ -21,6 +21,11 @@ pub fn usage(lang: Lang) -> String {
   op-reason --settings relay start|stop|restart     the SSH relay of op-reason's scheduled task
   op-reason --settings forget-accounts              forget the accounts remembered for links
   op-reason --settings open-records                 open the folder of the records
+  op-reason --settings answers [--json]             the answers the SSH relay remembers now
+  op-reason --settings answers forget <id>…|--all [--json]
+                                                    forget answers (record IDs): the next request
+                                                    of their calls asks again; --pipe <name> for
+                                                    a relay started with --pipe
 
 Settings
   lang                      en | ja | default
@@ -51,6 +56,11 @@ Every change is recorded in the log (op-reason --log).
   op-reason --settings relay start|stop|restart     op-reason の task の SSH の中継
   op-reason --settings forget-accounts              リンクのために覚えたアカウントを忘れる
   op-reason --settings open-records                 記録のフォルダを開く
+  op-reason --settings answers [--json]             SSH の中継が今覚えている答え
+  op-reason --settings answers forget <id>…|--all [--json]
+                                                    答えを忘れる (記録の ID)。その呼び出しの次の
+                                                    求めで、もう一度窓が出る。--pipe <名前> で
+                                                    --pipe で起こした中継
 
 設定
   lang                      en | ja | default

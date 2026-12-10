@@ -123,8 +123,10 @@ complete -c __OPREASON_CMD__ -n '__op_reason_at --settings' -a check -d 'Compare
 complete -c __OPREASON_CMD__ -n '__op_reason_at --settings' -a relay -d 'Start, stop or restart the SSH relay (op-reason)'
 complete -c __OPREASON_CMD__ -n '__op_reason_at --settings' -a forget-accounts -d 'Forget the accounts remembered for links (op-reason)'
 complete -c __OPREASON_CMD__ -n '__op_reason_at --settings' -a open-records -d 'Open the folder of the records (op-reason)'
+complete -c __OPREASON_CMD__ -n '__op_reason_at --settings' -a answers -d 'The answers the SSH relay remembers; forget one (op-reason)'
 complete -c __OPREASON_CMD__ -n '__op_reason_at --settings' -a help -d 'The usage of --settings (op-reason)'
 complete -c __OPREASON_CMD__ -n '__op_reason_at --settings relay' -a 'start stop restart'
+complete -c __OPREASON_CMD__ -n '__op_reason_at --settings answers' -a forget -d 'Forget answers by record ID, or --all (op-reason)'
 complete -c __OPREASON_CMD__ -n '__op_reason_at --settings get; or __op_reason_at --settings set' \
     -a 'lang relay.mode relay.time-limit relay.answer-wait relay.autostart relay.running skill.windows skill.wsl. skill.folder.'
 complete -c __OPREASON_CMD__ -n '__op_reason_in --settings check' \

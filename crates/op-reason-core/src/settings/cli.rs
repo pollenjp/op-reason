@@ -6,10 +6,12 @@ use serde_json::{Value, json};
 
 use crate::lang::Lang;
 use crate::logview::display_width;
+use crate::settings::answers::{self, Act};
 use crate::settings::catalog::{self, Name, Usage, Want};
 use crate::settings::engine::{self, Change, Ctx, Done, Item, ShortcutState, State};
 use crate::settings::skill::SkillState;
 use crate::settings::text;
+use crate::ssh::ctl::Which;
 
 pub use crate::settings::text::{usage, usage_error};
 
@@ -49,6 +51,15 @@ pub enum Command {
     ForgetAccounts,
     /// `open-records`.
     OpenRecords,
+    /// `answers [forget <id>…|forget --all] [--pipe <name>]`: the answers the SSH relay remembers (design
+    /// `2026-12-10-forget-answers-design.md` §6).
+    Answers {
+        act: Act,
+        /// `--json`.
+        json: bool,
+        /// `--pipe`: the relay's agent pipe (default `\\.\pipe\op-reason-ssh-agent`).
+        pipe: Option<String>,
+    },
 }
 
 /// What `relay …` does.
@@ -136,6 +147,34 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
             };
             none_left(1)?;
             Ok(Command::Relay(act))
+        }
+        "answers" => {
+            let mut words: Vec<&String> = Vec::new();
+            let mut pipe = None;
+            let mut it = plain.iter();
+            while let Some(a) = it.next() {
+                if *a == "--pipe" {
+                    let v = it.next().ok_or_else(|| Usage::NoValue("--pipe".into()))?;
+                    pipe = Some((*v).clone());
+                } else {
+                    words.push(a);
+                }
+            }
+            let act = match words.split_first() {
+                None => Act::List,
+                Some((w, ids)) if w.as_str() == "forget" => match ids {
+                    [] => return Err(Usage::NoValue("answers forget".into())),
+                    [all] if all.as_str() == "--all" => Act::Forget(Which::All),
+                    ids => {
+                        if let Some(odd) = ids.iter().find(|i| i.starts_with('-')) {
+                            return Err(Usage::Extra((*odd).clone()));
+                        }
+                        Act::Forget(Which::Ids(ids.iter().map(|i| (*i).clone()).collect()))
+                    }
+                },
+                Some((w, _)) => return Err(Usage::UnknownWord((*w).clone())),
+            };
+            Ok(Command::Answers { act, json, pipe })
         }
         "forget-accounts" | "open-records" => {
             no_json()?;
@@ -253,6 +292,34 @@ pub fn run(cmd: Command, ctx: &Ctx, lang: Lang, out: &mut dyn Write, err: &mut d
         Command::Relay(act) => changes(lang, &engine::relay(ctx, act), out),
         Command::ForgetAccounts => changes(lang, &engine::forget_accounts(ctx), out),
         Command::OpenRecords => changes(lang, &engine::open_records(ctx), out),
+        Command::Answers { act, json, pipe } => match answers::ask(ctx, pipe.as_deref(), &act) {
+            Ok(reply) => {
+                if json {
+                    let _ = writeln!(out, "{}", reply.render());
+                } else {
+                    let lines = match act {
+                        Act::List => answers::list_lines(lang, &reply),
+                        Act::Forget(_) => answers::forget_lines(lang, &reply),
+                    };
+                    for line in lines {
+                        let _ = writeln!(out, "{line}");
+                    }
+                }
+                if reply.missing.as_ref().is_some_and(|m| !m.is_empty()) {
+                    1
+                } else {
+                    0
+                }
+            }
+            Err(e) => {
+                if json {
+                    let _ = writeln!(out, "{}", answers::error_json(&e));
+                } else {
+                    let _ = writeln!(err, "{}{}", PREFIX, answers::error_line(lang, &e));
+                }
+                1
+            }
+        },
     }
 }
 
@@ -665,5 +732,178 @@ mod run_tests {
         let ja = usage(Lang::Ja);
         assert!(ja.contains("設定ウィンドウ"), "{ja}");
         assert!(ja.contains("op-reason --settings help"), "{ja}");
+    }
+
+    fn words(args: &[&str]) -> Result<Command, Usage> {
+        parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_words_of_answers() {
+        assert_eq!(
+            words(&["answers"]),
+            Ok(Command::Answers {
+                act: Act::List,
+                json: false,
+                pipe: None
+            })
+        );
+        assert_eq!(
+            words(&["answers", "--json", "--pipe", r"\\.\pipe\x"]),
+            Ok(Command::Answers {
+                act: Act::List,
+                json: true,
+                pipe: Some(r"\\.\pipe\x".into())
+            })
+        );
+        assert_eq!(
+            words(&["answers", "forget", "a", "b"]),
+            Ok(Command::Answers {
+                act: Act::Forget(Which::Ids(vec!["a".into(), "b".into()])),
+                json: false,
+                pipe: None
+            })
+        );
+        assert_eq!(
+            words(&["answers", "forget", "--all", "--json"]),
+            Ok(Command::Answers {
+                act: Act::Forget(Which::All),
+                json: true,
+                pipe: None
+            })
+        );
+        assert!(words(&["answers", "forget"]).is_err());
+        assert!(words(&["answers", "forget", "a", "--all"]).is_err());
+        assert!(words(&["answers", "drop"]).is_err());
+        assert!(words(&["answers", "--pipe"]).is_err());
+    }
+
+    fn deny_book() -> crate::ssh::decide::Book {
+        use crate::ssh::decide::{About, Answer, Book, Mark, Named, Origin, ProcId};
+        let mut b = Book::new(3600);
+        let m = Mark {
+            origin: Origin::Root(ProcId {
+                scope: String::new(),
+                pid: 4321,
+                start: 1,
+            }),
+            key: "SHA256:k".into(),
+            reason: String::new(),
+        };
+        let about = About {
+            key: "SHA256:k".into(),
+            comment: Some("GitHub".into()),
+            rule: "parent".into(),
+            root: Some(Named {
+                pid: 4321,
+                name: "explorer.exe".into(),
+            }),
+            client: Some(Named {
+                pid: 25568,
+                name: r"C:\Orca\Orca.exe".into(),
+            }),
+            reason: String::new(),
+            distro: None,
+        };
+        b.remember(&m, None, None, Answer::Deny, "d1", 990, &about);
+        b
+    }
+
+    #[test]
+    fn answers_lists_and_forgets_through_the_relay() {
+        let f = Fake::new().ours_running();
+        *f.book.borrow_mut() = Some(deny_book());
+        let list = Command::Answers {
+            act: Act::List,
+            json: false,
+            pipe: None,
+        };
+        let (code, out, _) = run_with(&f, list.clone(), Lang::En);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.starts_with("Answer"), "{out}");
+        assert!(
+            out.contains("Denied")
+                && out.contains("explorer.exe (pid 4321, parent) → Orca.exe (pid 25568)")
+                && out.contains("GitHub")
+                && out.contains("60 min left")
+                && out.contains("d1"),
+            "{out}"
+        );
+        let (_, ja, _) = run_with(&f, list.clone(), Lang::Ja);
+        assert!(ja.contains("拒否") && ja.contains("残り 60 分"), "{ja}");
+        let (code, out, _) = run_with(
+            &f,
+            Command::Answers {
+                act: Act::List,
+                json: true,
+                pipe: None,
+            },
+            Lang::En,
+        );
+        assert_eq!(code, 0);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["answers"][0]["answer"], "deny");
+        assert_eq!(v["answers"][0]["rule"], "parent");
+        assert_eq!(v["pid"], OURS);
+        let forget = |ids: &[&str]| Command::Answers {
+            act: Act::Forget(Which::Ids(ids.iter().map(|s| s.to_string()).collect())),
+            json: false,
+            pipe: None,
+        };
+        let (code, out, _) = run_with(&f, forget(&["d1", "zz"]), Lang::En);
+        assert_eq!(code, 1, "an ID not remembered: {out}");
+        assert!(
+            out.contains("forgotten: Denied") && out.contains("not remembered: zz"),
+            "{out}"
+        );
+        let sent = f.ctl_lines.borrow().last().cloned().unwrap();
+        assert!(
+            sent.contains(r#""from":"cli""#) && sent.contains(r#""caller":"human""#),
+            "{sent}"
+        );
+        let (code, out, _) = run_with(&f, list, Lang::En);
+        assert_eq!((code, out.as_str()), (0, "no answers are remembered\n"));
+        let (code, out, _) = run_with(
+            &f,
+            Command::Answers {
+                act: Act::Forget(Which::All),
+                json: false,
+                pipe: None,
+            },
+            Lang::En,
+        );
+        assert_eq!((code, out.as_str()), (0, "no answers are remembered\n"));
+    }
+
+    #[test]
+    fn answers_without_a_relay_or_with_an_old_one() {
+        let f = Fake::new();
+        let list = |json| Command::Answers {
+            act: Act::List,
+            json,
+            pipe: None,
+        };
+        let (code, out, err) = run_with(&f, list(false), Lang::En);
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(err.contains("not running"), "{err}");
+        let (code, out, _) = run_with(&f, list(true), Lang::En);
+        assert_eq!(code, 1);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            (v["ok"].clone(), v["error"].clone()),
+            (Value::from(false), Value::from("not-running"))
+        );
+        let f = Fake::new().ours_running();
+        let (code, _, err) = run_with(&f, list(false), Lang::Ja);
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("pid 100") && err.contains("起こし直して"),
+            "{err}"
+        );
+        let (_, out, _) = run_with(&f, list(true), Lang::En);
+        assert!(
+            out.contains(r#""error":"old-relay""#) && out.contains(r#""pid":100"#),
+            "{out}"
+        );
     }
 }

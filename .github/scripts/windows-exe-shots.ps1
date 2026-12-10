@@ -51,7 +51,10 @@
 #
 # The settings window (op-reason.exe --settings) in English and in Japanese, with a temporary profile where the skill is
 # placed on Windows, and, with -FakeSsh, two WSL distributions through the fake wsl.exe: one that runs without the
-# skill and one that does not run (docs/superpowers/specs/2026-11-23-settings-design.md).
+# skill and one that does not run (docs/superpowers/specs/2026-11-23-settings-design.md). With -FakeSsh, then once
+# more with a relay on the default pipe that remembers a denial (a click on Deny) and an allowance: the row of the
+# remembered answers in the SSH relay group, the denial first and in red
+# (docs/superpowers/specs/2026-12-10-forget-answers-design.md).
 #
 # ASCII only: Japanese strings are written as \u escapes (Windows PowerShell would misread a file without a BOM).
 [CmdletBinding()]
@@ -891,6 +894,66 @@ foreach ($scene in @(@('17-settings-en', 'en'), @('18-settings-ja', 'ja'))) {
     Save-Window $h (Join-Path $Out "$($scene[0]).png")
   }
   Close-Settings
+}
+
+# The remembered answers: a relay on the default pipe (the window reads that one), a denial and an allowance
+if ($FakeSsh) {
+  $agentDir2 = Join-Path $work 'agent-answers'
+  New-Item -ItemType Directory -Force -Path $agentDir2 | Out-Null
+  $up2 = '\\.\pipe\op-reason-shots-answers-up-' + $PID
+  $agent2 = Start-Proc $FakeSsh @('agent', $up2, $agentDir2) @{}
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while (-not (Test-Path (Join-Path $agentDir2 'agent.ready')) -and $sw.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 50 }
+  $defaultPipe = '\\.\pipe\op-reason-ssh-agent'
+  # the relay's windows speak settings.json's language first: English, for the title waited for below
+  Set-Content -LiteralPath (Join-Path $settingsEnv.LOCALAPPDATA 'op-reason\settings.json') -NoNewline `
+    -Value '{"v":1,"lang":"en"}'
+  $relay2 = Start-Proc $Exe @('--ssh-agent', '--pipe', $defaultPipe, '--upstream', $up2) `
+    @{ LOCALAPPDATA = $settingsEnv.LOCALAPPDATA; OPREASON_LANG = 'en' }
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  do {
+    Start-Sleep -Milliseconds 100
+    & $Exe --ssh-agent --status --pipe $defaultPipe *> $null
+  } while ($LASTEXITCODE -ne 0 -and $sw.ElapsedMilliseconds -lt 10000)
+  # Clicks the last button of the relay's window (Deny): 20 DIPs inside the client area's right edge, 26 above its bottom
+  function Invoke-DenyClick([IntPtr] $Handle) {
+    $rc = [OpReasonShots+RECT]::new()
+    [void][OpReasonShots]::GetClientRect($Handle, [ref]$rc)
+    $k = [math]::Max(96, [OpReasonShots]::GetDpiForWindow($Handle)) / 96.0
+    $pt = [OpReasonShots+POINT]::new()
+    $pt.X = $rc.Right - [int][math]::Round(20 * $k)
+    $pt.Y = $rc.Bottom - [int][math]::Round(26 * $k)
+    [void][OpReasonShots]::ClientToScreen($Handle, [ref]$pt)
+    [void][OpReasonShots]::SetCursorPos($pt.X, $pt.Y)
+    [Threading.Thread]::Sleep(100)
+    [OpReasonShots]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+    [Threading.Thread]::Sleep(60)
+    [OpReasonShots]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+    [void][OpReasonShots]::SetCursorPos(400, 600)
+  }
+  foreach ($answer in @(@('push the release tag', 'allow'), @('sync the dotfiles', 'deny'))) {
+    $client = Start-Proc $FakeSsh @('client', $defaultPipe, 'list', 'sign') @{ OPREASON_SSH_REASON = $answer[0] }
+    $h = Wait-Window 'SSH key: allow this call?' 15000
+    if ($h -eq [IntPtr]::Zero) { Write-Warning "no relay window for the answer $($answer[1])" } else {
+      [Threading.Thread]::Sleep(800)
+      if ($answer[1] -eq 'deny') { Invoke-DenyClick $h } else { Invoke-AllowClick $h }
+    }
+    if (-not $client.WaitForExit(30000)) { $client.Kill() }
+  }
+  foreach ($scene in @(@('20-settings-answers-en', 'en'), @('21-settings-answers-ja', 'ja'))) {
+    Set-Content -LiteralPath (Join-Path $settingsEnv.LOCALAPPDATA 'op-reason\settings.json') -NoNewline `
+      -Value ('{"v":1,"lang":"' + $scene[1] + '"}')
+    $p = Start-Proc $Exe @('--settings') $settingsEnv
+    [void]$p.WaitForExit(10000)
+    $h = Wait-ClassWindow 'op-reason-settings' 15000
+    if ($h -eq [IntPtr]::Zero) { Write-Warning "no settings window for scene $($scene[0])" } else {
+      if (-not (Wait-Enabled $h 152)) { Write-Warning "the settings window did not finish reading for scene $($scene[0])" }
+      [Threading.Thread]::Sleep(500)
+      Save-Window $h (Join-Path $Out "$($scene[0]).png")
+    }
+    Close-Settings
+  }
+  foreach ($q in @($relay2, $agent2)) { if (-not $q.HasExited) { $q.Kill() }; $q.WaitForExit() }
 }
 
 # --- timings

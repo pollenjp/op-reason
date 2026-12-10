@@ -25,10 +25,11 @@ use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_GROUPBOX, BS_PUSHBUTTON, CB_ADDSTRING,
-    CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, ES_AUTOHSCROLL,
-    ES_NUMBER, GetWindowTextW, HMENU, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE,
-    SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_SETFONT, WS_CHILD, WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CB_SETDROPPEDWIDTH, CBS_DROPDOWNLIST,
+    CBS_HASSTRINGS, CBS_OWNERDRAWFIXED, CreateWindowExW, ES_AUTOHSCROLL, ES_NUMBER, GetWindowTextW,
+    HMENU, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetWindowPos, SetWindowTextW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD,
+    WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -88,7 +89,7 @@ pub fn choose(combo: HWND, index: usize) {
     unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None) };
 }
 
-fn fill(combo: HWND, items: &[&str]) {
+pub fn fill(combo: HWND, items: &[&str]) {
     // SAFETY: orders to a combo box; each string outlives its call.
     unsafe {
         SendMessageW(combo, CB_RESETCONTENT, None, None);
@@ -177,6 +178,10 @@ pub struct Controls {
     pub wait_spin: HWND,
     pub apply_note: HWND,
     pub apply: HWND,
+    pub answers: HWND,
+    pub forget_answer: HWND,
+    pub forget_all: HWND,
+    pub answers_note: HWND,
     pub skill_group: HWND,
     pub skills: HWND,
     pub place: HWND,
@@ -238,6 +243,17 @@ impl Controls {
             wait_spin: make(UPDOWN_CLASSW, spin, none, ids::ANSWER_WAIT_SPIN)?,
             apply_note: make(WC_STATICW, line, none, ids::APPLY_NOTE)?,
             apply: make(WC_BUTTONW, button, none, ids::APPLY)?,
+            answers: make(
+                WC_COMBOBOXW,
+                WINDOW_STYLE((CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32)
+                    | WS_TABSTOP
+                    | WS_VSCROLL,
+                none,
+                ids::ANSWERS,
+            )?,
+            forget_answer: make(WC_BUTTONW, button, none, ids::FORGET_ANSWER)?,
+            forget_all: make(WC_BUTTONW, button, none, ids::FORGET_ALL)?,
+            answers_note: make(WC_STATICW, line, none, ids::ANSWERS_NOTE)?,
             skill_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
             skills: make(WC_LISTVIEWW, list, WS_EX_CLIENTEDGE, ids::SKILLS)?,
             place: make(WC_BUTTONW, button, none, ids::PLACE)?,
@@ -261,7 +277,7 @@ impl Controls {
             close: make(WC_BUTTONW, button, none, ids::CLOSE)?,
         };
         fill(c.mode, &MODES);
-        c.init_list();
+        init_list(c.skills, 3);
         let max_minutes = (values::MAX_TIME_LIMIT / 60) as isize;
         let max_seconds = values::MAX_ANSWER_WAIT as isize;
         // SAFETY: orders to the up-downs (their range).
@@ -282,34 +298,6 @@ impl Controls {
         Ok(c)
     }
 
-    fn init_list(&self) {
-        let extended = (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize;
-        // SAFETY: orders to the list view; the column texts are set by `set_texts`.
-        unsafe {
-            SendMessageW(
-                self.skills,
-                LVM_SETEXTENDEDLISTVIEWSTYLE,
-                Some(WPARAM(extended as usize)),
-                Some(LPARAM(extended)),
-            );
-            for index in 0..3usize {
-                let mut text = wide("");
-                let column = LVCOLUMNW {
-                    mask: LVCF_TEXT | LVCF_WIDTH,
-                    cx: 100,
-                    pszText: PWSTR(text.as_mut_ptr()),
-                    ..Default::default()
-                };
-                SendMessageW(
-                    self.skills,
-                    LVM_INSERTCOLUMNW,
-                    Some(WPARAM(index)),
-                    Some(LPARAM(&column as *const LVCOLUMNW as isize)),
-                );
-            }
-        }
-    }
-
     /// The texts of one language, everywhere they are fixed.
     pub fn set_texts(&self, t: &Texts) {
         for (hwnd, text) in [
@@ -325,6 +313,8 @@ impl Controls {
             (self.time_label, t.time_limit),
             (self.wait_label, t.answer_wait),
             (self.apply, t.apply),
+            (self.forget_answer, t.forget_answer),
+            (self.forget_all, t.forget_all),
             (self.skill_group, t.skill),
             (self.place, t.place_or_update),
             (self.remove, t.remove),
@@ -343,26 +333,10 @@ impl Controls {
         let index = chosen(self.lang);
         fill(self.lang, &t.lang_choices);
         choose(self.lang, index);
-        for (index, name) in t.columns.iter().enumerate() {
-            let mut text = wide(name);
-            let column = LVCOLUMNW {
-                mask: LVCF_TEXT,
-                pszText: PWSTR(text.as_mut_ptr()),
-                ..Default::default()
-            };
-            // SAFETY: the text outlives the call.
-            unsafe {
-                SendMessageW(
-                    self.skills,
-                    LVM_SETCOLUMNW,
-                    Some(WPARAM(index)),
-                    Some(LPARAM(&column as *const LVCOLUMNW as isize)),
-                )
-            };
-        }
+        name_columns(self.skills, &t.columns);
     }
 
-    fn all(&self) -> [HWND; 36] {
+    fn all(&self) -> [HWND; 40] {
         [
             self.lang_group,
             self.lang_label,
@@ -384,6 +358,10 @@ impl Controls {
             self.wait_spin,
             self.apply_note,
             self.apply,
+            self.answers,
+            self.forget_answer,
+            self.forget_all,
+            self.answers_note,
             self.skill_group,
             self.skills,
             self.place,
@@ -404,7 +382,7 @@ impl Controls {
     }
 
     /// The controls that act (all but Close, which always may).
-    pub fn inputs(&self) -> [HWND; 21] {
+    pub fn inputs(&self) -> [HWND; 24] {
         [
             self.lang,
             self.start,
@@ -418,6 +396,9 @@ impl Controls {
             self.answer_wait,
             self.wait_spin,
             self.apply,
+            self.answers,
+            self.forget_answer,
+            self.forget_all,
             self.skills,
             self.place,
             self.remove,
@@ -567,6 +548,39 @@ impl Controls {
         let aw = self.button_width(self.apply, m);
         put(self.apply_note, rect(ix, y, iw - aw - gap, button));
         put(self.apply, rect(ix + iw - aw, y, aw, button));
+        y += button + gap;
+        // The remembered answers: one drop-down list, denials first and in red, and its buttons; the label when there
+        // is room for it (design 2026-12-10-forget-answers-design.md §7)
+        let (fw, lw) = (
+            self.button_width(self.forget_answer, m),
+            self.button_width(self.forget_all, m),
+        );
+        let label = self.label_width(self.answers_note, m);
+        let rest = iw - fw - lw - gap * 2;
+        let show_label = rest - label - gap >= s(220);
+        let cx = if show_label { ix + label + gap } else { ix };
+        put(
+            self.answers_note,
+            rect(ix, y, if show_label { label } else { 0 }, button),
+        );
+        let cw = (ix + rest - cx).max(s(80));
+        put(self.answers, rect(cx, y, cw, button + s(200)));
+        put(
+            self.forget_answer,
+            rect(ix + iw - fw - gap - lw, y, fw, button),
+        );
+        put(self.forget_all, rect(ix + iw - lw, y, lw, button));
+        if apply {
+            // SAFETY: orders to the combo box: the drop-down shows the answers' whole lines.
+            unsafe {
+                SendMessageW(
+                    self.answers,
+                    CB_SETDROPPEDWIDTH,
+                    Some(WPARAM(cw.max(s(640)) as usize)),
+                    None,
+                );
+            }
+        }
         y += button + pad;
         put(self.relay_group, rect(x, top, w, y - top));
         y += gap;
@@ -655,7 +669,57 @@ fn text_width(font: HFONT, text: &str) -> i32 {
     }
 }
 
-/// The rows of the skill list.
+/// A report list view with `n` columns (their texts come from `set_texts`).
+fn init_list(list: HWND, n: usize) {
+    let extended = (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize;
+    // SAFETY: orders to the list view.
+    unsafe {
+        SendMessageW(
+            list,
+            LVM_SETEXTENDEDLISTVIEWSTYLE,
+            Some(WPARAM(extended as usize)),
+            Some(LPARAM(extended)),
+        );
+        for index in 0..n {
+            let mut text = wide("");
+            let column = LVCOLUMNW {
+                mask: LVCF_TEXT | LVCF_WIDTH,
+                cx: 100,
+                pszText: PWSTR(text.as_mut_ptr()),
+                ..Default::default()
+            };
+            SendMessageW(
+                list,
+                LVM_INSERTCOLUMNW,
+                Some(WPARAM(index)),
+                Some(LPARAM(&column as *const LVCOLUMNW as isize)),
+            );
+        }
+    }
+}
+
+/// The texts of a list view's columns.
+fn name_columns(list: HWND, names: &[&str]) {
+    for (index, name) in names.iter().enumerate() {
+        let mut text = wide(name);
+        let column = LVCOLUMNW {
+            mask: LVCF_TEXT,
+            pszText: PWSTR(text.as_mut_ptr()),
+            ..Default::default()
+        };
+        // SAFETY: the text outlives the call.
+        unsafe {
+            SendMessageW(
+                list,
+                LVM_SETCOLUMNW,
+                Some(WPARAM(index)),
+                Some(LPARAM(&column as *const LVCOLUMNW as isize)),
+            )
+        };
+    }
+}
+
+/// The rows of the list views (the skill places, the remembered answers).
 pub mod list {
     use super::*;
 
@@ -664,7 +728,7 @@ pub mod list {
         unsafe { SendMessageW(list, LVM_DELETEALLITEMS, None, None) };
     }
 
-    pub fn insert(list: HWND, index: usize, cells: [&str; 3]) {
+    pub fn insert(list: HWND, index: usize, cells: &[&str]) {
         let mut texts: Vec<Vec<u16>> = cells.iter().map(|c| wide(c)).collect();
         let mut item = LVITEMW {
             mask: LVIF_TEXT,

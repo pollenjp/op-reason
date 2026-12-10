@@ -7,10 +7,12 @@
 //! - [`roots`]: the root of a call, up the chain of the process that asks (`tests/cases/roots.json`)
 //! - [`call`]: `OPREASON_SSH_CALL`, the facts of a call from WSL
 //! - [`decide`]: what per-call mode remembers of the answers, and the order of the windows
+//! - [`ctl`]: the relay's control pipe, where the settings list the remembered answers and forget them
 //! - [`record`]: the relay's records (`ssh-log.jsonl`)
 
 pub mod call;
 pub mod cmdline;
+pub mod ctl;
 pub mod decide;
 pub mod record;
 pub mod roots;

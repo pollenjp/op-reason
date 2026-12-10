@@ -5,8 +5,8 @@ English: [manual-verification.md](manual-verification.md)
 CI は偽の `op-reason.exe`・`powershell.exe`・`op.exe` でしか op-reason を流せません (1Password のデスクトップアプリは CI で
 動かず、CI の Windows の runner では WSL2 も動きません)。ここの確認には、人と、1Password のアプリと 1Password CLI の入った
 Windows と、WSL が要ります。WSL の確認 (1〜14 と R) で 30 分ほどかかり、承認の画面が 15 回ほど出ます。
-参照の一覧の確認 (F) は 10 分ほど、まとめた呼び出しの確認 (B) は 10 分ほど、前もって許す呼び出しの確認 (P) は 15 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、見た目の確認 (V) は
-15 分ほど足します。
+参照の一覧の確認 (F) は 10 分ほど、まとめた呼び出しの確認 (B) は 10 分ほど、前もって許す呼び出しの確認 (P) は 15 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、覚えている答えの確認 (K) は 10 分ほど、
+見た目の確認 (V) は 15 分ほど足します。
 
 ## 確かめる間の決まり
 
@@ -487,6 +487,23 @@ GitHub の runner (管理者として動く) でテスト用の名前のタス�
 | G17 | Explorer を起こし直す (タスク マネージャー → **エクスプローラー** → **再起動**) | 数秒で中継のアイコンが戻る |
 | G18 | 中継が動いている (G2 のタスク) まま、ログオフしてログオンし直す | ログオンの後、通知領域に中継のアイコンがある (タスクがタスクバーより先に中継を起こすことがある) |
 | G19 | `& $exe --settings set relay.autostart off`。用意 3 の `settings.json` を戻す。用意 2 のほかのタスクを有効に戻す | タスクが消え、op-reason のタスクの中継は答えず、そのアイコンも消える |
+
+## 覚えている答えを確かめること (K1〜K6)
+
+設定から、中継が覚えている答えを一覧し、1 つ忘れる
+([2026-12-10-forget-answers-design.md](superpowers/specs/2026-12-10-forget-answers-design.md))。この pull request の
+per-call の中継が `\\.\pipe\op-reason-ssh-agent` で動いていること (G2 の op-reason のタスク)、本物の 1Password、
+`$env:SSH_AUTH_SOCK = '\\.\pipe\op-reason-ssh-agent'` の PowerShell が要る。K5 には、中継のパイプへ直につなぎ、
+動き続けるプログラムも要る (この変更のきっかけ: Explorer から起こした Orca のような Electron のアプリ)。
+
+| # | すること | 確かめること |
+| --- | --- | --- |
+| K1 | `$env:OPREASON_SSH_REASON = 'check K1'; ssh -T git@github.com`。**拒否** を押す。もう一度打つ | 2 回目はウィンドウ無しにすぐ失敗する (`ssh-log.jsonl` に `denied`・`"by":"deny"`) |
+| K2 | `& $exe --settings answers`。続けて `--json` | 1 行: 「拒否」、呼び手 (根の PID と規則、続けて `ssh.exe` の PID)、1Password の鍵の名前、時刻と残りの分、K1 の押下の記録の ID。JSON に `"answer":"deny"`・`"covers":["call"]` とその `id` |
+| K3 | `& $exe --settings` の **SSH の中継** の最後の行。ドロップダウンを開き、拒否を選んで **忘れる** を押す | 「覚えている答え: 1 件 (拒否 1)」。拒否の行が先頭に、薄い赤の地に赤い字で出る。**忘れる** の後は、灰色の「覚えている答えはありません」だけになる |
+| K4 | K1 のコマンドをもう一度打つ | op-reason のウィンドウがもう一度尋ねる。許可して 1Password で承認する: `Hi <user>!`。`& $exe --log --since 10m` に「SSH の答えを忘れた (deny)」と「人 (window)」と記録の ID |
+| K5 | 用意のプログラムを Explorer から起こし、鍵を求めさせて **拒否** する。設定のウィンドウからその答えを忘れ、プログラムを起こし直さずにもう一度求めさせる | 忘れる前は、その求めがすぐ失敗する (根はプログラム自身・規則は `client`)。忘れた後は op-reason のウィンドウがもう一度尋ねる |
+| K6 | 2 つの呼び出しを許可する。`& $exe --settings answers forget --all`。WSL から `op-reason --settings answers` | 「forgotten:」の行が 2 つ (日本語なら「忘れた:」)。`ssh-log.jsonl` に `"all":true`・`"from":"cli"` の `ssh-forget` が 2 つ。WSL からは「覚えている答えはありません」 |
 
 ## コンソールウィンドウを確かめること (N1〜N11)
 

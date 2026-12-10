@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use op_reason_core::contract;
 use op_reason_core::lang::Lang;
-use op_reason_core::ssh::decide::{Answer, Decision, Join, Mark, ProcId};
+use op_reason_core::ssh::decide::{About, Answer, Decision, Join, Mark, ProcId};
 use op_reason_core::ssh::record::PromptRec;
 use op_reason_core::time;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -384,7 +384,9 @@ fn lock(shared: &Shared, stop: &dyn Fn() -> bool) -> Result<Option<mutex::Held>,
 }
 
 /// per-call: the answer that covers the request, or its own window (design §5.4, §5.5). `ssh`: the client's process,
-/// which an answer for this ssh covers (design `2026-11-27-relay-process-tree-design.md` §4).
+/// which an answer for this ssh covers (design `2026-11-27-relay-process-tree-design.md` §4). `about`: what the settings
+/// show of the answer, when the window gets one (design `2026-12-10-forget-answers-design.md` §5).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn per_call<'a>(
     shared: &'a Shared,
     mark: &Mark,
@@ -393,6 +395,7 @@ pub(super) fn per_call<'a>(
     client: &File,
     facts: Facts,
     id: &str,
+    about: &About,
 ) -> Outcome<'a> {
     let mut st = shared.lock();
     loop {
@@ -453,7 +456,9 @@ pub(super) fn per_call<'a>(
         }
         let waiting = st.queue.waiting();
         drop(st);
-        return ask(shared, ticket, mark, ssh, shell, client, facts, waiting, id);
+        return ask(
+            shared, ticket, mark, ssh, shell, client, facts, waiting, id, about,
+        );
     }
 }
 
@@ -478,6 +483,7 @@ fn ask<'a>(
     mut facts: Facts,
     waiting: usize,
     id: &str,
+    about: &About,
 ) -> Outcome<'a> {
     let held = match lock(shared, &|| quit(shared, client)) {
         Ok(h) => h,
@@ -511,7 +517,7 @@ fn ask<'a>(
             shared
                 .lock()
                 .book
-                .remember(mark, ssh, shell, answer, id, time::epoch_now());
+                .remember(mark, ssh, shell, answer, id, time::epoch_now(), about);
             shared.turn.notify_all();
             if answer.allows() {
                 shown.asking();

@@ -2,11 +2,13 @@
 //! cover them. The window itself is `win::settings::window`.
 
 use op_reason_core::lang::Lang;
+use op_reason_core::settings::answers;
 use op_reason_core::settings::catalog::{self, Name, Want};
 use op_reason_core::settings::engine::{Change, Item, State};
 use op_reason_core::settings::skill::SkillState;
 use op_reason_core::settings::text;
 use op_reason_core::settings::values::{self, RelayMode};
+use op_reason_core::ssh::ctl::{CtlError, Entry};
 
 /// The IDs of the window's controls (the Windows tests find them by these).
 pub mod ids {
@@ -38,6 +40,14 @@ pub mod ids {
     pub const APPLY_NOTE: u16 = 121;
     /// Apply.
     pub const APPLY: u16 = 122;
+    /// The answers the relay remembers.
+    pub const ANSWERS: u16 = 125;
+    /// The line under them.
+    pub const ANSWERS_NOTE: u16 = 126;
+    /// Forget the chosen answer.
+    pub const FORGET_ANSWER: u16 = 127;
+    /// Forget every answer.
+    pub const FORGET_ALL: u16 = 128;
     /// The skill places.
     pub const SKILLS: u16 = 131;
     /// Place or update.
@@ -83,6 +93,9 @@ pub struct Texts {
     pub answer_wait: &'static str,
     pub apply: &'static str,
     pub apply_note: &'static str,
+    /// The buttons of the answers the relay remembers (design `2026-12-10-forget-answers-design.md` §7).
+    pub forget_answer: &'static str,
+    pub forget_all: &'static str,
     pub skill: &'static str,
     /// The skill list's columns: place, state, where.
     pub columns: [&'static str; 3],
@@ -100,6 +113,7 @@ pub struct Texts {
     pub working: &'static str,
     pub confirm_apply: &'static str,
     pub confirm_forget: &'static str,
+    pub confirm_forget_answers: &'static str,
 }
 
 /// The texts of `lang`.
@@ -120,6 +134,8 @@ pub fn texts(lang: Lang) -> Texts {
             answer_wait: "Answer wait (s)",
             apply: "Apply",
             apply_note: "The mode and the times apply when the relay starts again.",
+            forget_answer: "Forget",
+            forget_all: "Forget all",
             skill: "Skill for AI agents (SKILL.md)",
             columns: ["Place", "State", "Where"],
             place_or_update: "Place or update",
@@ -136,6 +152,7 @@ pub fn texts(lang: Lang) -> Texts {
             working: "Working…",
             confirm_apply: "The relay starts again with these values: 1Password asks once more at the next signature, and the answers it remembered are forgotten. Apply?",
             confirm_forget: "Forget the accounts remembered for the links of references? The next call remembers its account again.",
+            confirm_forget_answers: "Forget every answer the SSH relay remembers? The next request of each call opens op-reason's window again.",
         },
         Lang::Ja => Texts {
             title: "op-reason の設定",
@@ -152,6 +169,8 @@ pub fn texts(lang: Lang) -> Texts {
             answer_wait: "ウィンドウが待つ時間 (秒)",
             apply: "適用",
             apply_note: "モードと時間は、中継を起こし直したときに効きます。",
+            forget_answer: "忘れる",
+            forget_all: "すべて忘れる",
             skill: "AI エージェント向けの skill (SKILL.md)",
             columns: ["置き場", "状態", "場所"],
             place_or_update: "置く・更新する",
@@ -168,7 +187,49 @@ pub fn texts(lang: Lang) -> Texts {
             working: "処理しています…",
             confirm_apply: "この値で中継を起こし直します。次の署名で 1Password がもう一度尋ね、覚えていた答えは忘れます。適用しますか?",
             confirm_forget: "参照のリンクのために覚えたアカウントを忘れますか? 次の呼び出しがまたアカウントを覚えます。",
+            confirm_forget_answers: "SSH の中継が覚えている答えをすべて忘れますか? どの呼び出しも、次の求めでもう一度 op-reason のウィンドウが出ます。",
         },
+    }
+}
+
+/// One answer in the drop-down list: answer, caller, key, answered (with the minutes left), record.
+pub fn answer_line(lang: Lang, e: &Entry) -> String {
+    [
+        answers::answer_label(lang, &e.answer),
+        answers::caller(lang, e),
+        answers::key(e),
+        answers::when(lang, e),
+        e.id.clone(),
+    ]
+    .join(" · ")
+}
+
+/// The one line of the drop-down list when it has no answer: why, or that none is remembered.
+pub fn answers_note(lang: Lang, read: &Result<Vec<Entry>, CtlError>) -> String {
+    match read {
+        Err(e) => answers::error_line(lang, e),
+        Ok(_) => answers::none(lang).to_owned(),
+    }
+}
+
+/// The label before the drop-down list: how many answers, and how many denials.
+pub fn answers_label(lang: Lang, read: &Result<Vec<Entry>, CtlError>) -> String {
+    let (n, denied) = match read {
+        Ok(list) => (
+            Some(list.len()),
+            list.iter().filter(|e| e.is_deny()).count(),
+        ),
+        Err(_) => (None, 0),
+    };
+    match (lang, n) {
+        (Lang::En, None) => "Remembered answers: -".into(),
+        (Lang::En, Some(0)) => "Remembered answers: none".into(),
+        (Lang::En, Some(n)) if denied > 0 => format!("Remembered answers: {n} ({denied} denied)"),
+        (Lang::En, Some(n)) => format!("Remembered answers: {n}"),
+        (Lang::Ja, None) => "覚えている答え: -".into(),
+        (Lang::Ja, Some(0)) => "覚えている答え: なし".into(),
+        (Lang::Ja, Some(n)) if denied > 0 => format!("覚えている答え: {n} 件 (拒否 {denied})"),
+        (Lang::Ja, Some(n)) => format!("覚えている答え: {n} 件"),
     }
 }
 
@@ -853,5 +914,59 @@ mod tests {
         }];
         assert!(result_line(Lang::En, &failed).contains("window open"));
         assert_eq!(result_line(Lang::En, &[]), "");
+    }
+
+    #[test]
+    fn the_answers_rows_and_their_note() {
+        use op_reason_core::ssh::ctl::{CtlError, Entry, KeyJson, ProcJson};
+        let e = Entry {
+            id: "20261210T072351-25568-7".into(),
+            answer: "deny".into(),
+            covers: vec!["call".into()],
+            at: 0,
+            left: 600,
+            key: KeyJson {
+                fp: "SHA256:k".into(),
+                comment: Some("GitHub".into()),
+            },
+            rule: "parent".into(),
+            root: Some(ProcJson {
+                pid: 4321,
+                name: "explorer.exe".into(),
+            }),
+            client: Some(ProcJson {
+                pid: 25568,
+                name: r"C:\Orca\Orca.exe".into(),
+            }),
+            reason: String::new(),
+            distro: None,
+        };
+        let line = answer_line(Lang::Ja, &e);
+        assert!(
+            line.starts_with(
+                "拒否 · explorer.exe (pid 4321, parent) → Orca.exe (pid 25568) · GitHub · "
+            ) && line.contains("残り 10 分 · 20261210T072351-25568-7"),
+            "{line}"
+        );
+        assert_eq!(
+            answers_label(Lang::Ja, &Ok(vec![e])),
+            "覚えている答え: 1 件 (拒否 1)"
+        );
+        assert_eq!(
+            answers_label(Lang::En, &Ok(vec![])),
+            "Remembered answers: none"
+        );
+        assert_eq!(
+            answers_label(Lang::En, &Err(CtlError::NotRunning)),
+            "Remembered answers: -"
+        );
+        assert_eq!(
+            answers_note(Lang::En, &Ok(vec![])),
+            "no answers are remembered"
+        );
+        assert!(answers_note(Lang::En, &Err(CtlError::NotRunning)).contains("not running"));
+        for lang in [Lang::En, Lang::Ja] {
+            assert!(!texts(lang).confirm_forget_answers.is_empty());
+        }
     }
 }
