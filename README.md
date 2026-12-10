@@ -887,8 +887,8 @@ op-reason --settings answers forget 20261210T072351-25568-7   # forget one: the 
 
 ### Remembered answers
 
-A **Deny** clicked by mistake holds for the whole time limit (60 minutes) when the call's root lives on: a program
-started from Explorer, a terminal program. The relay's remembered answers can be listed and forgotten without restarting
+A **Deny** clicked by mistake holds for the whole time limit (60 minutes) when the call's root lives on: a terminal
+program, an app started from the Start menu that keeps running (its own root). The relay's remembered answers can be listed and forgotten without restarting
 it (a restart forgets every answer and makes 1Password ask again)
 ([design](docs/superpowers/specs/2026-12-10-forget-answers-design.md)):
 

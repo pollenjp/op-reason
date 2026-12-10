@@ -502,7 +502,7 @@ per-call の中継が `\\.\pipe\op-reason-ssh-agent` で動いていること (G
 | K2 | `& $exe --settings answers`。続けて `--json` | 1 行: 「拒否」、呼び手 (根の PID と規則、続けて `ssh.exe` の PID)、1Password の鍵の名前、時刻と残りの分、K1 の押下の記録の ID。JSON に `"answer":"deny"`・`"covers":["call"]` とその `id` |
 | K3 | `& $exe --settings` の **SSH の中継** の最後の行。ドロップダウンを開き、拒否を選んで **忘れる** を押す | 「覚えている答え: 1 件 (拒否 1)」。拒否の行が先頭に、薄い赤の地に赤い字で出る。**忘れる** の後は、灰色の「覚えている答えはありません」だけになる |
 | K4 | K1 のコマンドをもう一度打つ | op-reason のウィンドウがもう一度尋ねる。許可して 1Password で承認する: `Hi <user>!`。`& $exe --log --since 10m` に「SSH の答えを忘れた (deny)」と「人 (window)」と記録の ID |
-| K5 | 用意のプログラムを Explorer から起こし、鍵を求めさせて **拒否** する。設定のウィンドウからその答えを忘れ、プログラムを起こし直さずにもう一度求めさせる | 忘れる前は、その求めがすぐ失敗する (根は `explorer.exe`・規則は `parent`。方針 B が入った後はプログラム自身)。忘れた後は op-reason のウィンドウがもう一度尋ねる |
+| K5 | 用意のプログラムを Explorer から起こし、鍵を求めさせて **拒否** する。設定のウィンドウからその答えを忘れ、プログラムを起こし直さずにもう一度求めさせる | 忘れる前は、その求めがすぐ失敗する (根はプログラム自身・規則は `client`)。忘れた後は op-reason のウィンドウがもう一度尋ねる |
 | K6 | 2 つの呼び出しを許可する。`& $exe --settings answers forget --all`。WSL から `op-reason --settings answers` | 「forgotten:」の行が 2 つ (日本語なら「忘れた:」)。`ssh-log.jsonl` に `"all":true`・`"from":"cli"` の `ssh-forget` が 2 つ。WSL からは「覚えている答えはありません」 |
 
 ## コンソールウィンドウを確かめること (N1〜N11)

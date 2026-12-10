@@ -13,15 +13,16 @@
   ssh. Programs that start ssh themselves (`git`, herdr-core, an editor) keep their root. An older relay reads a WSL
   call's `client` as `parent`, with the same root.
 - **Forget an SSH answer from the settings, before the time limit.** The relay keeps its answers in memory only, so a
-  **Deny** clicked by mistake held for the whole time limit (60 minutes) when the call's root lived on (a program
-  started from Explorer), unless the relay was restarted, which forgets every answer and makes 1Password ask again.
-  `op-reason --settings answers` now lists what the relay remembers (the answer and what it covers, the caller with its
-  root, PID and rule, the key, the reason, when it was given and the minutes left, the record ID of the click), and
-  `answers forget <id>…` or `answers forget --all` forgets answers (`--json` for both, `--pipe` for a relay started
-  with `--pipe`). The next request of that call opens op-reason's window again. The settings window's **SSH relay** group ends with
-  the remembered answers (「覚えている答え」): their count, a drop-down list with the denials first and in red, and
-  **Forget** and **Forget all**. Each answer forgotten is an `ssh-forget` record in `ssh-log.jsonl` (the record of the click, who forgot it and
-  from where), shown by `op-reason --log` as "SSH answer forgotten".
+  **Deny** clicked by mistake held for the whole time limit (60 minutes) when the call's root lived on (a terminal
+  program, an app that keeps running), unless the relay was restarted, which forgets every answer and makes 1Password
+  ask again. `op-reason --settings answers` now lists what the relay remembers (the answer and what it covers, the
+  caller with its root, PID and rule, the key, the reason, when it was given and the minutes left, the record ID of the
+  click), and `answers forget <id>…` or `answers forget --all` forgets answers (`--json` for both, `--pipe` for a relay
+  started with `--pipe`). The next request of that call opens op-reason's window again. The settings window's **SSH
+  relay** group ends with the remembered answers (「覚えている答え」): their count, a drop-down list with the denials
+  first and in red, and **Forget** and **Forget all**. Each answer forgotten is an `ssh-forget` record in
+  `ssh-log.jsonl` (the record of the click, who forgot it and from where), shown by `op-reason --log` as "SSH answer
+  forgotten".
 - **The relay's control pipe.** The settings reach the relay through a second named pipe,
   `\\.\pipe\op-reason-ssh-relay-ctl-<pid>`, with the agent pipe's protections (the current user only, no remote
   client); SSH never connects to it, so a host the agent is forwarded to cannot list or forget answers. The settings
