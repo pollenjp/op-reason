@@ -412,7 +412,10 @@ It reads the call (JSON, at most 4 MiB) on stdin and `hook.json` (`OPREASON_HOOK
    whether it is literal and its byte span) and looks through leading assignments, wrappers, environment runners,
    literal `-c` strings and the command after `--` of a `forward` tool for a program that visibly signs
    (`hook/detect.rs`); without `OPREASON_SSH_REASON` in the command, that denies the call (`permissionDecision: deny`,
-   with how to give a reason in that shell);
+   with how to give a reason in that shell). A git command that runs as git itself is left out when `hook/git.rs`
+   shows it stays off SSH: `git config --get-regexp` in the call's `cwd` (after `-C` and earlier `cd`s, with the
+   command's `-c`) gives the remotes, `insteadOf` and `pushInsteadOf`, and every URL the command may reach, rewritten,
+   uses no SSH (design §5.5);
 3. otherwise writes the changed command (Claude Code: `updatedInput` with every field of the call, without a permission
    decision; Codex: `permissionDecision: allow` with `updatedInput.command` alone; agy: `overwrite.CommandLine` with
    `decision: allow`; in Codex and agy that `allow` approves nothing) when

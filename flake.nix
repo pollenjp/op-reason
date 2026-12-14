@@ -47,6 +47,8 @@
               "op-reason"
             ];
             cargoTestFlags = [ "--workspace" ];
+            # the hook's tests read git's configuration with git itself
+            nativeCheckInputs = [ pkgs.git ];
             postInstall = ''
               ln -s op-reason "$out/bin/op-reason-log"
               ln -s op-reason "$out/bin/op-reason-ssh"

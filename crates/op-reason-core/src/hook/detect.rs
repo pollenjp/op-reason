@@ -6,7 +6,21 @@ use super::{DEPTH_MAX, Dialect, Simple, Word, ps, sh};
 
 /// The first command of `simples` that visibly runs ssh, as a short label (`ssh`, `git push`, `ansible-playbook`).
 pub fn find(simples: &[Simple], cfg: &Config) -> Option<String> {
-    simples.iter().find_map(|s| in_words(&s.words, 0, cfg, 0))
+    find_except(simples, cfg, &mut |_, _| false)
+}
+
+/// Like [`find`], but a git command that runs here as a simple command of its own (not in a `-c` string, not after a
+/// tool of `forward`) does not count when `off_ssh(n, args)` says that it stays off SSH: `n` is the index of its simple
+/// command, `args` git's arguments (§5.5).
+pub fn find_except(
+    simples: &[Simple],
+    cfg: &Config,
+    off_ssh: &mut dyn FnMut(usize, &[Word]) -> bool,
+) -> Option<String> {
+    simples
+        .iter()
+        .enumerate()
+        .find_map(|(n, s)| in_words(&s.words, 0, cfg, 0, &mut |args| off_ssh(n, args)))
 }
 
 /// What a simple command runs.
@@ -20,7 +34,13 @@ pub enum Resolved {
     Nothing,
 }
 
-fn in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Option<String> {
+fn in_words(
+    words: &[Word],
+    from: usize,
+    cfg: &Config,
+    depth: usize,
+    off_ssh: &mut dyn FnMut(&[Word]) -> bool,
+) -> Option<String> {
     if depth > DEPTH_MAX {
         return None;
     }
@@ -28,6 +48,14 @@ fn in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Option<S
         Resolved::At(i) => {
             let args = words.get(i..)?;
             if let Some(label) = ssh_label(args, cfg) {
+                // git itself, after assignments only: a wrapper may change the user, the variables or the directory
+                // (`sudo`, `env -i`, `nix develop`) or add arguments (`xargs`)
+                let git = label.starts_with("git ")
+                    && program_name(&args[0].value) == "git"
+                    && words[from..i].iter().all(|w| w.assign.is_some());
+                if depth == 0 && git && off_ssh(&args[1..]) {
+                    return None;
+                }
                 return Some(label);
             }
             // a tool of `forward`: the command after `--` runs elsewhere
@@ -37,7 +65,7 @@ fn in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Option<S
                 .get(after..)?
                 .iter()
                 .position(|w| w.literal && w.value == "--")?;
-            in_words(words, after + dashes + 1, cfg, depth + 1)
+            in_words(words, after + dashes + 1, cfg, depth + 1, &mut |_| false)
         }
         Resolved::Text(text, d) => {
             let inner = match d {
@@ -46,7 +74,7 @@ fn in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Option<S
             }?;
             inner
                 .iter()
-                .find_map(|s| in_words(&s.words, 0, cfg, depth + 1))
+                .find_map(|s| in_words(&s.words, 0, cfg, depth + 1, &mut |_| false))
         }
         Resolved::Nothing => None,
     }

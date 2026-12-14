@@ -190,7 +190,9 @@ allow it in op-reason's window, which shows you as the caller, the command, the 
 - Where op-reason's hook runs (`op-reason --hook claude`, `codex` or `agy`: Claude Code, Codex CLI, Antigravity CLI):
   - A command that visibly signs (`ssh`, `scp`, `sftp`, `rsync` to a host, `git push`, `pull`, `fetch`, `clone`,
     `ls-remote`, `ansible`, `ansible-playbook`, `op-reason-ssh`) without `OPREASON_SSH_REASON` is refused with a message
-    that names it. Run it again with the reason; that is not a denial by the person.
+    that names it. Run it again with the reason; that is not a denial by the person. A git command whose remotes
+    (after `insteadOf`) the hook reads as HTTPS runs without one; when it is refused all the same, the hook could not
+    tell, and over HTTPS no window opens: give the reason and run it again.
   - Any other command gets the description of your Bash or PowerShell call as its reason (Antigravity: your summary of
     the command), so that ssh run by a script still says what it is for; the window labels it "from the Bash tool's
     description". Write descriptions that say what a command is for, and give `OPREASON_SSH_REASON` yourself when you

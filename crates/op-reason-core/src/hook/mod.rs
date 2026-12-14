@@ -12,6 +12,7 @@
 
 pub mod config;
 pub mod detect;
+pub mod git;
 pub mod ps;
 pub mod rewrite;
 pub mod sh;
@@ -198,8 +199,16 @@ fn claude(call: &Value, cfg: &config::Config, lang: Lang) -> Option<Value> {
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("");
+    let place = git::cwd_of(call).map(git::Place::new);
     Some(
-        match rewrite::rewrite(dialect, command, description, dialect.source(), cfg) {
+        match rewrite::rewrite(
+            dialect,
+            command,
+            description,
+            dialect.source(),
+            cfg,
+            place.as_ref(),
+        ) {
             rewrite::Outcome::Pass => return None,
             rewrite::Outcome::Deny { seen } => denial(lang, dialect, &seen, cfg),
             rewrite::Outcome::Rewrite(new) => {
@@ -227,18 +236,21 @@ fn codex(call: &Value, cfg: &config::Config, lang: Lang, windows: bool) -> Optio
     }
     let command = call.get("tool_input")?.get("command")?.as_str()?;
     let dialect = if windows { Dialect::Ps } else { Dialect::Sh };
+    let place = git::cwd_of(call).map(git::Place::new);
     // no description: nothing to fill, so no source either
-    Some(match rewrite::rewrite(dialect, command, "", "", cfg) {
-        rewrite::Outcome::Pass => return None,
-        rewrite::Outcome::Deny { seen } => denial(lang, dialect, &seen, cfg),
-        rewrite::Outcome::Rewrite(new) => json!({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "allow",
-                "updatedInput": { "command": new },
-            }
-        }),
-    })
+    Some(
+        match rewrite::rewrite(dialect, command, "", "", cfg, place.as_ref()) {
+            rewrite::Outcome::Pass => return None,
+            rewrite::Outcome::Deny { seen } => denial(lang, dialect, &seen, cfg),
+            rewrite::Outcome::Rewrite(new) => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "allow",
+                    "updatedInput": { "command": new },
+                }
+            }),
+        },
+    )
 }
 
 /// A `PreToolUse` call of Claude Code or Codex that the hook answers: not another event, not a quiet mode.
@@ -292,7 +304,8 @@ fn agy(call: Option<&Value>, cfg: &config::Config, lang: Lang, windows: bool) ->
         .and_then(Value::as_str)
         .unwrap_or("");
     let dialect = if windows { Dialect::Ps } else { Dialect::Sh };
-    match rewrite::rewrite(dialect, command, summary, SOURCE_AGY, cfg) {
+    let place = git::cwd_of(call).map(git::Place::new);
+    match rewrite::rewrite(dialect, command, summary, SOURCE_AGY, cfg, place.as_ref()) {
         rewrite::Outcome::Pass => pass,
         rewrite::Outcome::Deny { seen } => json!({
             "decision": "deny",
@@ -342,9 +355,11 @@ pub fn deny_message(lang: Lang, dialect: Dialect, seen: &str, forward: bool) -> 
     match lang {
         Lang::En => {
             let mut m = format!(
-                "op-reason: this command uses an SSH key ({seen}) but gives no reason. The user approves each use of \
-                 the key in op-reason's window, which shows the reason. Run it again with the reason in {ENV_REASON}: \
-                 one sentence on what for and where to (the host or the repository). For example:\n{example}\n"
+                "op-reason: this command may use an SSH key ({seen}) and gives no reason. Where it uses one, the user \
+                 approves it in op-reason's window, which shows the reason. Run it again with the reason in \
+                 {ENV_REASON}: one sentence on what for and where to (the host or the repository). This is not a \
+                 denial by the user. A remote over HTTPS opens no window; the hook could not tell that this command \
+                 stays off SSH, so give the reason all the same. For example:\n{example}\n"
             );
             if forward {
                 m.push_str(
@@ -357,9 +372,11 @@ pub fn deny_message(lang: Lang, dialect: Dialect, seen: &str, forward: bool) -> 
         }
         Lang::Ja => {
             let mut m = format!(
-                "op-reason: このコマンドは SSH の鍵を使います ({seen}) が、理由がありません。ユーザーは鍵を使うたびに、\
-                 理由の出る op-reason のウィンドウで承認します。{ENV_REASON} に理由を入れて打ち直してください。\
-                 何のために・どこへ (ホストか repository) を 1 文で書きます。例:\n{example}\n"
+                "op-reason: このコマンドは SSH の鍵を使うかもしれません ({seen}) が、理由がありません。鍵を使うときは、\
+                 ユーザーが理由の出る op-reason のウィンドウで承認します。{ENV_REASON} に理由を入れて打ち直して\
+                 ください。何のために・どこへ (ホストか repository) を 1 文で書きます。これはユーザーの拒否では\
+                 ありません。remote が HTTPS ならウィンドウは出ませんが、hook には SSH を使わないと確かめられなかった\
+                 ので、それでも理由を付けます。例:\n{example}\n"
             );
             if forward {
                 m.push_str(
@@ -443,6 +460,10 @@ mod tests {
         let why = out["permissionDecisionReason"].as_str().unwrap();
         assert!(
             why.contains("(git push)") && why.contains("export OPREASON_SSH_REASON='"),
+            "{why}"
+        );
+        assert!(
+            why.contains("not a denial by the user") && why.contains("HTTPS"),
             "{why}"
         );
         assert!(
@@ -709,5 +730,42 @@ mod tests {
             Lang::En,
         );
         assert_eq!((code, out.is_empty()), (0, true));
+    }
+
+    #[test]
+    fn the_call_s_directory_tells_a_git_remote_over_https() {
+        use crate::hook::git::tests::{git, isolated, temp_repo};
+        let root = temp_repo("answer");
+        let Some(place) = isolated(&root) else {
+            eprintln!("no git: skipped");
+            return;
+        };
+        git(&place, &root, &["init", "-q"]);
+        git(
+            &place,
+            &root,
+            &["remote", "add", "origin", "https://example.org/me/r.git"],
+        );
+        let cfg = config::Config::default();
+        let mut with_cwd: Value =
+            serde_json::from_str(&call("Bash", "git fetch origin", "Fetch")).unwrap();
+        with_cwd["cwd"] = json!(root.to_string_lossy());
+        let a = answer(&with_cwd.to_string(), &cfg, Lang::En).unwrap();
+        let out = &parsed(&a)["hookSpecificOutput"];
+        assert!(out.get("permissionDecision").is_none(), "{a}");
+        assert!(
+            out["updatedInput"]["command"]
+                .as_str()
+                .unwrap()
+                .starts_with("export OPREASON_SSH_REASON='Fetch'"),
+            "{a}"
+        );
+        // no cwd in the call: counted as before
+        let a = answer(&call("Bash", "git fetch origin", "Fetch"), &cfg, Lang::En).unwrap();
+        assert_eq!(
+            parsed(&a)["hookSpecificOutput"]["permissionDecision"],
+            "deny"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

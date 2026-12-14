@@ -206,8 +206,8 @@ directory, `.exe` and case):
 | `ansible`, `ansible-playbook`, `ansible-console`, `ansible-pull` | without `--syntax-check`, `--list-hosts`, `--list-tasks`, `--list-tags`, `--version`, `-h`/`--help`, and without a local connection (`-c local`, `--connection local`, `--connection=local`) |
 | names in `ssh-commands` of the configuration (§6) | always |
 
-- A git remote over HTTPS uses no SSH key, but the hook cannot tell the remote from the command line: a reason costs
-  one more run, and is shown nowhere else.
+- A git remote over HTTPS uses no SSH key. The command line alone does not tell the remote, so the hook asks git for
+  the configuration and leaves out a git command that stays off SSH (§5.5).
 - The words that run a command look past wrappers and environment runners: leading assignments (`GIT_SSH_COMMAND=… git
   push`), `env`, `sudo`, `doas`, `nohup`, `time`, `command`, `builtin`, `exec`, `nice`, `ionice`, `stdbuf`, `timeout`,
   `setsid`, `xargs`, `watch`, `flock`, `unbuffer`, `chronic`, `nix develop|shell … --command|-c`, `uv|poetry|pipenv run`,
@@ -255,6 +255,54 @@ form that part 1 uses, so that the reason reaches every command of the call and 
 reason says (what for, and where to: the host or the repository), that the reason is shown in the window where the
 user approves the SSH key, and `op-reason --skill`. With tools in `forward`, it adds that a command for another
 machine takes the reason the same way.
+
+The message also says that the refusal is not the user's, and that over HTTPS no window opens: the hook could not tell
+that the command stays off SSH (§5.5), and the agent gives the reason all the same. Agents that read only "the user
+approves it in a window" held back from running the command again.
+
+### 5.5 git that stays off SSH
+
+A git command of §5.1 does not count when the hook can show that it reaches no URL over SSH (`hook/git.rs`). Where git
+reaches its remotes over HTTPS (a remote `https://…`, or `url.https://github.com/.insteadOf git@github.com:` with a
+credential helper, as an agent's environment may set in `GIT_CONFIG_*`), the refusal and the second run bought
+nothing: no SSH key, no window.
+
+- **What it reads.**
+  - It asks git itself: `git -C <cwd> -C <dir>… <-c and --git-dir of the command> config -z --show-scope --get-regexp`
+    for `remote.*.url`, `remote.*.pushurl`, `url.*.insteadOf` and `url.*.pushInsteadOf`.
+  - So the configuration files, `include`s, the command's `-c` and the `GIT_CONFIG_*` variables of the agent's
+    environment (which the command inherits) count as they do for the command.
+  - `<cwd>` is the call's `cwd` (Claude Code, Codex and agy send it); without it nothing is left out.
+  - `<dir>`s are git's own `-C` and the `cd`, `pushd`, `Set-Location` and `Push-Location` before the command in the
+    same tool call, in the order the lexer ends its commands; Git Bash's `/c/…` is read as `C:/…` on Windows.
+- **The URLs it checks.**
+  - An explicit repository (the first argument, or `push --repo`): a remote's URLs (for a push, its `pushurl`s, or its
+    URLs rewritten by `pushInsteadOf` first), or the URL itself, rewritten as git does (the longest prefix wins).
+  - No repository, `--all`, `--multiple`, `remote update`, or a word that is neither a remote nor a URL (a group of
+    remotes): every URL of every remote.
+  - `fetch`, `pull` and `push` may go on into submodules (unless `--no-recurse-submodules`), and `submodule update`
+    reaches them: with a `.gitmodules`, the submodules' URLs (the superproject's `submodule.<name>.url` first; a
+    relative URL against each remote of the superproject) and the remotes of those checked out.
+  - `clone`: every argument (the directory too, which is a path), rewritten by the configuration that is not the
+    current repository's (`local` and `worktree` scopes are left out), with the clone's `-c`/`--config`.
+- **A URL without SSH**: `http://`, `https://`, `git://`, `file://`, `ftp://`, `ftps://` and paths (a drive letter
+  on Windows). Every other scheme, `<transport>::<address>` (a remote helper may run ssh) and `[user@]host:path` count
+  as SSH.
+- **When it cannot tell, the command counts as before.**
+  - Not git itself: a wrapper (`sudo`, `env -i`, `nix develop`, `xargs`, `timeout`, …), a shell's `-c` string, the
+    command of a `forward` tool (it runs elsewhere).
+  - A word it needs is not literal (`git push "$REMOTE"`, `git -C "$d"`); a refspec may be (`git push origin
+    "$(git branch --show-current)"`).
+  - A `cd` it cannot follow (`cd`, `cd -`, `cd ~`, `cd "$D"`, `popd`, `Pop-Location`, `Set-Location` with other
+    parameters).
+  - An earlier git command of the call changes the configuration (`config`, `remote` but `update`/`show`/`get-url`,
+    `submodule` but `update`/`status`/`foreach`/`summary`, `init`, `clone`, `worktree`).
+  - The command mentions `GIT_CONFIG`, `GIT_DIR`, `GIT_COMMON_DIR`, `XDG_CONFIG_HOME`, `HOME=` or `$env:HOME`
+    (any case): it may change what git reads. `--config-env` likewise.
+  - git fails, is missing, or takes more than 2 seconds; no remote at all; a `clone` with `--recurse-submodules`; a
+    checked-out submodule with submodules of its own, or `submodule update --recursive` with one not checked out.
+- The command is not changed otherwise: part 1 still fills the reason from the description, which the window shows if
+  something under the command does use ssh after all.
 
 ## 6. The configuration
 
@@ -338,6 +386,9 @@ OPREASON_SSH_REASON_SOURCE=bash-description --on m -- make deploy`.
 - It does not make the reason true. The description is what the agent wrote about the command, and the agent can write
   any reason. As elsewhere in op-reason, the window shows facts and claims, not proofs.
 - It does not see ssh hidden in a script, an alias or a function (part 1 fills those), nor a command built at run time.
+- §5.5 reads the configuration as the hook's process sees it. A shell profile that sets `GIT_CONFIG_*` for the tool's
+  shell, or a `cd` inside a subshell (`(cd a); git push`), can make it read another configuration or directory than the
+  command's. Such a git command over SSH then runs with the description as its reason; the window still asks.
 - A reason passed on to another machine reads well there only with op-reason of this version or later (§6.1); an
   older one shows the encoded text.
 - A Windows command that runs Linux commands through `wsl.exe` does not pass the variables into WSL (that takes
@@ -403,7 +454,8 @@ and the command is a string, run by `sh -c` (`cmd /c` on Windows):
 
 - Core unit tests: each agent's JSON in and out (Codex's `allow` with the command alone, agy's decision in every answer,
   the shell by platform); the Bash and PowerShell lexers (spans, literals, nesting, here-documents, every false positive of
-  §5.2), the detection of §5.1, quoting, the rewrite, `forward` (inert values, literals only, and what is added after
+  §5.2), the detection of §5.1, git that stays off SSH (§5.5: the URLs, the rewrites and the plans in memory; remotes,
+  `insteadOf`, `GIT_CONFIG_*` and submodules with git itself in temporary repositories, skipped without git), quoting, the rewrite, `forward` (inert values, literals only, and what is added after
   the words in front is inert for the shapes the review found), a description or summary with characters that hide
   text (their code points in the reason), the configuration, the JSON in and out, random input; `reason_source` in the
   facts on `ssh.exe`'s command line, made visible when they are decoded.
@@ -416,4 +468,4 @@ and the command is a string, run by `sh -c` (`cmd /c` on Windows):
   `OPREASON_SSH_CALL` of an older `op-reason-ssh`) and a Windows client with `OPREASON_SSH_REASON_SOURCE` are recorded
   with it; the window's label in both languages (portable test).
 - By hand: [manual-verification.md](../../manual-verification.md), S47–S52 (the labels, a denial and the second run,
-  PowerShell, `hc exec`, Manual mode with an allow rule), S53 (Codex) and S54 (agy).
+  PowerShell, `hc exec`, Manual mode with an allow rule), S53 (Codex), S54 (agy) and S55 (git over HTTPS).
