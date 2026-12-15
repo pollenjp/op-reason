@@ -44,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::look;
-use crate::theme::{self, Theme};
+use crate::theme::Theme;
 use crate::ui::Rect;
 
 /// Posted to the owner when the window closes, with the window in `lParam` (design §5.4).
@@ -120,7 +120,8 @@ unsafe fn make_gdi(ptr: *mut State) {
     // SAFETY: (caller) a valid state; the reference ends before the messages.
     let (old, header, edit, ui, text) = unsafe {
         let st = &mut *ptr;
-        let p = theme::palette(st.theme);
+        let p =
+            super::theme::configured_palette(st.theme, op_reason_core::colors::is_test_window());
         let old: [HGDIOBJ; 4] = [
             st.ui_font.into(),
             st.text_font.into(),
@@ -582,7 +583,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // window's background
             WM_CTLCOLORSTATIC => {
                 let st = &*ptr;
-                let p = theme::palette(st.theme);
+                let p = super::theme::configured_palette(
+                    st.theme,
+                    op_reason_core::colors::is_test_window(),
+                );
                 let dc = HDC(wparam.0 as *mut c_void);
                 let (fg, bg, brush) = if lparam.0 == st.edit.0 as isize {
                     (p.code_text, p.code_bg, st.code_bg)

@@ -104,12 +104,14 @@ pub struct Pending {
 }
 
 /// Starts showing a notice that stays: a one-time notice of the relay, the shared approval of a WSL call.
+/// Suppressed (returns `"skipped"`) when `OPREASON_TEST_WINDOW` is enabled.
 pub fn start(lines: Vec<String>) -> Pending {
     spawn(lines, None, false)
 }
 
 /// Starts showing the notification of a window, to be removed when the window closes ([`Pending::hide`]).
 /// Silent so Windows' default toast sound does not double up with op-reason's custom notification sound.
+/// Suppressed (returns `"skipped"`) when `OPREASON_TEST_WINDOW` is enabled.
 pub fn start_for_window(lines: Vec<String>) -> Pending {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let tag = format!(
@@ -123,6 +125,9 @@ pub fn start_for_window(lines: Vec<String>) -> Pending {
 /// The worker shows the notification and sends the result; a window's worker then waits: told to hide, it removes the
 /// notification (also when the window closed before it was shown); its `Pending` dropped instead, it keeps it.
 fn spawn(lines: Vec<String>, tag: Option<String>, silent: bool) -> Pending {
+    if op_reason_core::colors::is_test_window() {
+        return Pending::skipped();
+    }
     let (tx, rx) = mpsc::channel();
     let (hide_tx, hide_rx) = mpsc::channel::<()>();
     let (removed_tx, removed_rx) = mpsc::channel::<()>();
@@ -153,6 +158,19 @@ fn spawn(lines: Vec<String>, tag: Option<String>, silent: bool) -> Pending {
 }
 
 impl Pending {
+    /// A no-op notification that immediately resolves to `"skipped"` without touching WinRT.
+    fn skipped() -> Pending {
+        let (tx, rx) = mpsc::channel();
+        let _ = tx.send("skipped".to_owned());
+        let (_removed_tx, removed_rx) = mpsc::channel();
+        Pending {
+            result: rx,
+            hide: None,
+            removed: removed_rx,
+            hidden: false,
+        }
+    }
+
     /// The `toast` field of the record (waits up to three seconds). After [`Pending::hide`] it also waits (up to two
     /// seconds) until the notification has been removed, so that a process that exits next does not leave it behind.
     pub fn result(self) -> String {
@@ -191,5 +209,12 @@ mod tests {
             quiet,
             r#"<toast><visual><binding template="ToastGeneric"><text>Title</text><text>A &amp; &lt;B&gt;</text></binding></visual><audio silent="true"/></toast>"#
         );
+    }
+
+    #[test]
+    fn skipped_pending_returns_skipped_and_hide_is_noop() {
+        let mut pending = Pending::skipped();
+        pending.hide();
+        assert_eq!(pending.result(), "skipped");
     }
 }

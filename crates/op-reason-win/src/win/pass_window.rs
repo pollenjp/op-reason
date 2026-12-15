@@ -64,7 +64,7 @@ use super::screen::{self, Screen};
 use super::window::{self, color};
 use crate::pass_toast::{CARD_H, CARD_W, CardView, EDGE, MORE_H, OPACITY, Stack, more_y};
 use crate::relay_ui::PassTexts;
-use crate::theme::{self, Rgb, Theme};
+use crate::theme::{Rgb, Theme};
 
 const CLASS_NAME: PCWSTR = w!("op-reason-pass-toast");
 const EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
@@ -448,7 +448,7 @@ impl Paint {
     /// The brushes of the cards in the look of `theme`: the surface with the line's border, the success color for
     /// "Passed", the check, the bar, the ring and the ×N tag (on its tint), the text and secondary colors.
     fn new(rt: &ID2D1DCRenderTarget, theme: Theme) -> Result<Paint> {
-        let p = theme::palette(theme);
+        let p = super::theme::configured_palette(theme, op_reason_core::colors::is_test_window());
         let brush = |c: Rgb, a: f32| {
             // SAFETY: the color lives across the call.
             unsafe { rt.CreateSolidColorBrush(&color(c, a), None) }
