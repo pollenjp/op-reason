@@ -174,8 +174,17 @@ impl Sandbox {
             .args(extra)
             .env("LOCALAPPDATA", self.lad())
             .env("OPREASON_LANG", "en")
+            .env("OPREASON_SOUND", "off")
+            .env("OPREASON_TEST_WINDOW", "1")
             .env_remove("OPREASON_LOCK_WAIT");
         c
+    }
+
+    /// Starts the relay in normal expanded window mode (still silent) for tests that click buttons or links.
+    fn relay_expanded(&self, extra: &[&str], envs: &[(&str, &str)]) -> Proc {
+        let mut all: Vec<(&str, &str)> = vec![("OPREASON_TEST_WINDOW", "0")];
+        all.extend_from_slice(envs);
+        self.relay(extra, &all)
     }
 
     /// Starts the relay and waits until its pipe answers.
@@ -230,6 +239,8 @@ impl Sandbox {
                 .arg(self.upstream())
                 .env("LOCALAPPDATA", self.lad())
                 .env("OPREASON_LANG", "en")
+                .env("OPREASON_SOUND", "off")
+                .env("OPREASON_TEST_WINDOW", "0")
                 .env_remove("OPREASON_LOCK_WAIT");
         }
         let child = c
@@ -304,7 +315,11 @@ mod screen {
     }
 
     pub fn titled(title: &str) -> Option<HWND> {
-        window().filter(|(_, t)| t == title).map(|(h, _)| h)
+        let normal = format!("op-reason — {title}");
+        let test = format!("[TEST] op-reason — {title}");
+        window()
+            .filter(|(_, t)| t == &normal || t == &test)
+            .map(|(h, _)| h)
     }
 
     /// Clicks the first button (`left`) or the last one: 20 DIPs inside the client area's left or right edge and 26
@@ -405,9 +420,11 @@ mod screen {
             let _ = GetClientRect(h, &mut rc);
             let k = GetDpiForWindow(h).max(96) as f32 / 96.0;
             let step = (step * k).round().max(1.0) as i32;
+            // Start below the clickable accordion header band (~72 DIPs) so scanning does not collapse the window.
+            let start_y = (95.0 * k).round() as i32;
             (
                 rc.right - (from_right * k).round() as i32,
-                step,
+                start_y,
                 rc.bottom - (above_bottom * k).round() as i32,
                 step,
             )
@@ -613,7 +630,7 @@ fn allow_covers_the_call_and_deny_fails_it_at_once() {
     let _g = serial();
     let sb = Sandbox::new("allow-deny");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let a = sb.client(Some("allow check"), &["sign"]).spawn().unwrap();
     answer(true);
     assert_eq!(text(&a.wait_with_output().unwrap()), "sign 14\n");
@@ -670,7 +687,7 @@ fn two_requests_of_one_call_wait_for_one_answer() {
     let _g = serial();
     let sb = Sandbox::new("forks");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let first = sb.client(Some("fork check"), &["sign"]).spawn().unwrap();
     let second = sb.client(Some("fork check"), &["sign"]).spawn().unwrap();
     std::thread::sleep(Duration::from_secs(2));
@@ -695,7 +712,7 @@ fn the_time_limit_forgets_the_answer() {
     let _g = serial();
     let sb = Sandbox::new("limit");
     let _agent = sb.agent();
-    let _relay = sb.relay(&["--time-limit", "4s"], &[]);
+    let _relay = sb.relay_expanded(&["--time-limit", "4s"], &[]);
     let a = sb.client(Some("limit check"), &["sign"]).spawn().unwrap();
     answer(true);
     assert_eq!(text(&a.wait_with_output().unwrap()), "sign 14\n");
@@ -897,7 +914,7 @@ fn a_forgotten_denial_asks_again() {
     let _g = serial();
     let sb = Sandbox::new("forget");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let a = sb.client(Some("forget check"), &["sign"]).spawn().unwrap();
     answer(false);
     assert_eq!(text(&a.wait_with_output().unwrap()), "sign 5\n");
@@ -1321,7 +1338,7 @@ fn a_slow_answer_gets_the_window_without_buttons() {
     let _g = serial();
     let sb = Sandbox::new("slow");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let a = sb.client(Some("slow check"), &["sign"]).spawn().unwrap();
     answer(true);
     assert_eq!(text(&a.wait_with_output().unwrap()), "sign 14\n");
@@ -1668,7 +1685,7 @@ fn a_long_ssh_command_opens_in_full_in_a_window_of_its_own() {
     let _g = serial();
     let sb = Sandbox::new("full-text");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let dir = sb.root.join("bin");
     fs::create_dir_all(&dir).unwrap();
     let ssh = dir.join("ssh.exe");
@@ -1925,7 +1942,7 @@ fn each_ssh_of_a_powershell_tool_call_asks_and_this_ssh_covers_its_own_requests(
     let _g = serial();
     let sb = Sandbox::new("powershell-ssh");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     // two ssh one after the other, each signing twice on its connection
     let mut call = powershell_tool(&sb, 2, "list bind sign sign");
     screen::click_button(window_for_ssh(&call), true);
@@ -1978,7 +1995,7 @@ fn allow_this_call_covers_every_ssh_of_the_powershell_tool_call() {
     let _g = serial();
     let sb = Sandbox::new("powershell-call");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let mut call = powershell_tool(&sb, 2, "list bind sign");
     screen::click_second_button(window_for_ssh(&call));
     let printed = call.finish().expect("the launcher ended");
@@ -2041,7 +2058,7 @@ fn an_allowed_call_whose_answer_never_comes_is_recorded() {
     let _g = serial();
     let sb = Sandbox::new("no-answer-per-call");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let a = sb
         .client(Some("per-call no answer"), &["sign"])
         .spawn()
@@ -2090,7 +2107,7 @@ fn after_allow_the_window_comes_to_the_front_and_gives_it_back() {
     let _g = serial();
     let sb = Sandbox::new("front");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let (_front, fw) = sb.front("op-reason front check", false);
     screen::click_middle(fw);
     assert!(
@@ -2230,7 +2247,7 @@ fn when_1password_s_prompt_does_not_come_the_window_points_at_the_tray() {
     let _g = serial();
     let sb = Sandbox::new("hint");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     // 1Password (the fake agent) shows nothing and answers after 4.5 seconds
     fs::write(sb.agent_dir().join("sign-delay-ms"), "4500").unwrap();
     let a = sb.client(Some("no prompt"), &["sign"]).spawn().unwrap();
@@ -2287,7 +2304,7 @@ fn when_1password_s_prompt_comes_no_pointer() {
     let _g = serial();
     let sb = Sandbox::new("seen");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     // the fake agent shows a window that comes to the front, and answers after 3 seconds: it stands for 1Password's
     // prompt
     fs::write(sb.agent_dir().join("prompt-window"), "").unwrap();
@@ -2442,7 +2459,7 @@ fn a_signature_that_passes_without_a_window_shows_a_toast() {
     let _g = serial();
     let sb = Sandbox::new("toast");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let a = sb.client(Some("toast check"), &["sign"]).spawn().unwrap();
     answer(true);
     assert_eq!(text(&a.wait_with_output().unwrap()), "sign 14\n");
@@ -2511,7 +2528,7 @@ fn a_fourth_call_pushes_a_card_out_and_counts_it() {
     let _g = serial();
     let sb = Sandbox::new("toast-more");
     let _agent = sb.agent();
-    let _relay = sb.relay(&[], &[]);
+    let _relay = sb.relay_expanded(&[], &[]);
     let reasons = ["first call", "second call", "third call", "fourth call"];
     for r in reasons {
         let c = sb.client(Some(r), &["sign"]).spawn().unwrap();
@@ -2562,7 +2579,7 @@ fn the_window_notification_goes_with_the_window() {
     let _g = serial();
     let sb = Sandbox::new("notice-goes");
     let _agent = sb.agent();
-    let relay = sb.relay(&[], &[]);
+    let relay = sb.relay_expanded(&[], &[]);
     let pid = relay.0.id();
     let child = sb
         .client(Some("notification check"), &["sign"])
@@ -2595,7 +2612,7 @@ fn a_timed_out_window_leaves_its_notification() {
     let _g = serial();
     let sb = Sandbox::new("notice-stays");
     let _agent = sb.agent();
-    let relay = sb.relay(&["--answer-wait", "3s"], &[]);
+    let relay = sb.relay_expanded(&["--answer-wait", "3s"], &[]);
     let pid = relay.0.id();
     let child = sb
         .client(Some("time-out notification"), &["sign"])

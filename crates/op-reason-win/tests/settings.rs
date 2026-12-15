@@ -218,6 +218,99 @@ fn the_sound_setting_is_set_read_checked_and_validated() {
 }
 
 #[test]
+fn the_color_settings_are_set_read_checked_and_reset() {
+    let sb = Sandbox::new("colors");
+    let file = sb.root.join("lad").join("op-reason").join("settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, r#"{"v":1,"unknownExtra":{"keep":42}}"#).unwrap();
+
+    for key in [
+        "colors.normal.preset",
+        "colors.test.preset",
+        "colors.normal.dark.accent",
+    ] {
+        let out = sb.settings(&["get", key]);
+        assert_eq!(out.status.code(), Some(0), "{key}: {}", text(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "default");
+    }
+
+    let out = sb.settings(&[
+        "set",
+        "colors.normal.preset=amber",
+        "colors.test.preset=teal",
+        "colors.normal.dark.accent=#4EA1FF",
+        "colors.test.light.header_bg=#F5E3FE",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+
+    assert_eq!(
+        String::from_utf8_lossy(&sb.settings(&["get", "colors.normal.preset"]).stdout).trim(),
+        "amber"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&sb.settings(&["get", "colors.normal.dark.accent"]).stdout).trim(),
+        "#4ea1ff"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&sb.settings(&["get", "colors.test.light.header_bg"]).stdout)
+            .trim(),
+        "#f5e3fe"
+    );
+
+    assert_eq!(file_value(&sb, &["colors", "normal", "preset"]), "amber");
+    assert_eq!(
+        file_value(&sb, &["colors", "normal", "dark", "accent"]),
+        "#4ea1ff"
+    );
+    assert_eq!(file_value(&sb, &["colors", "test", "preset"]), "teal");
+    assert_eq!(
+        file_value(&sb, &["colors", "test", "light", "header_bg"]),
+        "#f5e3fe"
+    );
+    assert_eq!(
+        file_value(&sb, &["unknownExtra", "keep"]),
+        42,
+        "unknown fields in settings.json are preserved"
+    );
+
+    let out = sb.settings(&[
+        "check",
+        "colors.normal.preset=amber",
+        "colors.normal.dark.accent=#4EA1FF",
+        "colors.test.preset=teal",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+
+    let out = sb.settings(&["list", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        listed["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "colors.normal.dark.accent" && s["value"] == "#4ea1ff"),
+        "active role overrides appear in list --json: {listed}"
+    );
+
+    // Invalid hex color fails with usage error (exit 2)
+    let out = sb.settings(&["set", "colors.normal.dark.accent", "#12345"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+
+    // Resetting removes values cleanly
+    let out = sb.settings(&[
+        "set",
+        "colors.normal.preset=default",
+        "colors.normal.dark.accent=default",
+        "colors.test.preset=default",
+        "colors.test.light.header_bg=default",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert_eq!(file_value(&sb, &["colors"]), Value::Null);
+    assert_eq!(file_value(&sb, &["unknownExtra", "keep"]), 42);
+}
+
+#[test]
 fn the_skill_is_placed_checked_and_removed_on_windows() {
     let sb = Sandbox::new("skill");
     let out = sb.settings(&["set", "skill.windows", "on"]);
@@ -1004,6 +1097,15 @@ fn the_window_changes_the_settings_with_its_controls() {
         ids::SOUND_TEST,
         ids::SOUND_BROWSE,
         ids::SOUND_PATH,
+        ids::COLOR_MODE,
+        ids::COLOR_APPEARANCE,
+        ids::COLOR_PRESET,
+        ids::COLOR_RESET_MODE,
+        ids::COLOR_ROLE,
+        ids::COLOR_SWATCH,
+        ids::COLOR_HEX,
+        ids::COLOR_PICK,
+        ids::COLOR_RESET_ROLE,
         ids::RELAY_LINE,
         ids::START,
         ids::STOP,
@@ -1108,6 +1210,28 @@ fn the_window_changes_the_settings_with_its_controls() {
     );
     assert!(wait_until(Duration::from_secs(60), || enabled(refresh)));
     assert!(!enabled(sound_test), "Test is disabled when sound is off");
+    // Choosing preset "amber" (index 2) writes colors.normal.preset = "amber", and Reset all clears it
+    let preset = control(window, ids::COLOR_PRESET).unwrap();
+    // SAFETY: a message without pointers (index 2 = amber).
+    unsafe { SendMessageW(preset, CB_SETCURSEL, Some(WPARAM(2)), None) };
+    notify(window, ids::COLOR_PRESET, CBN_SELCHANGE);
+    assert!(
+        wait_until(Duration::from_secs(30), || file_value(
+            &sb,
+            &["colors", "normal", "preset"]
+        ) == "amber"),
+        "{}",
+        file_value(&sb, &[])
+    );
+    assert!(wait_until(Duration::from_secs(60), || enabled(refresh)));
+    notify(window, ids::COLOR_RESET_MODE, BN_CLICKED);
+    assert!(
+        wait_until(Duration::from_secs(30), || file_value(&sb, &["colors"])
+            == Value::Null),
+        "{}",
+        file_value(&sb, &[])
+    );
+    assert!(wait_until(Duration::from_secs(60), || enabled(refresh)));
     let log = sb.log();
     assert!(log.contains(r#""from":"window""#), "{log}");
 }

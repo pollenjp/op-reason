@@ -121,6 +121,8 @@ impl Sandbox {
             .env("LOCALAPPDATA", self.root.join("lad"))
             .env("FAKE_OP_DIR", self.fake_dir())
             .env("OPREASON_LANG", "en")
+            .env("OPREASON_SOUND", "off")
+            .env("OPREASON_TEST_WINDOW", "1")
             .env_remove("OP_SERVICE_ACCOUNT_TOKEN")
             .env_remove("OP_CONNECT_HOST")
             .env_remove("OP_CONNECT_TOKEN")
@@ -1039,7 +1041,8 @@ fn run_notify_shows_the_toast_only() {
     let mut p = sb.payload("notify", &[]);
     p["notify"] = serde_json::json!({"kind": "shared-approval", "when": "start", "cleared": true, "time": "12:34:56"});
     p["lock"] = "skipped".into();
-    let out = sb.run_payload(&p.to_string(), &[], b"");
+    // Normal mode sends the WinRT toast notification
+    let out = sb.run_payload(&p.to_string(), &[("OPREASON_TEST_WINDOW", "0")], b"");
     assert_eq!(out.status.code(), Some(0));
     let st = sb.status();
     assert_eq!(
@@ -1052,6 +1055,13 @@ fn run_notify_shows_the_toast_only() {
         "{st}"
     );
     assert_ne!(st["toast"], "skipped", "{st}");
+    assert_eq!(sb.calls(), 0, "notify starts no op");
+
+    // Test mode suppresses the WinRT toast notification
+    let out = sb.run_payload(&p.to_string(), &[("OPREASON_TEST_WINDOW", "1")], b"");
+    assert_eq!(out.status.code(), Some(0));
+    let st = sb.status();
+    assert_eq!(st["toast"], "skipped", "{st}");
     assert_eq!(sb.calls(), 0, "notify starts no op");
 }
 
@@ -1646,7 +1656,10 @@ fn a_click_on_a_link_opens_the_item_and_leaves_the_focus_where_it_was() {
     fs::write(sb.account_file(), ACCOUNT_JSON).unwrap();
     let p = sb.payload_with_refs().to_string();
     let mut child = sb
-        .command(&[s("--run")], &[("FAKE_SLEEP_MS", "40000")])
+        .command(
+            &[s("--run")],
+            &[("FAKE_SLEEP_MS", "40000"), ("OPREASON_TEST_WINDOW", "0")],
+        )
         .env("OPREASON_PAYLOAD", &p)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1736,7 +1749,8 @@ mod click {
             let k = GetDpiForWindow(h).max(96) as f32 / 96.0;
             let x = (40.0 * k).round() as i32;
             let step = (6.0 * k).round().max(1.0) as i32;
-            let mut y = step;
+            // Start below the clickable accordion header band (~72 DIPs) so scanning does not collapse the window.
+            let mut y = (95.0 * k).round() as i32;
             while y < rc.bottom {
                 let mut pt = POINT { x, y };
                 let _ = ClientToScreen(h, &mut pt);
@@ -1797,7 +1811,10 @@ fn a_click_on_the_switch_changes_the_language_and_leaves_the_focus_where_it_was(
     let sb = Sandbox::new("lang-click");
     let p = sb.payload("desktop", &["vault", "list"]).to_string();
     let mut child = sb
-        .command(&[s("--run")], &[("FAKE_SLEEP_MS", "8000")])
+        .command(
+            &[s("--run")],
+            &[("FAKE_SLEEP_MS", "8000"), ("OPREASON_TEST_WINDOW", "0")],
+        )
         .env("OPREASON_PAYLOAD", &p)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1810,11 +1827,14 @@ fn a_click_on_the_switch_changes_the_language_and_leaves_the_focus_where_it_was(
     );
     let h = click::window().unwrap();
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(click::title(h), "1Password CLI approval request");
+    assert_eq!(
+        click::title(h),
+        "op-reason — 1Password CLI approval request"
+    );
     let before = click::foreground();
     let at = click::click_japanese(h);
     let switched = wait_until(Duration::from_secs(3), || {
-        click::title(h) == "1Password CLI の承認の依頼"
+        click::title(h) == "op-reason — 1Password CLI の承認の依頼"
     });
     let after = click::foreground();
     // The window writes the file after it has switched (`choose` in src/win/window.rs): the new caption does not mean
@@ -1887,7 +1907,7 @@ fn a_desktop_call_removes_its_notification_with_its_window() {
                 s("vault"),
                 s("list"),
             ],
-            &[("FAKE_SLEEP_MS", "4000")],
+            &[("FAKE_SLEEP_MS", "4000"), ("OPREASON_TEST_WINDOW", "0")],
         )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2997,4 +3017,89 @@ fn run_pre_approve_then_a_pass_through_run() {
         "the holder writes its end into the declaring side's log: {wsl_log}"
     );
     sb.end_holder();
+}
+
+#[test]
+fn test_window_env_opens_collapsed_with_test_caption_and_normal_opens_expanded() {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let _g = serial();
+    let sb = Sandbox::new("test-window-env");
+
+    let run_and_measure = |test_env: &str| -> (String, i32, i32) {
+        let mut child = sb
+            .command(
+                &[
+                    s("--reason"),
+                    s("measure window height"),
+                    s("vault"),
+                    s("list"),
+                ],
+                &[
+                    ("FAKE_SLEEP_MS", "15000"),
+                    ("OPREASON_TEST_WINDOW", test_env),
+                ],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn op-reason.exe");
+        assert!(
+            wait_until(Duration::from_secs(10), || click::window().is_some()),
+            "the window appears for OPREASON_TEST_WINDOW={test_env}"
+        );
+        let h = click::window().unwrap();
+        let caption = click::title(h);
+        let mut rc = RECT::default();
+        // SAFETY: valid handle and stack rect.
+        unsafe {
+            let _ = GetClientRect(h, &mut rc);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            wait_until(Duration::from_secs(5), || click::window().is_none()),
+            "the window closes"
+        );
+        (caption, rc.right - rc.left, rc.bottom - rc.top)
+    };
+
+    let (test_title, test_w, test_h) = run_and_measure("1");
+    let (normal_title, normal_w, normal_h) = run_and_measure("0");
+
+    assert_eq!(
+        test_title,
+        "[TEST] op-reason — 1Password CLI approval request"
+    );
+    assert_eq!(normal_title, "op-reason — 1Password CLI approval request");
+    assert_eq!(
+        test_w, normal_w,
+        "width is identical between collapsed and expanded"
+    );
+    assert!(
+        normal_h > test_h + 120,
+        "test mode opens collapsed ({test_h}px) while normal opens expanded ({normal_h}px)"
+    );
+
+    // A quick desktop call in test mode also skips WinRT toast notifications.
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("test mode toast skipped"),
+            s("vault"),
+            s("list"),
+        ],
+        &[("OPREASON_TEST_WINDOW", "1")],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let log = sb.log();
+    let ends = lines_with(&log, "end");
+    let last = ends.last().expect("end record");
+    assert!(
+        last.contains(r#""toast":"skipped""#),
+        "test mode suppresses WinRT toast: {last}"
+    );
 }

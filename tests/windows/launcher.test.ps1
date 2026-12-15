@@ -35,6 +35,8 @@ $shots = Join-Path $root 'screenshots'
 [void](New-Item -ItemType Directory -Force -Path $shots)
 $env:FAKE_DIR = $fakeDir
 $env:LOCALAPPDATA = Join-Path $work 'localappdata'
+$prevSound = [Environment]::GetEnvironmentVariable('OPREASON_SOUND', 'Process')
+$env:OPREASON_SOUND = 'off'
 $opExe = Join-Path $binDir 'op.exe'
 Add-Type -TypeDefinition ([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fake-op.cs'))) -OutputAssembly $opExe -OutputType ConsoleApplication
 $statusFile = Join-Path $work 'status.json'
@@ -45,6 +47,7 @@ function Reset-Fake {
   foreach ($n in @('FAKE_RC', 'FAKE_WHOAMI_RC', 'FAKE_WHOAMI_OUT', 'FAKE_ERR_TEXT', 'FAKE_SLEEP_MS', 'FAKE_OUT', 'FAKE_NO_STDIN', 'OP_SERVICE_ACCOUNT_TOKEN')) {
     [Environment]::SetEnvironmentVariable($n, $null, 'Process')
   }
+  $env:OPREASON_SOUND = 'off'
 }
 
 # Callers wrap the result in @(): Windows PowerShell 5.1 unrolls a one-element array returned from a function, and a
@@ -466,6 +469,7 @@ Check 'sound=off in settings.json shows the window and a silent toast without er
 Reset-Fake
 $env:FAKE_NO_STDIN = '1'
 $env:FAKE_SLEEP_MS = '300'
+Remove-Item Env:OPREASON_SOUND -ErrorAction SilentlyContinue
 $customWav = Join-Path $work 'custom.wav'
 Copy-Item -LiteralPath (Join-Path $root 'crates\op-reason-win\assets\sounds\crystal-op.wav') -Destination $customWav -Force
 [System.IO.File]::WriteAllText($settingsFile, (ConvertTo-Json -InputObject ([ordered]@{ v = 1; sound = $customWav }) -Compress))
@@ -480,7 +484,7 @@ $env:FAKE_SLEEP_MS = '300'
 Remove-Item -Force -ErrorAction SilentlyContinue $settingsFile
 $env:OPREASON_SOUND = Join-Path $work 'missing.wav'
 $r = Invoke-Launcher (New-Payload 'desktop' @('item', 'get', 'x') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound missing wav check' 'op item get x')) 'sound-missing'
-Remove-Item Env:OPREASON_SOUND -ErrorAction SilentlyContinue
+$env:OPREASON_SOUND = 'off'
 $st = Get-Status
 Check 'missing WAV path in OPREASON_SOUND falls back safely without error' (
   $r.rc -eq 0 -and $null -ne $st -and $st.window -eq 'shown' -and $st.toast -eq 'shown') ("rc=$($r.rc) status=" + ($st | ConvertTo-Json -Compress))
@@ -508,4 +512,5 @@ foreach ($c in $shotCases) {
   Check ("window for the screenshot " + $c.file) ((Test-Path -LiteralPath $path) -and $null -ne $st -and $st.window -eq 'shown') ("status=" + ($st | ConvertTo-Json -Compress))
 }
 Reset-Fake
+[Environment]::SetEnvironmentVariable('OPREASON_SOUND', $prevSound, 'Process')
 Complete-Tests

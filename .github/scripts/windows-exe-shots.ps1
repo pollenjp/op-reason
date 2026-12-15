@@ -1,4 +1,4 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 # Screenshots and timings on a Windows runner, with the fake op.exe: op-reason.exe (its entry face, and its runner face
 # `--run` as a WSL call starts it) next to the PowerShell entry of the same tree (-Entry op-reason.ps1, -EntryCmd
 # op-reason.cmd) and its launcher started directly (-Launcher launcher.ps1: the second half of every call through the
@@ -140,6 +140,8 @@ function Start-Proc([string] $File, [string[]] $Arguments, [hashtable] $Env, [sw
   $psi.RedirectStandardError = $true
   $psi.Environment['OPREASON_OP_EXE'] = $FakeOp
   $psi.Environment['LOCALAPPDATA'] = $work
+  $psi.Environment['OPREASON_SOUND'] = 'off'
+  $psi.Environment['OPREASON_TEST_WINDOW'] = '0'
   foreach ($k in @('OP_SERVICE_ACCOUNT_TOKEN', 'OP_CONNECT_HOST', 'OP_CONNECT_TOKEN', 'CLAUDECODE', 'CLAUDE_PID', 'WT_SESSION')) {
     [void]$psi.Environment.Remove($k)
   }
@@ -211,13 +213,18 @@ function Start-EntryPs1([string[]] $Arguments, [hashtable] $Env) {
   Start-Proc 'powershell.exe' (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Entry) + $Arguments) $Env
 }
 
-# Waits until a visible top-level window with the title exists. Returns the handle (or zero on time-out).
+# Waits until a visible top-level window with the title exists (matching launcher.ps1 titles as well as op-reason.exe's
+# "op-reason — <title>" and "[TEST] op-reason — <title>" captions). Returns the handle (or zero on time-out).
+$AppCaptionPrefix = & $u 'op-reason \u2014 '
 function Wait-Window([string] $Title, [int] $TimeoutMs = 30000) {
+  $candidates = @($AppCaptionPrefix + $Title, '[TEST] ' + $AppCaptionPrefix + $Title, $Title)
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
     # [NullString]::Value: PowerShell would pass $null as "" (a class named ""), which matches no window
-    $h = [OpReasonShots]::FindWindowW([NullString]::Value, $Title)
-    if ($h -ne [IntPtr]::Zero -and [OpReasonShots]::IsWindowVisible($h)) { return $h }
+    foreach ($t in $candidates) {
+      $h = [OpReasonShots]::FindWindowW([NullString]::Value, $t)
+      if ($h -ne [IntPtr]::Zero -and [OpReasonShots]::IsWindowVisible($h)) { return $h }
+    }
     [Threading.Thread]::Sleep(1)
   }
   return [IntPtr]::Zero
@@ -340,7 +347,8 @@ $scenes = @(
   @{ name = '12-entry-refs-links-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = @('--reason', $reasonTpl) + $injectArgs },
   @{ name = '13-exe-batch-ja'; title = $TitleJa; env = $claudeEnv; args = @('--batch', $batchJa) },
   @{ name = '14-exe-batch-en'; title = $TitleEn; env = @{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000' };
-     args = @('--batch', $batchEn) }
+     args = @('--batch', $batchEn) },
+  @{ name = '25-exe-test-mode-ja'; title = $TitleJa; env = ($claudeEnv + @{ OPREASON_TEST_WINDOW = '1' }); args = @('--reason', $reasonJa) + $readArgs }
 )
 # Minimize the runner's own windows (its console shows job logs), so that the screen shot shows only our window.
 (New-Object -ComObject Shell.Application).MinimizeAll()
@@ -671,8 +679,9 @@ if ($FakeSsh) {
     [void][OpReasonShots]::GetClientRect($Handle, [ref]$rc)
     $k = [math]::Max(96, [OpReasonShots]::GetDpiForWindow($Handle)) / 96.0
     $step = [math]::Max(1, [int][math]::Round(10 * $k))
+    $start = [int][math]::Round(95 * $k)
     $end = $rc.Bottom - [int][math]::Round(60 * $k)
-    for ($y = $step; $y -lt $end; $y += $step) {
+    for ($y = $start; $y -lt $end; $y += $step) {
       $pt = [OpReasonShots+POINT]::new()
       $pt.X = $rc.Right - [int][math]::Round($FromRight * $k)
       $pt.Y = $y

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Collapsible approval windows, app-branded header, fine-grained color settings, and test-window mode.**
+  `op-reason.exe` now titles its windows `op-reason — <title>` (`[TEST] op-reason — <title>` in test mode) and draws a
+  header bar with the app icon, an `op-reason` badge (plus a `TEST` badge in test mode), the heading, and an accordion
+  toggle (`▾` / `▸`) across `op` and SSH relay windows. Clicking the header bar collapses or expands the window height
+  into a compact summary card (~64–76 DIP, keeping width, non-activating focus behavior, and the 4 px countdown bar on
+  relay windows while hiding action buttons and the language switch). Default colors shift to a 1Password-aligned blue
+  palette (`blue`, dark and light) for normal calls and a distinct magenta/purple palette (`test`) for test windows,
+  alongside selectable presets (`default`, `blue`, `amber`, `teal`, `purple`, `slate`, `test`) and 11 per-role `#RRGGBB`
+  overrides (`background`, `header_bg`, `surface`, `border`, `accent`, `text`, `secondary`, `code_bg`, `band_bg`,
+  `caution`, `critical`) configurable via `settings.json`, `op-reason --settings` (`colors.<normal|test>.preset`,
+  `colors.<normal|test>.<dark|light>.<role>`), and the **Window colors** group in the settings window (with a swatch,
+  hex input, Win32 color picker, and reset buttons). Setting `OPREASON_TEST_WINDOW=1` (forwarded from WSL via `WSLENV`)
+  opens windows in test mode (initially collapsed, `[TEST]` badge, `colors.test` palette, dashed border) and suppresses
+  Windows toast notifications (`toast: "skipped"`); test harnesses
+  default to `OPREASON_TEST_WINDOW=1` and `OPREASON_SOUND=off`.
 - **Custom notification sounds for approval windows.** `op-reason.exe` embeds 8 built-in 44.1 kHz / 16-bit PCM mono WAV
   presets (`crystal-op` as the effective default, `crystal-ask`, `marimba-op`, `marimba-ask`, `synth-op`, `synth-ask`,
   `minimal-op`, `minimal-ask`) and plays the selected sound asynchronously via Win32 `PlaySoundW` when an approval window
