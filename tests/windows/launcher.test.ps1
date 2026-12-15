@@ -455,28 +455,31 @@ public static class LinkClick
 
 Write-Host '== Notification sound (settings.json and OPREASON_SOUND)'
 Reset-Fake
+$env:FAKE_NO_STDIN = '1'
 $env:FAKE_SLEEP_MS = '300'
 [System.IO.File]::WriteAllText($settingsFile, '{"v":1,"sound":"off"}')
-$r = Invoke-Launcher (New-Payload 'desktop' @('whoami') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound off check' 'op whoami')) 'sound-off'
+$r = Invoke-Launcher (New-Payload 'desktop' @('item', 'get', 'x') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound off check' 'op item get x')) 'sound-off'
 $st = Get-Status
 Check 'sound=off in settings.json shows the window and a silent toast without error' (
   $r.rc -eq 0 -and $null -ne $st -and $st.window -eq 'shown' -and $st.toast -eq 'shown') ("rc=$($r.rc) status=" + ($st | ConvertTo-Json -Compress))
 
 Reset-Fake
+$env:FAKE_NO_STDIN = '1'
 $env:FAKE_SLEEP_MS = '300'
 $customWav = Join-Path $work 'custom.wav'
 Copy-Item -LiteralPath (Join-Path $root 'crates\op-reason-win\assets\sounds\crystal-op.wav') -Destination $customWav -Force
-[System.IO.File]::WriteAllText($settingsFile, ('{"v":1,"sound":"' + ($customWav -replace '\\', '\\') + '"}'))
-$r = Invoke-Launcher (New-Payload 'desktop' @('whoami') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound custom wav check' 'op whoami')) 'sound-wav'
+[System.IO.File]::WriteAllText($settingsFile, (ConvertTo-Json -InputObject ([ordered]@{ v = 1; sound = $customWav }) -Compress))
+$r = Invoke-Launcher (New-Payload 'desktop' @('item', 'get', 'x') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound custom wav check' 'op item get x')) 'sound-wav'
 $st = Get-Status
 Check 'custom WAV path in settings.json plays safely with silent toast' (
   $r.rc -eq 0 -and $null -ne $st -and $st.window -eq 'shown' -and $st.toast -eq 'shown') ("rc=$($r.rc) status=" + ($st | ConvertTo-Json -Compress))
 
 Reset-Fake
+$env:FAKE_NO_STDIN = '1'
 $env:FAKE_SLEEP_MS = '300'
 Remove-Item -Force -ErrorAction SilentlyContinue $settingsFile
 $env:OPREASON_SOUND = Join-Path $work 'missing.wav'
-$r = Invoke-Launcher (New-Payload 'desktop' @('whoami') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound missing wav check' 'op whoami')) 'sound-missing'
+$r = Invoke-Launcher (New-Payload 'desktop' @('item', 'get', 'x') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound missing wav check' 'op item get x')) 'sound-missing'
 Remove-Item Env:OPREASON_SOUND -ErrorAction SilentlyContinue
 $st = Get-Status
 Check 'missing WAV path in OPREASON_SOUND falls back safely without error' (
