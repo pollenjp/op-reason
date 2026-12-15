@@ -52,7 +52,7 @@ W = 880  # every SVG is this wide, so that the README shows them at one scale
 # as on a real desktop while keeping the main texts and controls clear.
 SCREEN_H, CAPTION_H = 495, 44
 CALL_W, CALL_H = 1024, 576
-RELAY_W, RELAY_H = 1088, 612
+RELAY_W, RELAY_H = 1120, 630
 TASKBAR_H = 30
 
 # ---- fonts and colors ----
@@ -94,12 +94,16 @@ WIN_RIGHT = 16 + 8  # SCREEN_MARGIN, then the invisible part of the frame on the
 WIN_TOP = 16.0  # SCREEN_MARGIN
 WIN_CAPTION = 30.0  # the caption of the tool window, below the top border line
 WIN_RADIUS = 8.0  # Windows 11's round corners (DWMWCP_ROUND)
-WIN_BORDER = "#454545"  # the line Windows draws around a dark window
-WIN_CLOSE = "#c8c8c8"  # the close button's glyph: the only thing the caption shows
-PAD_LEFT, PAD_TOP, PAD_RIGHT, PAD_BOTTOM = 14.0, 12.0, 14.0, 11.0
+WIN_BORDER = "#2c4b75"  # the line Windows draws around the dark blue window
+WIN_CLOSE = "#c8c8c8"  # the close button's glyph
+PAD_LEFT, PAD_RIGHT, PAD_BOTTOM = 14.0, 14.0, 11.0
+HDR_PAD_Y = 10.0
 TEXT_W = WIN_W - 2 - PAD_LEFT - PAD_RIGHT  # 476: the client area (the frame less its border lines) less the paddings
 SECTION_GAP = 14.0  # between the parts of the window
 TILE, TILE_RADIUS, TILE_GAP = 28.0, 7.0, 10.0  # the header's tile
+BADGE_H, BADGE_PAD_X, BADGE_RADIUS, BADGE_GAP = 18.0, 6.0, 5.0, 6.0
+CHEVRON_W, CHEVRON_H, CHEVRON_RADIUS, CHEVRON_GAP = 24.0, 24.0, 6.0, 8.0
+APP_BADGE = "op-reason"
 TITLE_SIZE, REASON_SIZE, CODE_SIZE = 14.0, 17.0, 12.0  # the other texts are 12, 11 and 10 (design §4.5)
 CHIP_H, CHIP_PAD, CHIP_MARK, CHIP_GAP = 24.0, 9.0, 16.0, 6.0
 CODE_PAD_X, CODE_PAD_Y, CODE_RADIUS = 10.0, 8.0, 6.0  # the command's box
@@ -118,39 +122,40 @@ SEGOE_ASCENT = 2210 / 2048  # Segoe UI: DirectWrite puts the baseline this far (
 SEGOE_LINE = (2210 + 514) / 2048  # and a line is this tall
 MONO_ASCENT, MONO_LINE = 0.93, 1.17  # about the same for Cascadia Mono (the command's box, the toasts' line 2)
 
-# The dark look (crates/op-reason-win/src/theme.rs: DARK): the colors of the windows and the toasts by role. --check
-# looks for each in the DARK palette.
+# The dark look (crates/op-reason-win/src/theme.rs: BLUE_DARK / DARK): the colors of the windows and the toasts by
+# role. --check looks for each in the BLUE_DARK palette (which DARK aliases).
 DARK = {
-    "background": "#202020",
-    "text": "#ffffff",
-    "secondary": "#a0a0a0",
-    "tertiary": "#8a8a8a",
-    "surface": "#2b2b2b",
-    "line": "#3c3c3c",
-    "code_bg": "#141414",
-    "code_border": "#333333",
-    "code_text": "#d4d4d4",
+    "background": "#0f1a2b",
+    "header_bg": "#162742",
+    "text": "#f1f6ff",
+    "secondary": "#9db7db",
+    "tertiary": "#88a4c9",
+    "surface": "#1b2d47",
+    "line": "#2c4b75",
+    "code_bg": "#0a121f",
+    "code_border": "#254066",
+    "code_text": "#dce8f9",
     "code_path": "#e5b07b",
-    "accent": "#60cdff",
+    "accent": "#4ea1ff",
     "on_accent": "#000000",
-    "caution": "#fce100",
-    "on_caution": "#202020",
+    "caution": "#fbbf24",
+    "on_caution": "#000000",
     "critical": "#ff99a4",
     "success": "#6ccb5f",
     "on_success": "#000000",
-    "success_tint": "#1f3a1c",
-    "claude": "#c3a6ff",
-    "band_bg": "#1b2a36",
-    "band_border": "#2d4b63",
-    "band_title": "#e6f3fb",
-    "band_text": "#9cc9e8",
-    "pic_screen": "#15202a",
-    "pic_frame": "#9cc9e8",
-    "pic_taskbar": "#2d4b63",
-    "pic_stand": "#4a6b85",
-    "pic_window": "#3c3c3c",
-    "switch_shown": "#454545",
-    "tree": "#5d5d5d",
+    "success_tint": "#173222",
+    "claude": "#c8b2ff",
+    "band_bg": "#142947",
+    "band_border": "#2b558c",
+    "band_title": "#dbeafe",
+    "band_text": "#93c5fd",
+    "pic_screen": "#0e1c33",
+    "pic_frame": "#93c5fd",
+    "pic_taskbar": "#2b558c",
+    "pic_stand": "#4b74a8",
+    "pic_window": "#2c4b75",
+    "switch_shown": "#2b456b",
+    "tree": "#5b7aa3",
 }
 D = DARK
 
@@ -359,14 +364,22 @@ def sources() -> dict:
     sizes = {
         "OUTER_WIDTH": WIN_OUTER,
         "PAD_LEFT": PAD_LEFT,
-        "PAD_TOP": PAD_TOP,
         "PAD_RIGHT": PAD_RIGHT,
         "PAD_BOTTOM": PAD_BOTTOM,
+        "HDR_PAD_Y": HDR_PAD_Y,
         "SCREEN_MARGIN": WIN_TOP,
         "SECTION_GAP": SECTION_GAP,
         "TILE": TILE,
         "TILE_RADIUS": TILE_RADIUS,
         "TILE_GAP": TILE_GAP,
+        "BADGE_H": BADGE_H,
+        "BADGE_PAD_X": BADGE_PAD_X,
+        "BADGE_RADIUS": BADGE_RADIUS,
+        "BADGE_GAP": BADGE_GAP,
+        "CHEVRON_W": CHEVRON_W,
+        "CHEVRON_H": CHEVRON_H,
+        "CHEVRON_RADIUS": CHEVRON_RADIUS,
+        "CHEVRON_GAP": CHEVRON_GAP,
         "TITLE_SIZE": TITLE_SIZE,
         "REASON_SIZE": REASON_SIZE,
         "CODE_SIZE": CODE_SIZE,
@@ -403,9 +416,10 @@ def sources() -> dict:
         f"const COUNTDOWN_MS: u32 = {COUNTDOWN_MS};",
         'w!("Segoe UI")',
         'w!("Cascadia Mono")',
-        # how build() lays the parts out
-        "let tw = (right - right_w - 12.0 - tx).max(width / 3.0);",
-        "y += TILE.max(title_h + sub_h - 1.0).max(time_h + date_h) + SECTION_GAP;",
+        # how build() and header() lay the parts out
+        f'const APP_BADGE: &str = "{APP_BADGE}";',
+        "let tw = (right_edge - tx).max(120.0);",
+        "let header_h = pad_y + content_h + pad_y;",
         "let (_, _, h) = b.label(&fonts.f10, &v.reason_label, (x0, y), width, Ink::Secondary)?;",
         "y += h + 10.0;",
         "ChipKind::Claude | ChipKind::Person | ChipKind::Other | ChipKind::Repo => CHIP_MARK,",
@@ -1648,22 +1662,57 @@ def lay_out(v: dict, lang: str) -> Laid:
     the buttons (the relay)."""
     w = Laid()
     x0, width = PAD_LEFT, TEXT_W
+    client_w = PAD_LEFT + width + PAD_RIGHT
     right = x0 + width
-    y = PAD_TOP
 
-    # the header: the tile, the title and the subtitle, the time and the date at the right
-    w.shapes.append(tile(v["icon"], x0, y))
-    w.texts.append(wline(right, y, v["time"], 12, D["secondary"], anchor="end"))
-    right_w, date_h = est_width(v["time"], 12), 0.0
+    # the clickable accordion header band: full-bleed header_bg, icon tile, app badge, title & subtitle, time/date, chevron
+    pad_y = HDR_PAD_Y
+    chevron_x = right - CHEVRON_W
+    right_edge = chevron_x - CHEVRON_GAP
+    w.texts.append(wline(right_edge, pad_y, v["time"], 11, D["secondary"], anchor="end"))
+    right_w, date_h = est_width(v["time"], 11), 0.0
     if v["date"]:
-        w.texts.append(wline(right, y + lh(12), v["date"], 10, D["tertiary"], anchor="end"))
+        w.texts.append(wline(right_edge, pad_y + lh(11), v["date"], 10, D["tertiary"], anchor="end"))
         right_w, date_h = max(right_w, est_width(v["date"], 10)), lh(10)
+    time_block_h = lh(11) + date_h
+    right_edge -= right_w + 10.0
+
     tx = x0 + TILE + TILE_GAP
-    tw = max(right - right_w - 12 - tx, width / 3)
-    title, title_h, _ = para(tx, y - 1, v["title"], TITLE_SIZE, D["text"], tw, bold=True)
-    sub, sub_h, _ = para(tx, y - 1 + title_h, v["subtitle"], 11, D["secondary"], tw)
-    w.texts += [title, sub]
-    y += max(TILE, title_h + sub_h - 1, lh(12) + date_h) + SECTION_GAP
+    tw = max(right_edge - tx, 120.0)
+    badge_w = est_width(APP_BADGE, 10, bold=True) + 2 * BADGE_PAD_X
+    bx = tx + badge_w + BADGE_GAP
+    rem_w = (tx + tw) - bx
+    mid_y = pad_y
+    if rem_w >= 120.0 and est_width(v["title"], 12, bold=True) <= rem_w:
+        title, title_h, _ = para(bx, pad_y + (BADGE_H - lh(12)) / 2, v["title"], 12, D["text"], rem_w, bold=True)
+        w.texts.append(title)
+        mid_y += max(BADGE_H, title_h) + 2.0
+    else:
+        mid_y += BADGE_H + 3.0
+        title, title_h, _ = para(tx, mid_y, v["title"], TITLE_SIZE, D["text"], tw, bold=True)
+        w.texts.append(title)
+        mid_y += title_h + 1.0
+    sub, sub_h, _ = para(tx, mid_y, v["subtitle"], 11, D["secondary"], tw)
+    w.texts.append(sub)
+    mid_y += sub_h
+
+    content_h = max(mid_y - pad_y, TILE, time_block_h, CHEVRON_H)
+    header_h = pad_y + content_h + pad_y
+    w.shapes.append(box(0, 0, client_w, header_h, 0, D["header_bg"]))
+    w.shapes.append(
+        f'<line x1="0" y1="{num(header_h)}" x2="{num(client_w)}" y2="{num(header_h)}" stroke="{D["line"]}"/>'
+    )
+    w.shapes.append(tile(v["icon"], x0, (header_h - TILE) / 2))
+    w.shapes.append(box(tx, pad_y, badge_w, BADGE_H, BADGE_RADIUS, D["accent"]))
+    w.texts.append(wline(tx + BADGE_PAD_X, pad_y + (BADGE_H - lh(10)) / 2, APP_BADGE, 10, D["on_accent"], bold=True))
+    cy = (header_h - CHEVRON_H) / 2
+    w.shapes.append(box(chevron_x, cy, CHEVRON_W, CHEVRON_H, CHEVRON_RADIUS, D["surface"], D["line"]))
+    cx, cm = chevron_x + CHEVRON_W / 2, cy + CHEVRON_H / 2
+    w.shapes.append(
+        f'<path d="M{num(cx - 4)},{num(cm - 2)}L{num(cx)},{num(cm + 2.5)}L{num(cx + 4)},{num(cm - 2)}" '
+        f'fill="none" stroke="{D["secondary"]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    )
+    y = header_h + SECTION_GAP
 
     # the reason, the largest text
     label, h, _ = para(x0, y, v["reason_label"], 10, D["secondary"], width)
@@ -3209,11 +3258,13 @@ def check_sources() -> list:
     for rel, needles in sources().items():
         body = squeeze((ROOT / rel).read_text(encoding="utf-8"))
         problems += [f"{rel} no longer has {n!r}" for n in needles if squeeze(n) not in body]
-    # the colors: in the DARK palette, not merely somewhere in the file
+    # the colors: in the BLUE_DARK palette (which DARK aliases), not merely somewhere in the file
     theme = (ROOT / THEME).read_text(encoding="utf-8")
-    start = theme.find("pub const DARK: Palette = Palette {")
+    if "pub const DARK: Palette = BLUE_DARK;" not in theme:
+        problems.append(f"{THEME}: DARK is no longer BLUE_DARK")
+    start = theme.find("pub const BLUE_DARK: Palette = Palette {")
     dark = theme[start : theme.find("};", start)] if start >= 0 else ""
-    problems += [f"{THEME}: DARK no longer has {n.strip()!r}" for n in dark_needles() if n not in dark]
+    problems += [f"{THEME}: BLUE_DARK no longer has {n.strip()!r}" for n in dark_needles() if n not in dark]
     page = ROOT / RELAY_HTML
     if not page.is_file():
         problems.append(f"{RELAY_HTML} is missing")

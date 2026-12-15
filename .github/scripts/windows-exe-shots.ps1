@@ -214,10 +214,10 @@ function Start-EntryPs1([string[]] $Arguments, [hashtable] $Env) {
 }
 
 # Waits until a visible top-level window with the title exists (matching launcher.ps1 titles as well as op-reason.exe's
-# "op-reason — <title>" and "[TEST] op-reason — <title>" captions). Returns the handle (or zero on time-out).
+# "op-reason -- <title>" and "[TEST] op-reason -- <title>" captions). Returns the handle (or zero on time-out).
 $AppCaptionPrefix = & $u 'op-reason \u2014 '
 function Wait-Window([string] $Title, [int] $TimeoutMs = 30000) {
-  $candidates = @($AppCaptionPrefix + $Title, '[TEST] ' + $AppCaptionPrefix + $Title, $Title)
+  $candidates = @("$AppCaptionPrefix$Title", "[TEST] $AppCaptionPrefix$Title", $Title)
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
     # [NullString]::Value: PowerShell would pass $null as "" (a class named ""), which matches no window
