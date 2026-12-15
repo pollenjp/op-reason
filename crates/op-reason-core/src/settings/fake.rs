@@ -11,6 +11,7 @@ use crate::settings::relayinfo::RelayInfo;
 use crate::settings::skill::{SkillAct, SkillNow, SkillState};
 use crate::settings::task::{self, TaskNow, TaskWant};
 use crate::settings::wsl::Distro;
+use crate::sound::WavFileState;
 
 pub(crate) const OURS: u32 = 100;
 
@@ -47,6 +48,8 @@ pub(crate) struct Fake {
     /// The book of the relay that answers (with its control pipe), and the requests it got.
     pub(crate) book: RefCell<Option<crate::ssh::decide::Book>>,
     pub(crate) ctl_lines: RefCell<Vec<String>>,
+    /// Simulated WAV file states for custom `sound` paths (missing from map → `Ok`).
+    pub(crate) sound_files: RefCell<HashMap<String, WavFileState>>,
 }
 
 impl Fake {
@@ -88,6 +91,7 @@ impl Fake {
             shortcut: RefCell::new(ShortcutState::Missing),
             book: RefCell::new(None),
             ctl_lines: RefCell::new(Vec::new()),
+            sound_files: RefCell::new(HashMap::new()),
         }
     }
 
@@ -357,5 +361,12 @@ impl System for Fake {
     }
     fn caller(&self) -> String {
         "human".into()
+    }
+    fn sound_file(&self, path: &str) -> WavFileState {
+        self.sound_files
+            .borrow()
+            .get(path)
+            .cloned()
+            .unwrap_or(WavFileState::Ok)
     }
 }

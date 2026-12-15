@@ -161,6 +161,12 @@ pub struct Controls {
     pub lang_group: HWND,
     pub lang_label: HWND,
     pub lang: HWND,
+    pub sound_label: HWND,
+    pub sound: HWND,
+    pub sound_test: HWND,
+    pub sound_path_label: HWND,
+    pub sound_path: HWND,
+    pub sound_browse: HWND,
     pub relay_group: HWND,
     pub relay_line: HWND,
     pub start: HWND,
@@ -226,6 +232,17 @@ impl Controls {
             lang_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
             lang_label: make(WC_STATICW, label, none, ID_STATIC)?,
             lang: make(WC_COMBOBOXW, combo, none, ids::LANG)?,
+            sound_label: make(WC_STATICW, label, none, ID_STATIC)?,
+            sound: make(WC_COMBOBOXW, combo, none, ids::SOUND)?,
+            sound_test: make(WC_BUTTONW, button, none, ids::SOUND_TEST)?,
+            sound_path_label: make(WC_STATICW, label, none, ID_STATIC)?,
+            sound_path: make(
+                WC_STATICW,
+                WINDOW_STYLE(SS_LEFT.0 | SS_NOPREFIX.0 | SS_PATHELLIPSIS.0 | SS_CENTERIMAGE.0),
+                none,
+                ids::SOUND_PATH,
+            )?,
+            sound_browse: make(WC_BUTTONW, button, none, ids::SOUND_BROWSE)?,
             relay_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
             relay_line: make(WC_STATICW, lines, none, ids::RELAY_LINE)?,
             start: make(WC_BUTTONW, button, none, ids::START)?,
@@ -301,8 +318,12 @@ impl Controls {
     /// The texts of one language, everywhere they are fixed.
     pub fn set_texts(&self, t: &Texts) {
         for (hwnd, text) in [
-            (self.lang_group, t.language),
+            (self.lang_group, t.general_group),
             (self.lang_label, t.language),
+            (self.sound_label, t.sound_label),
+            (self.sound_test, t.sound_test),
+            (self.sound_path_label, t.sound_path_label),
+            (self.sound_browse, t.sound_browse),
             (self.relay_group, t.relay),
             (self.start, t.start),
             (self.stop, t.stop),
@@ -333,14 +354,23 @@ impl Controls {
         let index = chosen(self.lang);
         fill(self.lang, &t.lang_choices);
         choose(self.lang, index);
+        let sound_idx = chosen(self.sound);
+        fill(self.sound, &t.sound_choices);
+        choose(self.sound, sound_idx);
         name_columns(self.skills, &t.columns);
     }
 
-    fn all(&self) -> [HWND; 40] {
+    fn all(&self) -> [HWND; 46] {
         [
             self.lang_group,
             self.lang_label,
             self.lang,
+            self.sound_label,
+            self.sound,
+            self.sound_test,
+            self.sound_path_label,
+            self.sound_path,
+            self.sound_browse,
             self.relay_group,
             self.relay_line,
             self.start,
@@ -382,9 +412,12 @@ impl Controls {
     }
 
     /// The controls that act (all but Close, which always may).
-    pub fn inputs(&self) -> [HWND; 24] {
+    pub fn inputs(&self) -> [HWND; 27] {
         [
             self.lang,
+            self.sound,
+            self.sound_test,
+            self.sound_browse,
             self.start,
             self.stop,
             self.restart,
@@ -478,15 +511,66 @@ impl Controls {
         let iw = w - pad * 2;
         let mut y = margin;
 
-        // Language
+        // Language and notification sound
         let top = y;
         y += caption;
         let lw = self.label_width(self.lang_label, m);
-        put(self.lang_label, rect(ix, y, lw, button));
+        let sl = self.label_width(self.sound_label, m);
+        let tw = self.button_width(self.sound_test, m);
+        let lang_w = s(210);
+        let sound_min = s(180);
+        let one_general_row = lw + gap + lang_w + s(14) + sl + gap + sound_min + gap + tw <= iw;
+        if one_general_row {
+            let sx = ix + lw + gap + lang_w + s(14);
+            let sw = iw - (sx - ix) - sl - gap - gap - tw;
+            put(self.lang_label, rect(ix, y, lw, button));
+            put(self.lang, rect(ix + lw + gap, y, lang_w, button + s(160)));
+            put(self.sound_label, rect(sx, y, sl, button));
+            put(self.sound, rect(sx + sl + gap, y, sw, button + s(260)));
+            put(self.sound_test, rect(ix + iw - tw, y, tw, button));
+        } else {
+            put(self.lang_label, rect(ix, y, lw, button));
+            put(
+                self.lang,
+                rect(ix + lw + gap, y, s(280).min(iw - lw - gap), button + s(160)),
+            );
+            y += button + gap;
+            let sw = (iw - sl - gap - gap - tw).max(s(120));
+            put(self.sound_label, rect(ix, y, sl, button));
+            put(self.sound, rect(ix + sl + gap, y, sw, button + s(260)));
+            put(self.sound_test, rect(ix + iw - tw, y, tw, button));
+        }
+        if apply {
+            // SAFETY: orders to the combo boxes so long choice names stay legible when dropped down.
+            unsafe {
+                SendMessageW(
+                    self.lang,
+                    CB_SETDROPPEDWIDTH,
+                    Some(WPARAM(s(280) as usize)),
+                    None,
+                );
+                SendMessageW(
+                    self.sound,
+                    CB_SETDROPPEDWIDTH,
+                    Some(WPARAM(s(300) as usize)),
+                    None,
+                );
+            }
+        }
+        y += button + s(4);
+        let pl = self.label_width(self.sound_path_label, m);
+        let bw = self.button_width(self.sound_browse, m);
+        put(self.sound_path_label, rect(ix, y, pl, button));
         put(
-            self.lang,
-            rect(ix + lw + gap, y, s(280).min(iw - lw - gap), button + s(160)),
+            self.sound_path,
+            rect(
+                ix + pl + gap,
+                y,
+                (iw - pl - bw - gap * 2).max(s(80)),
+                button,
+            ),
         );
+        put(self.sound_browse, rect(ix + iw - bw, y, bw, button));
         y += button + pad;
         put(self.lang_group, rect(x, top, w, y - top));
         y += gap;

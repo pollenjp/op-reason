@@ -4,6 +4,7 @@ use crate::lang::Lang;
 use crate::settings::catalog::Usage;
 use crate::settings::engine::{Change, Checked, Done, Item, Note, ShortcutState, State, Why};
 use crate::settings::skill::SkillState;
+use crate::sound::WavFileState;
 
 /// The usage of `--settings`.
 pub fn usage(lang: Lang) -> String {
@@ -29,6 +30,9 @@ pub fn usage(lang: Lang) -> String {
 
 Settings
   lang                      en | ja | default
+  sound                     default | <preset> | <path.wav> | off
+                            presets: crystal-op (default), crystal-ask, marimba-op,
+                            marimba-ask, synth-op, synth-ask, minimal-op, minimal-ask
   relay.mode                per-call | show-only | default
   relay.time-limit          <n>[s|m|h] | default (60m)
   relay.answer-wait         <n>[s|m] | default (60s)
@@ -64,6 +68,9 @@ Every change is recorded in the log (op-reason --log).
 
 設定
   lang                      en | ja | default
+  sound                     default | <プリセット> | <path.wav> | off
+                            プリセット: crystal-op (既定), crystal-ask, marimba-op,
+                            marimba-ask, synth-op, synth-ask, minimal-op, minimal-ask
   relay.mode                per-call | show-only | default
   relay.time-limit          <n>[s|m|h] | default (60m)
   relay.answer-wait         <n>[s|m] | default (60s)
@@ -278,6 +285,23 @@ pub fn state(lang: Lang, item: &Item, version: &str) -> String {
                 "not checked: the distribution does not run (naming it in get, check or set starts it)".into()
             }
         }
+        State::SoundFile(ws) => match (ws, ja) {
+            (WavFileState::Ok, _) => String::new(),
+            (WavFileState::Missing, false) => "file not found: falls back to silent".into(),
+            (WavFileState::Missing, true) => "ファイルが見つかりません: 無音になります".into(),
+            (WavFileState::NotWav, false) => {
+                "not a valid WAV file (RIFF/WAVE header missing): falls back to silent".into()
+            }
+            (WavFileState::NotWav, true) => {
+                "有効な WAV ファイルではありません (RIFF/WAVE ヘッダなし): 無音になります".into()
+            }
+            (WavFileState::Unreadable(e), false) => {
+                format!("could not read the WAV file ({e}): falls back to silent")
+            }
+            (WavFileState::Unreadable(e), true) => {
+                format!("WAV ファイルを読めませんでした ({e}): 無音になります")
+            }
+        },
         State::Unreadable(e) => {
             if ja {
                 format!("読めませんでした: {e}")

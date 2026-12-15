@@ -624,7 +624,7 @@ function Get-OtherCount([string]$name, [int]$selfId) {
   }
 }
 
-function Show-Toast($texts) {
+function Show-Toast($texts, [bool]$silent = $false) {
   if (-not $script:onWindows) { return 'skipped' }
   try {
     $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
@@ -634,7 +634,9 @@ function Show-Toast($texts) {
     foreach ($t in @($texts)) {
       [void]$sb.Append('<text>' + [System.Security.SecurityElement]::Escape([string]$t) + '</text>')
     }
-    [void]$sb.Append('</binding></visual></toast>')
+    [void]$sb.Append('</binding></visual>')
+    if ($silent) { [void]$sb.Append('<audio silent="true"/>') }
+    [void]$sb.Append('</toast>')
     $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
     $xml.LoadXml($sb.ToString())
     $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
@@ -645,6 +647,81 @@ function Show-Toast($texts) {
   } catch {
     return 'failed: ' + (Get-Short $_.Exception.Message 120)
   }
+}
+
+$script:SoundPresets = @(
+  'crystal-op', 'crystal-ask',
+  'marimba-op', 'marimba-ask',
+  'synth-op', 'synth-ask',
+  'minimal-op', 'minimal-ask'
+)
+
+function Test-WavPath([string]$s) {
+  if (-not $s) { return $false }
+  if ($s -match '[\x00-\x1F\x7F]') { return $false }
+  $abs = ($s -match '^[A-Za-z]:[\\/]') -or $s.StartsWith('\\')
+  if (-not $abs) { return $false }
+  $parts = $s -split '[\\/]'
+  $leaf = $parts[$parts.Length - 1]
+  return ($leaf.Length -gt 4 -and $leaf.EndsWith('.wav', [System.StringComparison]::OrdinalIgnoreCase))
+}
+
+function Test-SoundValue([string]$s) {
+  if (-not $s) { return $false }
+  if ($s -ceq 'off') { return $true }
+  foreach ($p in $script:SoundPresets) {
+    if ($s -ceq $p) { return $true }
+  }
+  return (Test-WavPath $s)
+}
+
+# The notification sound from settings.json ("sound"), then OPREASON_SOUND, else "default".
+function Get-SoundSetting {
+  try {
+    $path = Join-Path (Get-StateDir) 'settings.json'
+    if ([System.IO.File]::Exists($path)) {
+      $settings = [System.IO.File]::ReadAllText($path) | ConvertFrom-Json
+      if ($settings -is [System.Management.Automation.PSCustomObject] -and $settings.sound -is [string]) {
+        if (Test-SoundValue $settings.sound) { return $settings.sound }
+      }
+    }
+  } catch { }
+  $envSound = $env:OPREASON_SOUND
+  if ($envSound) {
+    $trimmed = $envSound.Trim()
+    if ($trimmed -and $trimmed -cne 'default' -and (Test-SoundValue $trimmed)) { return $trimmed }
+  }
+  return 'default'
+}
+
+# Checks whether $path exists and begins with a RIFF....WAVE header.
+function Test-WavHeader([string]$path) {
+  try {
+    if (-not [System.IO.File]::Exists($path)) { return $false }
+    $fs = [System.IO.File]::OpenRead($path)
+    try {
+      $buf = New-Object byte[] 12
+      $read = $fs.Read($buf, 0, 12)
+      if ($read -lt 12) { return $false }
+      return (
+        $buf[0] -eq 0x52 -and $buf[1] -eq 0x49 -and $buf[2] -eq 0x46 -and $buf[3] -eq 0x46 -and
+        $buf[8] -eq 0x57 -and $buf[9] -eq 0x41 -and $buf[10] -eq 0x56 -and $buf[11] -eq 0x45
+      )
+    } finally {
+      $fs.Dispose()
+    }
+  } catch {
+    return $false
+  }
+}
+
+function Play-SoundFile([string]$path) {
+  if (-not $script:onWindows) { return }
+  if (-not (Test-WavHeader $path)) { return }
+  try {
+    $player = New-Object System.Media.SoundPlayer $path
+    $player.Play()
+  } catch { }
 }
 
 function New-TextLine([string]$text, [double]$size, [bool]$bold, $brush) {
@@ -791,7 +868,15 @@ function Invoke-Desktop([string]$op, $argList, $ui) {
       $script:status.window = 'failed: ' + (Get-Short $_.Exception.Message 120)
       $view = $null
     }
-    $script:status.toast = Show-Toast $ui.toast
+    $sound = Get-SoundSetting
+    $silentToast = $false
+    if ($sound -ceq 'off') {
+      $silentToast = $true
+    } elseif (Test-WavPath $sound) {
+      $silentToast = $true
+      Play-SoundFile $sound
+    }
+    $script:status.toast = Show-Toast $ui.toast $silentToast
   }
   $proc = Start-Op $op $argList
   if ($null -ne $view) {

@@ -3,12 +3,15 @@
 
 use crate::lang::Lang;
 use crate::settings::values::{self, RelayMode};
+use crate::sound::Sound;
 
 /// A setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Name {
     /// `lang` (file).
     Lang,
+    /// `sound` (file): notification sound preset, `off`, custom `.wav` path, or `default`.
+    Sound,
     /// `relay.mode` (file).
     RelayMode,
     /// `relay.time-limit` (file).
@@ -35,6 +38,7 @@ pub enum Name {
 pub fn fixed() -> Vec<Name> {
     vec![
         Name::Lang,
+        Name::Sound,
         Name::RelayMode,
         Name::RelayTimeLimit,
         Name::RelayAnswerWait,
@@ -54,6 +58,7 @@ impl Name {
     pub fn parse(text: &str) -> Result<Name, Usage> {
         let name = match text {
             "lang" => Name::Lang,
+            "sound" => Name::Sound,
             "relay.mode" => Name::RelayMode,
             "relay.time-limit" => Name::RelayTimeLimit,
             "relay.answer-wait" => Name::RelayAnswerWait,
@@ -88,6 +93,7 @@ impl Name {
     pub fn text(&self) -> String {
         match self {
             Name::Lang => "lang".into(),
+            Name::Sound => "sound".into(),
             Name::RelayMode => "relay.mode".into(),
             Name::RelayTimeLimit => "relay.time-limit".into(),
             Name::RelayAnswerWait => "relay.answer-wait".into(),
@@ -106,6 +112,7 @@ impl Name {
         matches!(
             self,
             Name::Lang
+                | Name::Sound
                 | Name::RelayMode
                 | Name::RelayTimeLimit
                 | Name::RelayAnswerWait
@@ -116,7 +123,7 @@ impl Name {
     /// The default as `get` prints it; `relay.running` has none (it is a state).
     pub fn default_text(&self) -> Option<&'static str> {
         match self {
-            Name::Lang => Some("default"),
+            Name::Lang | Name::Sound => Some("default"),
             Name::RelayMode => Some(RelayMode::default().as_str()),
             Name::RelayTimeLimit => Some("60m"),
             Name::RelayAnswerWait => Some("60s"),
@@ -169,6 +176,8 @@ pub enum Want {
     Default,
     /// `lang`: `en`, `ja`, or `default` (`None`: not chosen, `OPREASON_LANG` then English).
     Lang(Option<Lang>),
+    /// `sound`: a preset, `off`, a `.wav` path, or `default` (`None`: not chosen, `OPREASON_SOUND` then `crystal-op`).
+    Sound(Option<Sound>),
     /// `relay.mode`.
     Mode(RelayMode),
     /// `relay.time-limit`, `relay.answer-wait`: seconds.
@@ -218,6 +227,12 @@ pub fn want(name: &Name, text: &str) -> Result<Want, Usage> {
                 .map(|l| Want::Lang(Some(l)))
                 .ok_or_else(bad),
         },
+        Name::Sound => match text {
+            "default" => Ok(Want::Sound(None)),
+            _ => Sound::parse(text)
+                .map(|s| Want::Sound(Some(s)))
+                .ok_or_else(bad),
+        },
         _ if text == "default" && name.is_file() => Ok(Want::Default),
         Name::RelayMode => RelayMode::parse(text).map(Want::Mode).ok_or_else(bad),
         Name::RelayTimeLimit => values::time_limit(text).map(Want::Secs).ok_or_else(bad),
@@ -233,8 +248,9 @@ pub fn want(name: &Name, text: &str) -> Result<Want, Usage> {
 /// A value as the command line writes it.
 pub fn want_text(name: &Name, want: &Want) -> String {
     match want {
-        Want::Default | Want::Lang(None) => "default".into(),
+        Want::Default | Want::Lang(None) | Want::Sound(None) => "default".into(),
         Want::Lang(Some(l)) => l.code().into(),
+        Want::Sound(Some(s)) => s.as_str().to_owned(),
         Want::Mode(m) => m.as_str().into(),
         Want::Secs(s) => match name {
             Name::RelayTimeLimit => values::minutes_text(*s),
@@ -250,11 +266,13 @@ mod tests {
     use super::*;
     use crate::lang::Lang;
     use crate::settings::values::RelayMode;
+    use crate::sound::{Preset, Sound};
 
     #[test]
     fn names_round_trip() {
         for text in [
             "lang",
+            "sound",
             "relay.mode",
             "relay.time-limit",
             "relay.answer-wait",
@@ -331,9 +349,10 @@ mod tests {
 
     #[test]
     fn kinds_and_defaults() {
-        assert!(Name::Lang.is_file() && Name::RelayAnswerWait.is_file());
+        assert!(Name::Lang.is_file() && Name::Sound.is_file() && Name::RelayAnswerWait.is_file());
         assert!(!Name::RelayAutostart.is_file() && !Name::SkillWindows.is_file());
         assert_eq!(Name::Lang.default_text(), Some("default"));
+        assert_eq!(Name::Sound.default_text(), Some("default"));
         assert_eq!(Name::RelayMode.default_text(), Some("per-call"));
         assert_eq!(Name::RelayTimeLimit.default_text(), Some("60m"));
         assert_eq!(Name::RelayAnswerWait.default_text(), Some("60s"));
@@ -343,14 +362,32 @@ mod tests {
         assert!(Name::RelayTrayIcon.is_file() && !Name::StartMenu.is_file());
         assert_eq!(Name::RelayTrayIcon.default_text(), Some("on"));
         assert_eq!(Name::StartMenu.default_text(), Some("off"));
-        assert_eq!(fixed().len(), 9);
-        assert!(fixed().contains(&Name::RelayTrayIcon) && fixed().contains(&Name::StartMenu));
+        assert_eq!(fixed().len(), 10);
+        assert!(
+            fixed().contains(&Name::Sound)
+                && fixed().contains(&Name::RelayTrayIcon)
+                && fixed().contains(&Name::StartMenu)
+        );
     }
 
     #[test]
     fn values() {
         assert_eq!(want(&Name::Lang, "ja"), Ok(Want::Lang(Some(Lang::Ja))));
         assert_eq!(want(&Name::Lang, "default"), Ok(Want::Lang(None)));
+        assert_eq!(want(&Name::Sound, "default"), Ok(Want::Sound(None)));
+        assert_eq!(
+            want(&Name::Sound, "crystal-op"),
+            Ok(Want::Sound(Some(Sound::Preset(Preset::CrystalOp))))
+        );
+        assert_eq!(want(&Name::Sound, "off"), Ok(Want::Sound(Some(Sound::Off))));
+        assert_eq!(
+            want(&Name::Sound, r"C:\sounds\chime.wav"),
+            Ok(Want::Sound(Some(Sound::File(
+                r"C:\sounds\chime.wav".into()
+            ))))
+        );
+        assert!(want(&Name::Sound, "relative.wav").is_err());
+        assert!(want(&Name::Sound, "unknown-preset").is_err());
         assert_eq!(
             want(&Name::RelayMode, "show-only"),
             Ok(Want::Mode(RelayMode::ShowOnly))
@@ -387,6 +424,18 @@ mod tests {
         assert_eq!(want_text(&Name::RelayTimeLimit, &Want::Secs(5400)), "90m");
         assert_eq!(want_text(&Name::RelayAnswerWait, &Want::Secs(60)), "60s");
         assert_eq!(want_text(&Name::Lang, &Want::Lang(None)), "default");
+        assert_eq!(want_text(&Name::Sound, &Want::Sound(None)), "default");
+        assert_eq!(
+            want_text(
+                &Name::Sound,
+                &Want::Sound(Some(Sound::Preset(Preset::SynthAsk)))
+            ),
+            "synth-ask"
+        );
+        assert_eq!(
+            want_text(&Name::Sound, &Want::Sound(Some(Sound::Off))),
+            "off"
+        );
         assert_eq!(want_text(&Name::RelayMode, &Want::Default), "default");
         assert_eq!(want_text(&Name::SkillWindows, &Want::On(true)), "on");
     }

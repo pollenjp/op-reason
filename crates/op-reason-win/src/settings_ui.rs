@@ -8,12 +8,21 @@ use op_reason_core::settings::engine::{Change, Item, State};
 use op_reason_core::settings::skill::SkillState;
 use op_reason_core::settings::text;
 use op_reason_core::settings::values::{self, RelayMode};
+use op_reason_core::sound::{self, Preset, Sound, WavFileState};
 use op_reason_core::ssh::ctl::{CtlError, Entry};
 
 /// The IDs of the window's controls (the Windows tests find them by these).
 pub mod ids {
     /// The language combo box.
     pub const LANG: u16 = 101;
+    /// The notification sound combo box.
+    pub const SOUND: u16 = 102;
+    /// Play the currently selected notification sound.
+    pub const SOUND_TEST: u16 = 103;
+    /// Browse for a custom `.wav` file.
+    pub const SOUND_BROWSE: u16 = 104;
+    /// The current custom `.wav` path (or active `OPREASON_SOUND` note).
+    pub const SOUND_PATH: u16 = 105;
     /// The relay's line.
     pub const RELAY_LINE: u16 = 110;
     /// Start.
@@ -79,9 +88,18 @@ pub mod ids {
 /// The window's fixed texts in one language.
 pub struct Texts {
     pub title: &'static str,
+    pub general_group: &'static str,
     pub language: &'static str,
     /// English, Japanese, and "from OPREASON_LANG" (in this order: the language combo box's items).
     pub lang_choices: [&'static str; 3],
+    pub sound_label: &'static str,
+    /// Default, the 8 built-in presets, Custom WAV file…, and Off (in this order: the sound combo box's items).
+    pub sound_choices: [&'static str; 11],
+    pub sound_test: &'static str,
+    pub sound_browse: &'static str,
+    pub sound_path_label: &'static str,
+    pub sound_wav_filter: &'static str,
+    pub sound_test_failed: &'static str,
     pub relay: &'static str,
     pub start: &'static str,
     pub stop: &'static str,
@@ -121,8 +139,28 @@ pub fn texts(lang: Lang) -> Texts {
     match lang {
         Lang::En => Texts {
             title: "op-reason settings",
+            general_group: "Language and notification sound",
             language: "Language",
             lang_choices: ["English", "日本語", "From OPREASON_LANG (else English)"],
+            sound_label: "Notification sound",
+            sound_choices: [
+                "Default (crystal-op)",
+                "Crystal Chime — op (crystal-op)",
+                "Crystal Chime — ask (crystal-ask)",
+                "Soft Marimba — op (marimba-op)",
+                "Soft Marimba — ask (marimba-ask)",
+                "Crisp Synth — op (synth-op)",
+                "Crisp Synth — ask (synth-ask)",
+                "Minimal Pip — op (minimal-op)",
+                "Minimal Pip — ask (minimal-ask)",
+                "Custom WAV file…",
+                "Off (silent)",
+            ],
+            sound_test: "Test",
+            sound_browse: "Browse…",
+            sound_path_label: "Custom WAV",
+            sound_wav_filter: "WAV audio files (*.wav)",
+            sound_test_failed: "Could not play the selected WAV file.",
             relay: "SSH relay",
             start: "Start",
             stop: "Stop",
@@ -156,8 +194,28 @@ pub fn texts(lang: Lang) -> Texts {
         },
         Lang::Ja => Texts {
             title: "op-reason の設定",
+            general_group: "言語と通知音",
             language: "言語",
             lang_choices: ["English", "日本語", "OPREASON_LANG に従う (無ければ英語)"],
+            sound_label: "通知音",
+            sound_choices: [
+                "既定 (crystal-op)",
+                "クリスタル・チャイム — op (crystal-op)",
+                "クリスタル・チャイム — ask (crystal-ask)",
+                "ソフト・マリンバ — op (marimba-op)",
+                "ソフト・マリンバ — ask (marimba-ask)",
+                "クリスプ・シンセ — op (synth-op)",
+                "クリスプ・シンセ — ask (synth-ask)",
+                "ミニマル・ピップ — op (minimal-op)",
+                "ミニマル・ピップ — ask (minimal-ask)",
+                "カスタム WAV ファイル…",
+                "オフ (無音)",
+            ],
+            sound_test: "試聴",
+            sound_browse: "参照…",
+            sound_path_label: "カスタム WAV",
+            sound_wav_filter: "WAV 音声ファイル (*.wav)",
+            sound_test_failed: "選択中の WAV ファイルを再生できませんでした。",
             relay: "SSH の中継",
             start: "起こす",
             stop: "止める",
@@ -419,6 +477,91 @@ pub fn lang_want(index: usize) -> Want {
     }
 }
 
+/// The sound combo box's index for "Custom WAV file…".
+pub const SOUND_CUSTOM_INDEX: usize = 9;
+/// The sound combo box's index for "Off (silent)".
+pub const SOUND_OFF_INDEX: usize = 10;
+
+/// The sound combo box's item for the file's `sound`.
+pub fn sound_index(items: &[Item]) -> usize {
+    let raw = find(items, &Name::Sound).and_then(|i| i.value.as_deref());
+    match raw.and_then(Sound::parse) {
+        None => 0,
+        Some(Sound::Preset(p)) => 1 + Preset::ALL.iter().position(|&x| x == p).unwrap_or(0),
+        Some(Sound::File(_)) => SOUND_CUSTOM_INDEX,
+        Some(Sound::Off) => SOUND_OFF_INDEX,
+    }
+}
+
+/// What the sound combo box's item `index` writes (`None` for "Custom WAV file…", which opens the file picker).
+pub fn sound_choice_want(index: usize) -> Option<Want> {
+    match index {
+        0 => Some(Want::Sound(None)),
+        1..=8 => Some(Want::Sound(Some(Sound::Preset(Preset::ALL[index - 1])))),
+        SOUND_CUSTOM_INDEX => None,
+        SOUND_OFF_INDEX => Some(Want::Sound(Some(Sound::Off))),
+        _ => Some(Want::Sound(None)),
+    }
+}
+
+/// The effective notification sound for the Test button (`settings.json`, else `OPREASON_SOUND`, else `crystal-op`).
+pub fn sound_effective(items: &[Item]) -> Sound {
+    let chosen = find(items, &Name::Sound)
+        .and_then(|i| i.value.as_deref())
+        .and_then(Sound::parse);
+    sound::pick(chosen.as_ref())
+}
+
+/// Whether the Test button may act (disabled when the effective sound is `off`).
+pub fn sound_can_test(items: &[Item]) -> bool {
+    sound_effective(items) != Sound::Off
+}
+
+/// The line shown next to "Custom WAV": the custom path (with a warning when missing or invalid), or `-`.
+pub fn sound_path_text(lang: Lang, items: &[Item]) -> String {
+    let Some(item) = find(items, &Name::Sound) else {
+        return "-".into();
+    };
+    let Some(raw) = item.value.as_deref() else {
+        return "-".into();
+    };
+    if let Some(Sound::File(path)) = Sound::parse(raw) {
+        return match (&item.state, lang) {
+            (State::SoundFile(WavFileState::Missing), Lang::En) => {
+                format!("{path} (file not found)")
+            }
+            (State::SoundFile(WavFileState::Missing), Lang::Ja) => {
+                format!("{path} (ファイルが見つかりません)")
+            }
+            (State::SoundFile(WavFileState::NotWav), Lang::En) => {
+                format!("{path} (not a valid WAV file)")
+            }
+            (State::SoundFile(WavFileState::NotWav), Lang::Ja) => {
+                format!("{path} (有効な WAV ではありません)")
+            }
+            (State::SoundFile(WavFileState::Unreadable(_)), Lang::En) => {
+                format!("{path} (unreadable)")
+            }
+            (State::SoundFile(WavFileState::Unreadable(_)), Lang::Ja) => {
+                format!("{path} (読めません)")
+            }
+            _ => path,
+        };
+    }
+    if raw == "default"
+        && let Ok(env_val) = std::env::var(sound::ENV_SOUND)
+    {
+        let trimmed = env_val.trim();
+        if !trimmed.is_empty() {
+            return match lang {
+                Lang::En => format!("From OPREASON_SOUND: {trimmed}"),
+                Lang::Ja => format!("OPREASON_SOUND: {trimmed}"),
+            };
+        }
+    }
+    "-".into()
+}
+
 /// The mode combo box's item (`per-call`, `show-only`).
 pub fn mode_index(items: &[Item]) -> usize {
     match find(items, &Name::RelayMode).and_then(|i| i.value.as_deref()) {
@@ -597,7 +740,14 @@ mod tests {
             let t = texts(lang);
             for s in [
                 t.title,
+                t.general_group,
                 t.language,
+                t.sound_label,
+                t.sound_test,
+                t.sound_browse,
+                t.sound_path_label,
+                t.sound_wav_filter,
+                t.sound_test_failed,
                 t.relay,
                 t.start,
                 t.stop,
@@ -628,6 +778,7 @@ mod tests {
                 assert!(!s.is_empty());
             }
             assert_eq!(t.lang_choices.len(), 3);
+            assert_eq!(t.sound_choices.len(), 11);
             assert_eq!(t.columns.len(), 3);
         }
         assert_ne!(texts(Lang::En).title, texts(Lang::Ja).title);
@@ -664,6 +815,53 @@ mod tests {
         assert!(
             !is_on(&items, &Name::RelayAutostart),
             "not in the list: off"
+        );
+    }
+
+    #[test]
+    fn sound_choices_map_indexes_wants_and_path_lines() {
+        let with_sound = |val: &str, state: State| vec![item(Name::Sound, Some(val), state)];
+        assert_eq!(sound_index(&with_sound("default", State::Ok)), 0);
+        assert_eq!(sound_index(&with_sound("crystal-op", State::Ok)), 1);
+        assert_eq!(sound_index(&with_sound("crystal-ask", State::Ok)), 2);
+        assert_eq!(sound_index(&with_sound("minimal-ask", State::Ok)), 8);
+        assert_eq!(
+            sound_index(&with_sound(r"C:\sounds\chime.wav", State::Ok)),
+            SOUND_CUSTOM_INDEX
+        );
+        assert_eq!(sound_index(&with_sound("off", State::Ok)), SOUND_OFF_INDEX);
+        assert_eq!(sound_choice_want(0), Some(Want::Sound(None)));
+        assert_eq!(
+            sound_choice_want(1),
+            Some(Want::Sound(Some(Sound::Preset(Preset::CrystalOp))))
+        );
+        assert_eq!(sound_choice_want(SOUND_CUSTOM_INDEX), None);
+        assert_eq!(
+            sound_choice_want(SOUND_OFF_INDEX),
+            Some(Want::Sound(Some(Sound::Off)))
+        );
+        assert!(!sound_can_test(&with_sound("off", State::Ok)));
+        assert!(sound_can_test(&with_sound("crystal-op", State::Ok)));
+        assert_eq!(
+            sound_path_text(Lang::En, &with_sound(r"C:\sounds\chime.wav", State::Ok)),
+            r"C:\sounds\chime.wav"
+        );
+        assert!(
+            sound_path_text(
+                Lang::En,
+                &with_sound(
+                    r"C:\sounds\missing.wav",
+                    State::SoundFile(WavFileState::Missing)
+                )
+            )
+            .contains("file not found")
+        );
+        assert!(
+            sound_path_text(
+                Lang::Ja,
+                &with_sound(r"C:\sounds\bad.wav", State::SoundFile(WavFileState::NotWav))
+            )
+            .contains("有効な WAV")
         );
     }
 

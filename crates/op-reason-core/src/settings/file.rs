@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::lang::Lang;
 use crate::settings::values::{self, RelayMode};
+use crate::sound::Sound;
 
 /// The file on Windows, in `%LOCALAPPDATA%\op-reason`.
 pub const SETTINGS_FILE: &str = "settings.json";
@@ -45,6 +46,8 @@ pub fn parse(text: &str) -> Option<Lang> {
 pub struct Values {
     /// `lang`: the language chosen in a window or by `set lang`.
     pub lang: Option<Lang>,
+    /// `sound`: the notification sound preset, `off`, or a custom `.wav` path.
+    pub sound: Option<Sound>,
     /// `relay.mode`.
     pub mode: Option<RelayMode>,
     /// `relay.timeLimit`, seconds above zero.
@@ -79,6 +82,13 @@ pub fn values(text: Option<&str>) -> Values {
         lang = l.as_str().and_then(Lang::parse);
         if lang.is_none() {
             ignore("lang", l);
+        }
+    }
+    let mut sound = None;
+    if let Some(s) = root.get("sound") {
+        sound = s.as_str().and_then(Sound::parse);
+        if sound.is_none() {
+            ignore("sound", s);
         }
     }
     let mut mode = None;
@@ -133,6 +143,7 @@ pub fn values(text: Option<&str>) -> Values {
     }
     Values {
         lang,
+        sound,
         mode,
         time_limit,
         answer_wait,
@@ -375,6 +386,21 @@ mod tests {
         assert_eq!(
             values(Some("\u{feff}{\"relay\":{\"mode\":\"per-call\"}}")).mode,
             Some(RelayMode::PerCall)
+        );
+        let sv = values(Some(r#"{"v":1,"sound":"marimba-op"}"#));
+        assert_eq!(
+            sv.sound,
+            Some(Sound::Preset(crate::sound::Preset::MarimbaOp))
+        );
+        assert!(sv.ignored.is_empty());
+        let sf = values(Some(r#"{"v":1,"sound":"C:\\sounds\\ding.wav"}"#));
+        assert_eq!(sf.sound, Some(Sound::File(r"C:\sounds\ding.wav".into())));
+        assert!(sf.ignored.is_empty());
+        let sb = values(Some(r#"{"v":1,"sound":"not-a-sound"}"#));
+        assert_eq!(sb.sound, None);
+        assert_eq!(
+            sb.ignored,
+            vec![("sound".into(), r#""not-a-sound""#.into())]
         );
     }
 

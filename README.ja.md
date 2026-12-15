@@ -440,6 +440,7 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 | 変数 | 意味 |
 | --- | --- |
 | `OPREASON_LANG` | `en` か `ja`: ウィンドウで言語を選んでいない間の、文・ウィンドウ・記録の表の言語 ([表示の言語](#表示の言語))。既定は英語 (`LANG` と Windows の表示の言語は見ません) |
+| `OPREASON_SOUND` | `settings.json` に `sound` が無いときの通知音 ([設定](#設定)): 内蔵プリセット 8 種 (`crystal-op`・`crystal-ask`・`marimba-op`・`marimba-ask`・`synth-op`・`synth-ask`・`minimal-op`・`minimal-ask`)・`.wav` の絶対パス・`off`・`default` (実効の既定は `crystal-op`) |
 | `OPREASON_LOCK_WAIT` | ほかの呼び出しの承認待ちを待つ秒 (既定 90。Claude Code の Bash の既定の時間切れ 120 秒より短い) |
 | `OPREASON_OP_EXE` | `op.exe` のパス (既定は `PATH` の `op.exe`) |
 | `OPREASON_EXE` | WSL: `op-reason.exe` のパス (既定は `PATH` の `op-reason.exe`)。`launcher.ps1` はそのフォルダーから探します |
@@ -805,6 +806,7 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 | 設定 | 値 (既定) | 置き場 |
 | --- | --- | --- |
 | `lang` | `en`・`ja`・`default` (`default`: `OPREASON_LANG`、無ければ英語) | `settings.json` |
+| `sound` | `default`・内蔵プリセット 8 種 (`crystal-op`・`crystal-ask`・`marimba-op`・`marimba-ask`・`synth-op`・`synth-ask`・`minimal-op`・`minimal-ask`)・`.wav` の絶対パス・`off` (`default`: `OPREASON_SOUND`、無ければ `crystal-op`) | `settings.json`。op・SSH 中継のどちらのウィンドウにもすぐ効きます (左上の通過トーストは無音のまま) |
 | `relay.mode` | `per-call`・`show-only` (`per-call`) | `settings.json`。中継が起きるときに読み、中継の option が勝ちます |
 | `relay.time-limit` | `<数>[s\|m\|h]`。数だけなら分。`24h` まで (`60m`) | `settings.json` |
 | `relay.answer-wait` | `<数>[s\|m]`。数だけなら秒。`60m` まで (`60s`) | `settings.json` |
@@ -819,6 +821,7 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 ```powershell
 op-reason --settings list                          # すべての設定: 今の値・既定・置き場
 op-reason --settings get relay.mode                # per-call
+op-reason --settings set sound marimba-op          # 内蔵 8 音プリセット (または off、.wav の絶対パス) を選ぶ
 op-reason --settings set relay.autostart on        # op-reason のタスクを作って中継を起こす
 op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
@@ -881,6 +884,11 @@ op-reason --settings answers forget --all [--json]     # すべて忘れる
 
 後ろに何も付けない `op-reason --settings` と、`op-reason.exe` のダブルクリックは、設定ウィンドウを開いてすぐに戻ります
 (ウィンドウはログオンごとに 1 つで、もう一度起こすと前に出ます)。ウィンドウは `lang` の言語で話し、言語を変えるとすぐに切り替わります:
+
+- **言語と通知音**: 言語 (`lang`) と、承認ウィンドウが出たときの通知音 (`sound`) を選びます (`op` 呼び出し・バッチ・
+  事前承認・SSH 中継のウィンドウが対象。Windows の通知トースト側は `<audio silent="true"/>` で無音化し、二重鳴りを防ぎます)。
+  `既定 (crystal-op)`・内蔵 8 プリセット・`カスタム WAV ファイル…` (**参照…**)・`オフ (無音)` を選べ、**試聴** でその場で確認できます。
+  欠損・不正なカスタム `.wav` は安全に無音にフォールバックし、`op-reason --settings check` で検知できます。
 
 - **SSH の中継**: 中継が動いているか・その process・モード・誰が起こしたかを 1 行で出します。op-reason が手を出せない
   とき (ほかのタスクが起こした中継など) は **起こす**・**止める**・**起こし直す** が灰色になります。チェックボックスは

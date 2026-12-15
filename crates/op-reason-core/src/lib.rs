@@ -8,7 +8,8 @@
 //! - [`hold`]: calls approved ahead (the file, who calls, what counts as the same call, the wire to the holder)
 //! - [`log`]: log records and appending with rotation; [`logview`]: the log viewer
 //! - [`place`]: the repository and branch of a directory, read from git files
-//! - [`lang`] and [`messages`]: English and Japanese texts; [`settings`]: the language chosen in the window
+//! - [`lang`] and [`messages`]: English and Japanese texts; [`sound`]: notification sound presets and WAV paths;
+//!   [`settings`]: the settings chosen in the window or CLI
 //! - [`result`]: the result of a call from the status, the exit code and `op`'s stderr
 //! - [`refs`]: the `op://` references a call reads (the reference table keeps the PowerShell entry in step)
 //! - [`stdin`]: what `op.exe` gets on stdin (`NUL` when op would read an empty item template)
@@ -33,6 +34,7 @@ pub mod refs;
 pub mod result;
 pub mod settings;
 pub mod sha256;
+pub mod sound;
 pub mod ssh;
 pub mod stdin;
 pub mod time;

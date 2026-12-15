@@ -20,6 +20,7 @@ pub mod run;
 pub mod screen;
 pub mod settings;
 pub mod shell;
+pub mod sound;
 pub mod theme;
 pub mod toast;
 pub mod tray_hint;

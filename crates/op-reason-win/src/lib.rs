@@ -31,6 +31,7 @@ pub mod relay_ui;
 pub mod relay_watch;
 pub mod settings_ui;
 pub mod signout;
+pub mod sounds;
 pub mod theme;
 pub mod tray_ui;
 pub mod ui;

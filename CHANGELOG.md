@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Custom notification sounds for approval windows.** `op-reason.exe` embeds 8 built-in 44.1 kHz / 16-bit PCM mono WAV
+  presets (`crystal-op` as the effective default, `crystal-ask`, `marimba-op`, `marimba-ask`, `synth-op`, `synth-ask`,
+  `minimal-op`, `minimal-ask`) and plays the selected sound asynchronously via Win32 `PlaySoundW` when an approval window
+  opens (`op` calls, batches, pre-approvals, and SSH relay windows; pass-through toasts stay silent). Window toast
+  notifications now carry `<audio silent="true"/>` so Windows' default sound does not double up. Configure with
+  `op-reason --settings set sound <default|preset|path.wav|off>`, `OPREASON_SOUND`, or the settings window (**Language
+  and notification sound**, with **Test** and **Browse…**); `op-reason --settings check` also verifies custom `.wav`
+  existence and RIFF/WAVE headers, and missing or malformed custom files fall back to silence safely. The PowerShell
+  fallback (`launcher/launcher.ps1`) honors `off` and custom `.wav` paths with a silent toast and falls back to the
+  standard toast sound for built-in presets.
 - **An app started from a launcher is the root of its own SSH call.** The relay made the client's parent the root of a
   call that no Claude Code and no interactive shell is above, for a program that starts `ssh.exe` itself. For an app
   that talks to the agent's pipe itself (an Electron app such as Orca, started from the Start menu), that parent was
