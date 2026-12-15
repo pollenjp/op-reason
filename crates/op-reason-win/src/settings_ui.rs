@@ -1,6 +1,9 @@
 //! The settings window's texts and lines (design `2026-11-23-settings-design.md` §11): portable, so that Linux tests
 //! cover them. The window itself is `win::settings::window`.
 
+use op_reason_core::colors::{
+    Appearance, ColorMode, ColorPreset, ColorRole, ColorsConfig, HexColor,
+};
 use op_reason_core::lang::Lang;
 use op_reason_core::settings::answers;
 use op_reason_core::settings::catalog::{self, Name, Want};
@@ -10,6 +13,8 @@ use op_reason_core::settings::text;
 use op_reason_core::settings::values::{self, RelayMode};
 use op_reason_core::sound::{self, Preset, Sound, WavFileState};
 use op_reason_core::ssh::ctl::{CtlError, Entry};
+
+use crate::theme::{self, Rgb};
 
 /// The IDs of the window's controls (the Windows tests find them by these).
 pub mod ids {
@@ -81,6 +86,24 @@ pub mod ids {
     pub const STATUS: u16 = 151;
     /// Refresh.
     pub const REFRESH: u16 = 152;
+    /// Window colors: mode (`normal` / `test`).
+    pub const COLOR_MODE: u16 = 160;
+    /// Window colors: appearance (`dark` / `light`).
+    pub const COLOR_APPEARANCE: u16 = 161;
+    /// Window colors: preset combo box.
+    pub const COLOR_PRESET: u16 = 162;
+    /// Window colors: reset the selected mode's preset and overrides.
+    pub const COLOR_RESET_MODE: u16 = 163;
+    /// Window colors: role combo box.
+    pub const COLOR_ROLE: u16 = 164;
+    /// Window colors: owner-drawn swatch preview for the selected role.
+    pub const COLOR_SWATCH: u16 = 165;
+    /// Window colors: `#RRGGBB` input box for the selected role.
+    pub const COLOR_HEX: u16 = 166;
+    /// Window colors: open Win32 color picker for the selected role.
+    pub const COLOR_PICK: u16 = 167;
+    /// Window colors: reset the selected role override.
+    pub const COLOR_RESET_ROLE: u16 = 168;
     /// Close: `IDCANCEL`, so that Esc closes the window too.
     pub const CLOSE: u16 = 2;
 }
@@ -100,6 +123,16 @@ pub struct Texts {
     pub sound_path_label: &'static str,
     pub sound_wav_filter: &'static str,
     pub sound_test_failed: &'static str,
+    pub colors_group: &'static str,
+    pub color_mode_choices: [&'static str; 2],
+    pub color_appearance_choices: [&'static str; 2],
+    pub color_preset_label: &'static str,
+    pub color_reset_mode: &'static str,
+    pub color_role_label: &'static str,
+    pub color_role_choices: [&'static str; 11],
+    pub color_pick: &'static str,
+    pub color_reset_role: &'static str,
+    pub color_invalid_hex: &'static str,
     pub relay: &'static str,
     pub start: &'static str,
     pub stop: &'static str,
@@ -161,6 +194,28 @@ pub fn texts(lang: Lang) -> Texts {
             sound_path_label: "Custom WAV",
             sound_wav_filter: "WAV audio files (*.wav)",
             sound_test_failed: "Could not play the selected WAV file.",
+            colors_group: "Window colors",
+            color_mode_choices: ["Normal", "Test"],
+            color_appearance_choices: ["Dark", "Light"],
+            color_preset_label: "Preset",
+            color_reset_mode: "Reset all",
+            color_role_label: "Role",
+            color_role_choices: [
+                "Background (background)",
+                "Header bar (header_bg)",
+                "Card surface (surface)",
+                "Border (border)",
+                "Accent (accent)",
+                "Primary text (text)",
+                "Secondary text (secondary)",
+                "Command box (code_bg)",
+                "Reason band (band_bg)",
+                "Caution (caution)",
+                "Critical (critical)",
+            ],
+            color_pick: "Pick…",
+            color_reset_role: "Reset",
+            color_invalid_hex: "Color must be #RRGGBB (6 hex digits).",
             relay: "SSH relay",
             start: "Start",
             stop: "Stop",
@@ -216,6 +271,28 @@ pub fn texts(lang: Lang) -> Texts {
             sound_path_label: "カスタム WAV",
             sound_wav_filter: "WAV 音声ファイル (*.wav)",
             sound_test_failed: "選択中の WAV ファイルを再生できませんでした。",
+            colors_group: "ウィンドウの色",
+            color_mode_choices: ["通常", "テスト"],
+            color_appearance_choices: ["ダーク", "ライト"],
+            color_preset_label: "プリセット",
+            color_reset_mode: "すべて戻す",
+            color_role_label: "ロール",
+            color_role_choices: [
+                "背景 (background)",
+                "ヘッダー帯 (header_bg)",
+                "カード面 (surface)",
+                "枠線 (border)",
+                "アクセント (accent)",
+                "本文 (text)",
+                "補助文字 (secondary)",
+                "コマンド枠 (code_bg)",
+                "理由帯 (band_bg)",
+                "注意色 (caution)",
+                "警告色 (critical)",
+            ],
+            color_pick: "色を選択…",
+            color_reset_role: "戻す",
+            color_invalid_hex: "色は #RRGGBB (16進6桁) で入力してください。",
             relay: "SSH の中継",
             start: "起こす",
             stop: "止める",
@@ -562,6 +639,163 @@ pub fn sound_path_text(lang: Lang, items: &[Item]) -> String {
     "-".into()
 }
 
+/// Preset choices for the color preset combo box in `ColorPreset::ALL` order.
+pub fn color_preset_choices(lang: Lang, mode: ColorMode) -> [&'static str; 7] {
+    match (lang, mode) {
+        (Lang::En, ColorMode::Normal) => [
+            "Default (Blue)",
+            "Blue (1Password)",
+            "Amber",
+            "Teal",
+            "Purple",
+            "Slate (Neutral)",
+            "Test (Magenta)",
+        ],
+        (Lang::En, ColorMode::Test) => [
+            "Default (Test)",
+            "Blue (1Password)",
+            "Amber",
+            "Teal",
+            "Purple",
+            "Slate (Neutral)",
+            "Test (Magenta)",
+        ],
+        (Lang::Ja, ColorMode::Normal) => [
+            "既定 (青)",
+            "青 (1Password)",
+            "アンバー",
+            "ティール",
+            "パープル",
+            "スレート (中立)",
+            "テスト (マゼンタ)",
+        ],
+        (Lang::Ja, ColorMode::Test) => [
+            "既定 (テスト)",
+            "青 (1Password)",
+            "アンバー",
+            "ティール",
+            "パープル",
+            "スレート (中立)",
+            "テスト (マゼンタ)",
+        ],
+    }
+}
+
+pub fn color_mode_of(index: usize) -> ColorMode {
+    match index {
+        1 => ColorMode::Test,
+        _ => ColorMode::Normal,
+    }
+}
+
+pub fn color_appearance_of(index: usize) -> Appearance {
+    match index {
+        1 => Appearance::Light,
+        _ => Appearance::Dark,
+    }
+}
+
+pub fn color_role_of(index: usize) -> ColorRole {
+    ColorRole::ALL
+        .get(index)
+        .copied()
+        .unwrap_or(ColorRole::Background)
+}
+
+/// Reconstructs the `ColorsConfig` represented by the engine's `items`.
+pub fn colors_config_from_items(items: &[Item]) -> ColorsConfig {
+    let mut cfg = ColorsConfig::default();
+    for item in items {
+        let Some(raw) = item.value.as_deref() else {
+            continue;
+        };
+        match &item.name {
+            Name::ColorPreset(mode) => {
+                if let Some(p) = ColorPreset::parse(raw) {
+                    cfg.mode_mut(*mode).preset = (p != ColorPreset::Default).then_some(p);
+                }
+            }
+            Name::ColorRole(mode, app, role) => {
+                if let Some(hex) = HexColor::parse(raw) {
+                    cfg.mode_mut(*mode)
+                        .overrides_mut(*app)
+                        .set(*role, Some(hex));
+                }
+            }
+            _ => {}
+        }
+    }
+    cfg
+}
+
+/// The preset combo box index for `mode`.
+pub fn color_preset_index(items: &[Item], mode: ColorMode) -> usize {
+    let preset = find(items, &Name::ColorPreset(mode))
+        .and_then(|i| i.value.as_deref())
+        .and_then(ColorPreset::parse)
+        .unwrap_or(ColorPreset::Default);
+    ColorPreset::ALL
+        .iter()
+        .position(|&p| p == preset)
+        .unwrap_or(0)
+}
+
+/// What the color preset combo box item `index` writes.
+pub fn color_preset_want(index: usize) -> Want {
+    let preset = ColorPreset::ALL
+        .get(index)
+        .copied()
+        .unwrap_or(ColorPreset::Default);
+    Want::ColorPreset((preset != ColorPreset::Default).then_some(preset))
+}
+
+/// The effective color `(rgb, "#rrggbb", is_overridden)` for the chosen mode, appearance, and role.
+pub fn color_effective(
+    items: &[Item],
+    mode: ColorMode,
+    appearance: Appearance,
+    role: ColorRole,
+) -> (Rgb, String, bool) {
+    let cfg = colors_config_from_items(items);
+    let mode_cfg = cfg.mode(mode);
+    let overridden = mode_cfg.overrides(appearance).get(role).is_some();
+    let palette = theme::resolve(
+        match appearance {
+            Appearance::Dark => theme::Theme::Dark,
+            Appearance::Light => theme::Theme::Light,
+        },
+        mode == ColorMode::Test,
+        &cfg,
+    );
+    let rgb = theme::role_color(&palette, role);
+    let hex = HexColor(rgb.0, rgb.1, rgb.2).to_hex();
+    (rgb, hex, overridden)
+}
+
+/// Whether `mode` has a non-default preset or any role override (enables Reset all).
+pub fn color_mode_has_custom(items: &[Item], mode: ColorMode) -> bool {
+    !color_reset_mode_wants(items, mode).is_empty()
+}
+
+/// The writes needed to reset `mode`'s preset and all of its role overrides back to defaults.
+pub fn color_reset_mode_wants(items: &[Item], mode: ColorMode) -> Vec<(Name, Want)> {
+    let mut wants = Vec::new();
+    let cfg = colors_config_from_items(items);
+    let m = cfg.mode(mode);
+    if m.preset.is_some() {
+        wants.push((Name::ColorPreset(mode), Want::ColorPreset(None)));
+    }
+    for app in [Appearance::Dark, Appearance::Light] {
+        let ov = m.overrides(app);
+        for role in ColorRole::ALL {
+            if ov.get(role).is_some() {
+                wants.push((Name::ColorRole(mode, app, role), Want::ColorHex(None)));
+            }
+        }
+    }
+    wants
+}
+
 /// The mode combo box's item (`per-call`, `show-only`).
 pub fn mode_index(items: &[Item]) -> usize {
     match find(items, &Name::RelayMode).and_then(|i| i.value.as_deref()) {
@@ -748,6 +982,13 @@ mod tests {
                 t.sound_path_label,
                 t.sound_wav_filter,
                 t.sound_test_failed,
+                t.colors_group,
+                t.color_preset_label,
+                t.color_reset_mode,
+                t.color_role_label,
+                t.color_pick,
+                t.color_reset_role,
+                t.color_invalid_hex,
                 t.relay,
                 t.start,
                 t.stop,
@@ -779,6 +1020,11 @@ mod tests {
             }
             assert_eq!(t.lang_choices.len(), 3);
             assert_eq!(t.sound_choices.len(), 11);
+            assert_eq!(t.color_mode_choices.len(), 2);
+            assert_eq!(t.color_appearance_choices.len(), 2);
+            assert_eq!(t.color_role_choices.len(), 11);
+            assert_eq!(color_preset_choices(lang, ColorMode::Normal).len(), 7);
+            assert_eq!(color_preset_choices(lang, ColorMode::Test).len(), 7);
             assert_eq!(t.columns.len(), 3);
         }
         assert_ne!(texts(Lang::En).title, texts(Lang::Ja).title);
@@ -1166,5 +1412,71 @@ mod tests {
         for lang in [Lang::En, Lang::Ja] {
             assert!(!texts(lang).confirm_forget_answers.is_empty());
         }
+    }
+
+    #[test]
+    fn color_helpers_resolve_presets_overrides_and_resets() {
+        let items = vec![
+            item(
+                Name::ColorPreset(ColorMode::Normal),
+                Some("amber"),
+                State::Ok,
+            ),
+            item(
+                Name::ColorPreset(ColorMode::Test),
+                Some("default"),
+                State::Ok,
+            ),
+            item(
+                Name::ColorRole(ColorMode::Normal, Appearance::Dark, ColorRole::Accent),
+                Some("#123456"),
+                State::Ok,
+            ),
+        ];
+        assert_eq!(color_preset_index(&items, ColorMode::Normal), 2);
+        assert_eq!(color_preset_index(&items, ColorMode::Test), 0);
+        assert_eq!(color_preset_want(0), Want::ColorPreset(None));
+        assert_eq!(
+            color_preset_want(2),
+            Want::ColorPreset(Some(ColorPreset::Amber))
+        );
+
+        let (rgb, hex, ov) = color_effective(
+            &items,
+            ColorMode::Normal,
+            Appearance::Dark,
+            ColorRole::Accent,
+        );
+        assert_eq!(rgb, Rgb(0x12, 0x34, 0x56));
+        assert_eq!(hex, "#123456");
+        assert!(ov);
+
+        let (_, bg_hex, bg_ov) = color_effective(
+            &items,
+            ColorMode::Normal,
+            Appearance::Dark,
+            ColorRole::Background,
+        );
+        assert_eq!(bg_hex, "#211a12", "amber dark background");
+        assert!(!bg_ov);
+
+        assert!(color_mode_has_custom(&items, ColorMode::Normal));
+        assert!(!color_mode_has_custom(&items, ColorMode::Test));
+        let reset = color_reset_mode_wants(&items, ColorMode::Normal);
+        assert_eq!(reset.len(), 2);
+        assert_eq!(
+            reset[0],
+            (
+                Name::ColorPreset(ColorMode::Normal),
+                Want::ColorPreset(None)
+            )
+        );
+        assert_eq!(
+            reset[1],
+            (
+                Name::ColorRole(ColorMode::Normal, Appearance::Dark, ColorRole::Accent),
+                Want::ColorHex(None)
+            )
+        );
     }
 }

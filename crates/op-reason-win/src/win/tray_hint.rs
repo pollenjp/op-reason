@@ -54,7 +54,7 @@ use super::screen;
 use super::window::{self, color};
 use crate::relay_prompt::{self, Px, Side, Spot};
 use crate::relay_ui::PointerTexts;
-use crate::theme::{self, Palette, Rgb, Theme};
+use crate::theme::{Palette, Rgb, Theme};
 
 const CLASS_NAME: PCWSTR = w!("op-reason-tray-pointer");
 const EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
@@ -421,7 +421,7 @@ pub struct Pointer {
     fonts: Fonts,
     canvas: Canvas,
     geometry: Geometry,
-    palette: &'static Palette,
+    palette: Palette,
     texts: PointerTexts,
     title: IDWriteTextLayout,
     title_h: f32,
@@ -512,7 +512,10 @@ impl Pointer {
             fonts,
             canvas,
             geometry,
-            palette: theme::palette(theme),
+            palette: super::theme::configured_palette(
+                theme,
+                op_reason_core::colors::is_test_window(),
+            ),
             texts,
             title,
             title_h,
@@ -564,7 +567,7 @@ impl Pointer {
         let secs = self.secs();
         let text = self.texts.closes.replace("{0}", &secs.to_string());
         let (closes, _) = self.fonts.text(&self.fonts.bold, &text, TEXT_W)?;
-        let p = self.palette;
+        let p = &self.palette;
         let rt = &self.canvas.rt;
         let g = &self.geometry;
         let brush = |c: Rgb, a: f32| {

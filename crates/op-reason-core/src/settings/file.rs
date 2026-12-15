@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use crate::colors::{Appearance, ColorMode, ColorPreset, ColorRole, ColorsConfig, HexColor};
 use crate::lang::Lang;
 use crate::settings::values::{self, RelayMode};
 use crate::sound::Sound;
@@ -48,6 +49,8 @@ pub struct Values {
     pub lang: Option<Lang>,
     /// `sound`: the notification sound preset, `off`, or a custom `.wav` path.
     pub sound: Option<Sound>,
+    /// `colors`: per-mode palette presets and 11-role `#rrggbb` overrides.
+    pub colors: ColorsConfig,
     /// `relay.mode`.
     pub mode: Option<RelayMode>,
     /// `relay.timeLimit`, seconds above zero.
@@ -90,6 +93,55 @@ pub fn values(text: Option<&str>) -> Values {
         if sound.is_none() {
             ignore("sound", s);
         }
+    }
+    let mut colors = ColorsConfig::default();
+    match root.get("colors") {
+        Some(Value::Object(colors_obj)) => {
+            for mode in ColorMode::ALL {
+                let mode_key = mode.as_str();
+                match colors_obj.get(mode_key) {
+                    Some(Value::Object(mode_obj)) => {
+                        let mc = colors.mode_mut(mode);
+                        if let Some(p) = mode_obj.get("preset") {
+                            match p.as_str().and_then(ColorPreset::parse) {
+                                Some(ColorPreset::Default) => mc.preset = None,
+                                Some(preset) => mc.preset = Some(preset),
+                                None => ignore(&format!("colors.{mode_key}.preset"), p),
+                            }
+                        }
+                        for app in Appearance::ALL {
+                            let app_key = app.as_str();
+                            match mode_obj.get(app_key) {
+                                Some(Value::Object(app_obj)) => {
+                                    let ov = mc.overrides_mut(app);
+                                    for (role_key, val) in app_obj {
+                                        if let Some(role) = ColorRole::parse(role_key) {
+                                            match val.as_str().and_then(HexColor::parse) {
+                                                Some(hex) => ov.set(role, Some(hex)),
+                                                None => ignore(
+                                                    &format!(
+                                                        "colors.{mode_key}.{app_key}.{role_key}"
+                                                    ),
+                                                    val,
+                                                ),
+                                            }
+                                        }
+                                    }
+                                }
+                                Some(other) => {
+                                    ignore(&format!("colors.{mode_key}.{app_key}"), other)
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    Some(other) => ignore(&format!("colors.{mode_key}"), other),
+                    None => {}
+                }
+            }
+        }
+        Some(other) => ignore("colors", other),
+        None => {}
     }
     let mut mode = None;
     let mut time_limit = None;
@@ -144,6 +196,7 @@ pub fn values(text: Option<&str>) -> Values {
     Values {
         lang,
         sound,
+        colors,
         mode,
         time_limit,
         answer_wait,
@@ -536,5 +589,58 @@ mod tests {
         fs::create_dir_all(dir.join(COPY_FILE)).unwrap();
         assert!(read(&dir.join(COPY_FILE)).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn values_reads_colors_and_records_malformed_entries() {
+        use crate::colors::{Appearance, ColorMode, ColorPreset, ColorRole, HexColor};
+
+        let ok = values(Some(
+            r##"{"v":1,"colors":{"normal":{"preset":"amber","dark":{"accent":"#4EA1FF","header_bg":"#162742"}},"test":{"preset":"teal","light":{"background":"#fcf5ff"}}}}"##,
+        ));
+        assert!(ok.ignored.is_empty(), "{:?}", ok.ignored);
+        assert_eq!(ok.colors.normal.preset, Some(ColorPreset::Amber));
+        assert_eq!(
+            ok.colors.normal.dark.get(ColorRole::Accent),
+            Some(HexColor(0x4e, 0xa1, 0xff))
+        );
+        assert_eq!(
+            ok.colors.normal.dark.get(ColorRole::HeaderBg),
+            Some(HexColor(0x16, 0x27, 0x42))
+        );
+        assert_eq!(ok.colors.test.preset, Some(ColorPreset::Teal));
+        assert_eq!(
+            ok.colors
+                .mode(ColorMode::Test)
+                .overrides(Appearance::Light)
+                .get(ColorRole::Background),
+            Some(HexColor(0xfc, 0xf5, 0xff))
+        );
+
+        let bad = values(Some(
+            r##"{"v":1,"colors":{"normal":{"preset":"neon","dark":{"accent":"not-hex","unknown_role":"#112233"}}}}"##,
+        ));
+        assert_eq!(bad.colors.normal.preset, None);
+        assert_eq!(bad.colors.normal.dark.get(ColorRole::Accent), None);
+        assert!(
+            bad.ignored.iter().any(|(k, _)| k == "colors.normal.preset"),
+            "{:?}",
+            bad.ignored
+        );
+        assert!(
+            bad.ignored
+                .iter()
+                .any(|(k, _)| k == "colors.normal.dark.accent"),
+            "{:?}",
+            bad.ignored
+        );
+        // Unknown role keys are ignored silently (preserved for forward compatibility) rather than treated as errors.
+        assert!(
+            !bad.ignored
+                .iter()
+                .any(|(k, _)| k == "colors.normal.dark.unknown_role"),
+            "{:?}",
+            bad.ignored
+        );
     }
 }

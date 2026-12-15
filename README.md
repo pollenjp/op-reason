@@ -259,14 +259,19 @@ The examples use `op`, the symlink. Called as `op-reason`, the wrapper behaves t
 
 ### The window
 
-`op-reason.exe` draws the window of a call at the top right of the screen you work on: the reason first, in large
+`op-reason.exe` draws the window of a call at the top right of the screen you work on with a branded header bar
+(`op-reason` badge, heading, and accordion toggle `▾` / `▸`; window caption `op-reason — <title>`): clicking the header
+bar collapses or expands the window height into a compact summary card (keeping its width, non-activating focus
+behavior, and the 4 px countdown bar on relay windows while hiding buttons and the language switch). The expanded view
+shows the reason first, in large
 letters; the caller (Claude Code with its process id, or a person), herdr's workspace and pane, the repository with its
 branch, and the directory as chips; the command in a monospace box, the program and the file names in color; the
 references the call reads ([below](#the-references-a-call-reads)); a band with a small picture of the screen that marks
 where 1Password's prompt usually opens (the middle of the screen) and where it waits when it does not (1Password's icon
 in the tray at the bottom right, under ^ when hidden); and the red line that tells you to deny prompts that come without
-the window. It follows Windows' app mode (Settings → Personalization → Colors), dark or light, also when the mode changes
-while the window is open. The PowerShell launcher's window (the fallback) keeps its plain look.
+the window. It defaults to a 1Password-aligned blue palette (dark or light, following Windows' app mode under Settings →
+Personalization → Colors, also when the mode changes while the window is open, and customizable via
+[Settings](#settings)). The PowerShell launcher's window (the fallback) keeps its plain look.
 
 Every window, toast and notification of op-reason (and `op-reason --log`) shows the characters that change the
 direction of text or are not drawn as their code points, such as `<U+202E>` for the right-to-left override or `<U+200B>`
@@ -451,6 +456,7 @@ next call does).
 | --- | --- |
 | `OPREASON_LANG` | `en` or `ja`: language of messages, the window and the log viewer while none was chosen in the window ([Language](#language)). Default: English (`LANG` and the Windows display language do not count) |
 | `OPREASON_SOUND` | Notification sound while `sound` is not set in `settings.json` ([Settings](#settings)): a built-in preset (`crystal-op`, `crystal-ask`, `marimba-op`, `marimba-ask`, `synth-op`, `synth-ask`, `minimal-op`, `minimal-ask`), an absolute `.wav` file path, `off`, or `default` (effective default: `crystal-op`) |
+| `OPREASON_TEST_WINDOW` | Set to `1` (`true` / `yes` / `on`) to open approval and SSH relay windows in test mode: `[TEST]` caption and badge, initial collapsed accordion state, dashed border, `colors.test` palette, and Windows toast notifications suppressed (forwarded from WSL) |
 | `OPREASON_LOCK_WAIT` | seconds to wait for another call's approval (default 90, below the 120-second default timeout of Claude Code's Bash tool) |
 | `OPREASON_OP_EXE` | path of `op.exe` (default: `op.exe` in `PATH`) |
 | `OPREASON_EXE` | WSL: path of `op-reason.exe` (default: `op-reason.exe` in `PATH`); `launcher.ps1` is looked for in its folder |
@@ -850,6 +856,8 @@ buttons. Design: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/sup
 | --- | --- | --- |
 | `lang` | `en`, `ja`, `default` (`default`: `OPREASON_LANG`, else English) | `settings.json` |
 | `sound` | `default`, a built-in preset (`crystal-op`, `crystal-ask`, `marimba-op`, `marimba-ask`, `synth-op`, `synth-ask`, `minimal-op`, `minimal-ask`), an absolute `.wav` path, or `off` (`default`: `OPREASON_SOUND`, else `crystal-op`) | `settings.json`; applies to op and SSH relay windows at once (pass-through toasts stay silent) |
+| `colors.<normal\|test>.preset` | `default`, `blue`, `amber`, `teal`, `purple`, `slate`, `test` (`default`: `blue` for normal, `test` for test windows) | `settings.json` |
+| `colors.<normal\|test>.<dark\|light>.<role>` | `#RRGGBB` or `default` for any of the 11 roles (`background`, `header_bg`, `surface`, `border`, `accent`, `text`, `secondary`, `code_bg`, `band_bg`, `caution`, `critical`) | `settings.json`; overrides the chosen preset for that mode and appearance |
 | `relay.mode` | `per-call`, `show-only` (`per-call`) | `settings.json`, read by the relay when it starts; its options win |
 | `relay.time-limit` | `<n>[s\|m\|h]`, a bare number is minutes, at most `24h` (`60m`) | `settings.json` |
 | `relay.answer-wait` | `<n>[s\|m]`, a bare number is seconds, at most `60m` (`60s`) | `settings.json` |
@@ -865,6 +873,7 @@ buttons. Design: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/sup
 op-reason --settings list                          # every setting: its value now, its default, where it is kept
 op-reason --settings get relay.mode                # per-call
 op-reason --settings set sound marimba-op          # choose one of the 8 built-in sounds (or off, or a .wav path)
+op-reason --settings set colors.normal.preset=teal colors.normal.dark.accent=#4ea1ff
 op-reason --settings set relay.autostart on        # make op-reason's task and start the relay
 op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
@@ -937,6 +946,10 @@ and changes it at once:
   (**Browse…**), or `Off (silent)`, and preview the selected sound with **Test**. Invalid or missing custom `.wav`
   files fall back to silence safely (and `op-reason --settings check` reports them).
 
+- **Window colors**: pick the target mode (**Normal** / **Test**), appearance (**Dark** / **Light**), and base preset
+  (`Default`, `Blue`, `Amber`, `Teal`, `Purple`, `Slate`, `Test`), or override any of the 11 color roles by typing a
+  `#RRGGBB` hex value or using **Pick…** (Windows color picker) with a live color swatch, and reset one role or all
+  overrides in that mode.
 - **SSH relay**: a line that says whether the relay runs, its process, its mode and who started it. **Start**, **Stop**
   and **Restart** are greyed when op-reason may not act, for example on a relay that another task started. The check
   boxes are `relay.autostart` and `relay.tray-icon`. The mode and the times are written when they change and used when

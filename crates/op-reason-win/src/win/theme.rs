@@ -1,10 +1,11 @@
-//! Windows' app mode, and the frame of a window in the look (design `2026-11-26-modern-window-design.md` §4.1, §4.14):
-//! the caption keeps its close button and the window's text, but draws neither its text nor its icon, takes the
-//! window's background color (Windows 11) and is dark in the dark look; the corners are round. Every request may fail
-//! on an older Windows, which then shows its usual caption.
+//! Windows' app mode, resolved user palettes, and the frame of a window in the look: the caption shows the window's
+//! title without a placeholder icon, takes `header_bg` as its Windows 11 caption color, matches dark/light caption
+//! text to `header_bg`'s luminance, and uses rounded corners. Every DWM call ignores errors on older Windows.
 
 use std::ffi::c_void;
 
+use op_reason_core::colors;
+use op_reason_core::settings;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -12,11 +13,12 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Controls::{
-    SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION, WTNCA_NODRAWICON,
+    SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWICON,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
-use crate::theme::{self, Rgb, Theme};
+use super::app;
+use crate::theme::{self, Palette, Rgb, Theme};
 
 /// Windows' app mode now (`AppsUseLightTheme`; light when it cannot be read).
 pub fn current() -> Theme {
@@ -37,17 +39,27 @@ pub fn current() -> Theme {
     Theme::from_apps_use_light_theme(read.is_ok().then_some(value))
 }
 
+/// Reads `settings.json` fresh and resolves the effective palette for `(theme, test_mode)`.
+pub fn configured_palette(theme: Theme, test_mode: bool) -> Palette {
+    let text = app::settings_file()
+        .and_then(|f| std::fs::read(f).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let values = settings::values(text.as_deref());
+    theme::resolve(theme, test_mode, &values.colors)
+}
+
 /// A color as Windows' COLORREF (`0x00BBGGRR`).
 pub fn colorref(c: Rgb) -> COLORREF {
     COLORREF(u32::from(c.0) | (u32::from(c.1) << 8) | (u32::from(c.2) << 16))
 }
 
-/// Puts the frame of `hwnd` in the look of `theme`: [`caption`], without its text and icon. Failures are ignored.
-pub fn frame(hwnd: HWND, theme: Theme) {
-    caption(hwnd, theme);
+/// Puts the frame of `hwnd` in the look of `palette`: caption colored with `header_bg` and showing its title text
+/// (`op-reason — <title>` / `[TEST] op-reason — <title>`), without the placeholder window icon. Failures are ignored.
+pub fn frame_palette(hwnd: HWND, palette: &Palette) {
+    caption_color(hwnd, palette.header_bg);
     let options = WTA_OPTIONS {
-        dwFlags: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON,
-        dwMask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON,
+        dwFlags: WTNCA_NODRAWICON,
+        dwMask: WTNCA_NODRAWICON,
     };
     // SAFETY: the value lives across the call, with its size.
     unsafe {
@@ -60,12 +72,16 @@ pub fn frame(hwnd: HWND, theme: Theme) {
     }
 }
 
-/// The caption of `hwnd` in the look of `theme`, its title shown (the full-text window; design
-/// `2026-12-06-relay-full-command-design.md` §5.2): dark in the dark look, the window's background color (Windows 11),
-/// round corners. Failures are ignored.
+/// The caption of `hwnd` in the look of `theme`, using the configured palette's `header_bg`.
 pub fn caption(hwnd: HWND, theme: Theme) {
-    let dark = BOOL::from(theme == Theme::Dark);
-    let caption = colorref(theme::palette(theme).background);
+    let p = configured_palette(theme, colors::is_test_window());
+    caption_color(hwnd, p.header_bg);
+}
+
+/// Applies DWM caption color, dark-mode text matching `bg`'s luminance, and rounded corners. Failures are ignored.
+pub fn caption_color(hwnd: HWND, bg: Rgb) {
+    let dark = BOOL::from(bg.is_dark());
+    let caption = colorref(bg);
     let corners = DWMWCP_ROUND;
     // SAFETY: each value lives across its call, with its size.
     unsafe {

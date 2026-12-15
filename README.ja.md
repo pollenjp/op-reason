@@ -256,12 +256,17 @@ op --reason "staging の VM を作るのに Proxmox の API の token を読む"
 
 ### ウィンドウ
 
-`op-reason.exe` は呼び出しのウィンドウを、作業している画面の右上に出します。一番上に理由を大きな字で、呼び手 (Claude Code とその
+`op-reason.exe` は呼び出しのウィンドウを、作業している画面の右上にヘッダー帯 (`op-reason` バッジ・見出し・開閉トグル
+`▾` / `▸`。タイトルバーは `op-reason — <タイトル>`) 付きで出します。ヘッダー帯をクリックすると、幅を変えずに高さだけを
+小さな要約カード (約 64〜76 DIP。フォーカスを奪わず、SSH 中継ウィンドウの下端 4 px の残り時間バーは維持、誤操作防止のため
+ボタンと言語切替は非表示) に折りたたんだり再展開したりできます。展開した表示では、一番上に理由を大きな字で、呼び手
+(Claude Code とその
 process id、または人)・herdr の workspace と pane・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に
 プログラムとファイル名を色分けして、読む参照を ([下](#読む参照)) 出します。その下の帯には画面の小さな絵があり、
 1Password の画面がふつう出る所 (画面の中央) と、出ないときに待っている所 (右下のトレイの 1Password のアイコン。隠れていれば
-^ の中) を示します。最後に、このウィンドウが出ていない承認の画面は拒否してください、の赤い行が出ます。色は Windows のアプリの
-モード (設定 → 個人用設定 → 色) の暗い・明るいに合わせ、ウィンドウが開いている間に変えてもついてきます。PowerShell の launcher のウィンドウ
+^ の中) を示します。最後に、このウィンドウが出ていない承認の画面は拒否してください、の赤い行が出ます。既定の色は 1Password に
+合わせた青基調 (`blue`) で、Windows のアプリのモード (設定 → 個人用設定 → 色) の暗い・明るいに合わせて切り替わり、
+[設定](#設定) からプリセットや 11 ロールの個別色を変更できます。PowerShell の launcher のウィンドウ
 (代わりの道) は、前の飾りの無い見た目のままです。
 
 op-reason のウィンドウ・トースト・通知 (と `op-reason --log`) は、文字の向きを変える字と描かれない字を、右から左への上書きなら
@@ -441,6 +446,7 @@ WSL でも)。選んだ言語は `%LOCALAPPDATA%\op-reason\settings.json` に残
 | --- | --- |
 | `OPREASON_LANG` | `en` か `ja`: ウィンドウで言語を選んでいない間の、文・ウィンドウ・記録の表の言語 ([表示の言語](#表示の言語))。既定は英語 (`LANG` と Windows の表示の言語は見ません) |
 | `OPREASON_SOUND` | `settings.json` に `sound` が無いときの通知音 ([設定](#設定)): 内蔵プリセット 8 種 (`crystal-op`・`crystal-ask`・`marimba-op`・`marimba-ask`・`synth-op`・`synth-ask`・`minimal-op`・`minimal-ask`)・`.wav` の絶対パス・`off`・`default` (実効の既定は `crystal-op`) |
+| `OPREASON_TEST_WINDOW` | `1` (`true` / `yes` / `on`) でテストモード表示: `[TEST]` タイトル・バッジ、初期折りたたみ状態、破線枠、`colors.test` パレット、および Windows 通知 (Toast) の抑制 (WSL からも引き継ぎ) |
 | `OPREASON_LOCK_WAIT` | ほかの呼び出しの承認待ちを待つ秒 (既定 90。Claude Code の Bash の既定の時間切れ 120 秒より短い) |
 | `OPREASON_OP_EXE` | `op.exe` のパス (既定は `PATH` の `op.exe`) |
 | `OPREASON_EXE` | WSL: `op-reason.exe` のパス (既定は `PATH` の `op-reason.exe`)。`launcher.ps1` はそのフォルダーから探します |
@@ -813,6 +819,8 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 | --- | --- | --- |
 | `lang` | `en`・`ja`・`default` (`default`: `OPREASON_LANG`、無ければ英語) | `settings.json` |
 | `sound` | `default`・内蔵プリセット 8 種 (`crystal-op`・`crystal-ask`・`marimba-op`・`marimba-ask`・`synth-op`・`synth-ask`・`minimal-op`・`minimal-ask`)・`.wav` の絶対パス・`off` (`default`: `OPREASON_SOUND`、無ければ `crystal-op`) | `settings.json`。op・SSH 中継のどちらのウィンドウにもすぐ効きます (左上の通過トーストは無音のまま) |
+| `colors.<normal\|test>.preset` | `default`・`blue`・`amber`・`teal`・`purple`・`slate`・`test` (`default`: 通常は `blue`、テスト時は `test`) | `settings.json` |
+| `colors.<normal\|test>.<dark\|light>.<role>` | `#RRGGBB` または `default` (11 ロール: `background`・`header_bg`・`surface`・`border`・`accent`・`text`・`secondary`・`code_bg`・`band_bg`・`caution`・`critical`) | `settings.json`。指定モード・外観のプリセット色を個別に上書きします |
 | `relay.mode` | `per-call`・`show-only` (`per-call`) | `settings.json`。中継が起きるときに読み、中継の option が勝ちます |
 | `relay.time-limit` | `<数>[s\|m\|h]`。数だけなら分。`24h` まで (`60m`) | `settings.json` |
 | `relay.answer-wait` | `<数>[s\|m]`。数だけなら秒。`60m` まで (`60s`) | `settings.json` |
@@ -828,6 +836,7 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 op-reason --settings list                          # すべての設定: 今の値・既定・置き場
 op-reason --settings get relay.mode                # per-call
 op-reason --settings set sound marimba-op          # 内蔵 8 音プリセット (または off、.wav の絶対パス) を選ぶ
+op-reason --settings set colors.normal.preset=teal colors.normal.dark.accent=#4ea1ff
 op-reason --settings set relay.autostart on        # op-reason のタスクを作って中継を起こす
 op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
@@ -896,6 +905,9 @@ op-reason --settings answers forget --all [--json]     # すべて忘れる
   `既定 (crystal-op)`・内蔵 8 プリセット・`カスタム WAV ファイル…` (**参照…**)・`オフ (無音)` を選べ、**試聴** でその場で確認できます。
   欠損・不正なカスタム `.wav` は安全に無音にフォールバックし、`op-reason --settings check` で検知できます。
 
+- **ウィンドウの色**: 対象モード (**通常** / **テスト**)・外観 (**ダーク** / **ライト**)・プリセット
+  (`既定`・`青`・`アンバー`・`ティール`・`パープル`・`スレート`・`テスト`) を選び、11 ロールの個別色を色見本付きで
+  `#RRGGBB` 入力または **色を選択…** (Windows のカラーピッカー) で上書き・リセットできます。
 - **SSH の中継**: 中継が動いているか・その process・モード・誰が起こしたかを 1 行で出します。op-reason が手を出せない
   とき (ほかのタスクが起こした中継など) は **起こす**・**止める**・**起こし直す** が灰色になります。チェックボックスは
   `relay.autostart` と `relay.tray-icon` です。モードと時間は変えたときに書き、中継が次に起きるときに効きます:

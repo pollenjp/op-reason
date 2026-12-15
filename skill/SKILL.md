@@ -216,7 +216,8 @@ allow it in op-reason's window, which shows you as the caller, the command, the 
 ## op-reason's settings
 
 `op-reason --settings` (`list`, `get`, `set`, `check`, `relay start|stop|restart`, `answers`) reads and changes
-op-reason's own settings: the relay's mode and times, its scheduled task, the language, the notification sound, where
+op-reason's own settings: the relay's mode and times, its scheduled task, the language, the notification sound, window
+colors (normal and test presets plus per-role `#RRGGBB` overrides), where
 this guide is placed, and the answers the relay remembers.
 
 - Reading is fine: `op-reason --settings list`, `get`, `check`, `answers`. `op-reason --settings` without a word opens the settings
