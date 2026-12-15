@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 — 2026-12-16
 
 - **Collapsible approval windows, app-branded header, fine-grained color settings, and test-window mode.**
   `op-reason.exe` now titles its windows `op-reason — <title>` (`[TEST] op-reason — <title>` in test mode) and draws a
@@ -63,6 +63,11 @@
   client); SSH never connects to it, so a host the agent is forwarded to cannot list or forget answers. The settings
   check that its server is the relay that answers on the agent's pipe. A relay older than this one has no such pipe:
   `answers` says to restart it. A relay that cannot make the pipe goes on without it (`ssh-relay` `no-control`).
+- **PE `VS_VERSION_INFO` metadata embedded in `op-reason.exe`.** `op-reason.exe` now embeds Windows `RT_VERSION`
+  (`FileVersion`, `ProductVersion`, `ProductName`, `FileDescription`, `OriginalFilename`, `InternalName`, and
+  `CompanyName`) alongside its application manifest (`RT_MANIFEST`), tracking `CARGO_PKG_VERSION` as
+  `MAJOR.MINOR.PATCH.0` so PowerShell `Get-Command op-reason`, `(Get-Item op-reason.exe).VersionInfo`, and Explorer
+  file properties report the actual version instead of `0.0.0.0`.
 
 ## 0.11.0 — 2026-12-07
 
