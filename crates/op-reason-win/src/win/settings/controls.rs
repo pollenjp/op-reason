@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Gdi::{
     SelectObject,
 };
 use windows::Win32::System::SystemServices::{
-    SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_PATHELLIPSIS,
+    SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_OWNERDRAW, SS_PATHELLIPSIS,
 };
 use windows::Win32::UI::Controls::{
     LIST_VIEW_ITEM_STATE_FLAGS, LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_TEXT, LVIS_FOCUSED,
@@ -167,6 +167,18 @@ pub struct Controls {
     pub sound_path_label: HWND,
     pub sound_path: HWND,
     pub sound_browse: HWND,
+    pub color_group: HWND,
+    pub color_mode: HWND,
+    pub color_appearance: HWND,
+    pub color_preset_label: HWND,
+    pub color_preset: HWND,
+    pub color_reset_mode: HWND,
+    pub color_role_label: HWND,
+    pub color_role: HWND,
+    pub color_swatch: HWND,
+    pub color_hex: HWND,
+    pub color_pick: HWND,
+    pub color_reset_role: HWND,
     pub relay_group: HWND,
     pub relay_line: HWND,
     pub start: HWND,
@@ -225,6 +237,8 @@ impl Controls {
         let check = WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP;
         let combo = WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_TABSTOP | WS_VSCROLL;
         let number = WINDOW_STYLE((ES_NUMBER | ES_AUTOHSCROLL) as u32) | WS_TABSTOP;
+        let text_edit = WINDOW_STYLE(ES_AUTOHSCROLL as u32) | WS_TABSTOP;
+        let swatch = WINDOW_STYLE(SS_OWNERDRAW.0);
         let spin = WINDOW_STYLE(UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS);
         let list = WINDOW_STYLE(LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER)
             | WS_TABSTOP;
@@ -243,6 +257,18 @@ impl Controls {
                 ids::SOUND_PATH,
             )?,
             sound_browse: make(WC_BUTTONW, button, none, ids::SOUND_BROWSE)?,
+            color_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
+            color_mode: make(WC_COMBOBOXW, combo, none, ids::COLOR_MODE)?,
+            color_appearance: make(WC_COMBOBOXW, combo, none, ids::COLOR_APPEARANCE)?,
+            color_preset_label: make(WC_STATICW, label, none, ID_STATIC)?,
+            color_preset: make(WC_COMBOBOXW, combo, none, ids::COLOR_PRESET)?,
+            color_reset_mode: make(WC_BUTTONW, button, none, ids::COLOR_RESET_MODE)?,
+            color_role_label: make(WC_STATICW, label, none, ID_STATIC)?,
+            color_role: make(WC_COMBOBOXW, combo, none, ids::COLOR_ROLE)?,
+            color_swatch: make(WC_STATICW, swatch, WS_EX_CLIENTEDGE, ids::COLOR_SWATCH)?,
+            color_hex: make(WC_EDITW, text_edit, WS_EX_CLIENTEDGE, ids::COLOR_HEX)?,
+            color_pick: make(WC_BUTTONW, button, none, ids::COLOR_PICK)?,
+            color_reset_role: make(WC_BUTTONW, button, none, ids::COLOR_RESET_ROLE)?,
             relay_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
             relay_line: make(WC_STATICW, lines, none, ids::RELAY_LINE)?,
             start: make(WC_BUTTONW, button, none, ids::START)?,
@@ -324,6 +350,12 @@ impl Controls {
             (self.sound_test, t.sound_test),
             (self.sound_path_label, t.sound_path_label),
             (self.sound_browse, t.sound_browse),
+            (self.color_group, t.colors_group),
+            (self.color_preset_label, t.color_preset_label),
+            (self.color_reset_mode, t.color_reset_mode),
+            (self.color_role_label, t.color_role_label),
+            (self.color_pick, t.color_pick),
+            (self.color_reset_role, t.color_reset_role),
             (self.relay_group, t.relay),
             (self.start, t.start),
             (self.stop, t.stop),
@@ -357,10 +389,25 @@ impl Controls {
         let sound_idx = chosen(self.sound);
         fill(self.sound, &t.sound_choices);
         choose(self.sound, sound_idx);
+        let mode_idx = chosen(self.color_mode);
+        fill(self.color_mode, &t.color_mode_choices);
+        choose(self.color_mode, mode_idx);
+        let app_idx = chosen(self.color_appearance);
+        fill(self.color_appearance, &t.color_appearance_choices);
+        choose(self.color_appearance, app_idx);
+        let role_idx = chosen(self.color_role);
+        fill(self.color_role, &t.color_role_choices);
+        choose(self.color_role, role_idx);
         name_columns(self.skills, &t.columns);
     }
 
-    fn all(&self) -> [HWND; 46] {
+    pub fn set_color_presets(&self, choices: &[&str]) {
+        let idx = chosen(self.color_preset);
+        fill(self.color_preset, choices);
+        choose(self.color_preset, idx);
+    }
+
+    fn all(&self) -> [HWND; 58] {
         [
             self.lang_group,
             self.lang_label,
@@ -371,6 +418,18 @@ impl Controls {
             self.sound_path_label,
             self.sound_path,
             self.sound_browse,
+            self.color_group,
+            self.color_mode,
+            self.color_appearance,
+            self.color_preset_label,
+            self.color_preset,
+            self.color_reset_mode,
+            self.color_role_label,
+            self.color_role,
+            self.color_swatch,
+            self.color_hex,
+            self.color_pick,
+            self.color_reset_role,
             self.relay_group,
             self.relay_line,
             self.start,
@@ -412,12 +471,20 @@ impl Controls {
     }
 
     /// The controls that act (all but Close, which always may).
-    pub fn inputs(&self) -> [HWND; 27] {
+    pub fn inputs(&self) -> [HWND; 35] {
         [
             self.lang,
             self.sound,
             self.sound_test,
             self.sound_browse,
+            self.color_mode,
+            self.color_appearance,
+            self.color_preset,
+            self.color_reset_mode,
+            self.color_role,
+            self.color_hex,
+            self.color_pick,
+            self.color_reset_role,
             self.start,
             self.stop,
             self.restart,
@@ -470,9 +537,9 @@ impl Controls {
         self.layout(width, 0, m, false) + self.list_rows(m, 2)
     }
 
-    /// The client height the window opens with: a skill list of six rows.
+    /// The client height the window opens with: a skill list of three rows (fits a 1024×768 screen cleanly).
     pub fn preferred_height(&self, width: i32, m: &Metrics) -> i32 {
-        self.layout(width, 0, m, false) + self.list_rows(m, 6)
+        self.layout(width, 0, m, false) + self.list_rows(m, 3)
     }
 
     /// The height of the skill list with its header and `rows` rows.
@@ -499,12 +566,12 @@ impl Controls {
                 place(hwnd, r);
             }
         };
-        let margin = s(12);
-        let gap = s(8);
-        let pad = s(10);
-        let line = (m.char_height + s(8)).max(s(20));
-        let button = (m.char_height + s(14)).max(s(26));
-        let caption = m.char_height + s(6);
+        let margin = s(8);
+        let gap = s(5);
+        let pad = s(6);
+        let line = (m.char_height + s(4)).max(s(18));
+        let button = (m.char_height + s(10)).max(s(24));
+        let caption = m.char_height + s(4);
         let x = margin;
         let w = (width - margin * 2).max(s(420));
         let ix = x + pad;
@@ -575,18 +642,109 @@ impl Controls {
         put(self.lang_group, rect(x, top, w, y - top));
         y += gap;
 
+        // Window colors (2 compact rows: mode/appearance/preset/reset, then role/swatch/hex/pick/reset)
+        let top = y;
+        y += caption;
+        let cm_w = s(88);
+        let ca_w = s(84);
+        let cpl = self.label_width(self.color_preset_label, m);
+        let crm = self.button_width(self.color_reset_mode, m);
+        let cp_x = ix + cm_w + gap + ca_w + gap + cpl + gap;
+        let cp_w = (ix + iw - crm - gap - cp_x).max(s(120));
+        put(self.color_mode, rect(ix, y, cm_w, button + s(120)));
+        put(
+            self.color_appearance,
+            rect(ix + cm_w + gap, y, ca_w, button + s(120)),
+        );
+        put(
+            self.color_preset_label,
+            rect(ix + cm_w + gap + ca_w + gap, y, cpl, button),
+        );
+        put(self.color_preset, rect(cp_x, y, cp_w, button + s(220)));
+        put(self.color_reset_mode, rect(ix + iw - crm, y, crm, button));
+        y += button + s(4);
+        let crl = self.label_width(self.color_role_label, m);
+        let sw_w = s(30);
+        let hex_w = s(78);
+        let pick_w = self.button_width(self.color_pick, m);
+        let crr = self.button_width(self.color_reset_role, m);
+        let right_w = sw_w + gap + hex_w + gap + pick_w + gap + crr;
+        let role_w = (iw - crl - gap - gap - right_w).max(s(120));
+        let sw_x = ix + crl + gap + role_w + gap;
+        let hex_x = sw_x + sw_w + gap;
+        let pick_x = hex_x + hex_w + gap;
+        let crr_x = pick_x + pick_w + gap;
+        put(self.color_role_label, rect(ix, y, crl, button));
+        put(
+            self.color_role,
+            rect(ix + crl + gap, y, role_w, button + s(260)),
+        );
+        put(self.color_swatch, rect(sw_x, y, sw_w, button));
+        put(self.color_hex, rect(hex_x, y, hex_w, button));
+        put(self.color_pick, rect(pick_x, y, pick_w, button));
+        put(self.color_reset_role, rect(crr_x, y, crr, button));
+        if apply {
+            // SAFETY: orders to the combo boxes so long names stay legible when dropped down.
+            unsafe {
+                SendMessageW(
+                    self.color_preset,
+                    CB_SETDROPPEDWIDTH,
+                    Some(WPARAM(s(220) as usize)),
+                    None,
+                );
+                SendMessageW(
+                    self.color_role,
+                    CB_SETDROPPEDWIDTH,
+                    Some(WPARAM(s(260) as usize)),
+                    None,
+                );
+            }
+        }
+        y += button + pad;
+        put(self.color_group, rect(x, top, w, y - top));
+        y += gap;
+
         // SSH relay
         let top = y;
         y += caption;
-        put(self.relay_line, rect(ix, y, iw, line * 2));
-        y += line * 2;
-        let mut bx = ix;
-        for b in [self.start, self.stop, self.restart] {
-            let bw = self.button_width(b, m);
-            put(b, rect(bx, y, bw, button));
-            bx += bw + gap;
+        let btn_widths = [
+            self.button_width(self.start, m),
+            self.button_width(self.stop, m),
+            self.button_width(self.restart, m),
+        ];
+        let btns_total = btn_widths[0] + btn_widths[1] + btn_widths[2] + gap * 2;
+        if iw - btns_total - gap >= s(240) {
+            put(
+                self.relay_line,
+                rect(
+                    ix,
+                    y + (button - line).max(0) / 2,
+                    iw - btns_total - gap,
+                    line + s(2),
+                ),
+            );
+            let mut bx = ix + iw - btns_total;
+            for (b, bw) in [self.start, self.stop, self.restart]
+                .into_iter()
+                .zip(btn_widths)
+            {
+                put(b, rect(bx, y, bw, button));
+                bx += bw + gap;
+            }
+            y += button + gap;
+        } else {
+            put(self.relay_line, rect(ix, y, iw, line * 2));
+            y += line * 2;
+            let mut bx = ix;
+            for (b, bw) in [self.start, self.stop, self.restart]
+                .into_iter()
+                .zip(btn_widths)
+            {
+                put(b, rect(bx, y, bw, button));
+                bx += bw + gap;
+            }
+            y += button + gap;
         }
-        y += button + gap;
         put(self.autostart, rect(ix, y, iw, line));
         y += line;
         put(self.tray_icon, rect(ix, y, iw, line));
@@ -925,6 +1083,79 @@ impl Drop for Fonts {
         // SAFETY: the controls were given a new font before this one goes.
         unsafe {
             let _ = DeleteObject(self.normal.into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW,
+    };
+    use windows::core::w;
+
+    use super::*;
+    use crate::settings_ui;
+    use op_reason_core::colors::ColorMode;
+    use op_reason_core::lang::Lang;
+
+    #[test]
+    fn preferred_and_minimum_heights_fit_within_768px_work_area() {
+        let dpi = 96u32;
+        let width = scale(780, dpi);
+        // SAFETY: creating a hidden top-level host window and controls on this thread, then destroying it.
+        unsafe {
+            let instance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+            let host = CreateWindowExW(
+                WS_EX_CONTROLPARENT,
+                w!("STATIC"),
+                PCWSTR::null(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                width,
+                600,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+            .expect("host window");
+            let controls = Controls::create(host, instance).expect("controls");
+            let fonts = Fonts::new(dpi);
+            controls.set_font(fonts.normal);
+            let m = Metrics {
+                dpi,
+                font: fonts.normal,
+                char_height: fonts.char_height,
+            };
+            let mut frame = RECT::default();
+            let _ = AdjustWindowRectExForDpi(
+                &mut frame,
+                WS_OVERLAPPEDWINDOW,
+                false,
+                WS_EX_CONTROLPARENT,
+                dpi,
+            );
+            let frame_h = frame.bottom - frame.top;
+            for lang in [Lang::En, Lang::Ja] {
+                controls.set_texts(&settings_ui::texts(lang));
+                controls
+                    .set_color_presets(&settings_ui::color_preset_choices(lang, ColorMode::Normal));
+                let min_outer = controls.arrange_need(width, &m) + frame_h;
+                let pref_outer = controls.preferred_height(width, &m) + frame_h;
+                assert!(
+                    min_outer <= 728,
+                    "{lang:?}: min outer height {min_outer} exceeds 728px work area (frame {frame_h})"
+                );
+                assert!(
+                    pref_outer <= 728,
+                    "{lang:?}: preferred outer height {pref_outer} exceeds 728px work area (frame {frame_h})"
+                );
+            }
+            let _ = DestroyWindow(host);
         }
     }
 }

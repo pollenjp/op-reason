@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use op_reason_core::colors::{Appearance, ColorMode, ColorRole, HexColor};
 use op_reason_core::contract;
 use op_reason_core::lang::{self, Lang};
 use op_reason_core::settings::answers::{self, Act};
@@ -27,8 +28,8 @@ use windows::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW,
     COLOR_WINDOWTEXT, CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
     DeleteObject, DrawFocusRect, DrawTextW, FillRect, GetMonitorInfoW, GetSysColor,
-    GetSysColorBrush, HBRUSH, HDC, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    GetSysColorBrush, HBRUSH, HDC, InvalidateRect, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    MonitorFromPoint, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED,
@@ -39,6 +40,7 @@ use windows::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CreateMutexW, CreateProcessW, PROCESS_INFORMATION,
     STARTUPINFOW, WaitForSingleObject,
 };
+use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS,
     INITCOMMONCONTROLSEX, InitCommonControlsEx, LVN_ITEMCHANGED, MEASUREITEMSTRUCT, NMHDR,
@@ -79,7 +81,7 @@ const ONE_WINDOW: &str = r"Local\op-reason-settings-window";
 const STYLE: WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
 const EX_STYLE: WINDOW_EX_STYLE = WS_EX_CONTROLPARENT;
 /// The window's width, in pixels at 96 DPI (its height follows from the layout).
-const WIDTH: i32 = 720;
+const WIDTH: i32 = 780;
 /// The narrowest the window may be made.
 const MIN_WIDTH: i32 = 480;
 /// The worker finished a job.
@@ -451,6 +453,14 @@ struct App {
     batch_forgot: RefCell<Option<Result<Reply, CtlError>>>,
     /// A time field was changed and is not written yet.
     times_dirty: Cell<bool>,
+    /// Selected color editor target (local UI selection, not persisted).
+    color_mode: Cell<ColorMode>,
+    color_appearance: Cell<Appearance>,
+    color_role: Cell<ColorRole>,
+    /// The `#RRGGBB` input box was edited and is not written yet.
+    color_hex_dirty: Cell<bool>,
+    /// Custom colors remembered for the Win32 `ChooseColorW` dialog during this window's lifetime.
+    custom_colors: RefCell<[COLORREF; 16]>,
     /// A line to show with the next result (a time field out of its bounds).
     note: RefCell<Option<String>>,
     /// The window fills its controls: their notifications are not the user's.
@@ -488,6 +498,17 @@ impl App {
         let fonts = Fonts::new(dpi);
         ui.set_font(fonts.normal);
         ui.set_texts(&settings_ui::texts(lang));
+        ui.set_color_presets(&settings_ui::color_preset_choices(lang, ColorMode::Normal));
+        let initial_appearance = match crate::win::theme::current() {
+            crate::theme::Theme::Dark => Appearance::Dark,
+            crate::theme::Theme::Light => Appearance::Light,
+        };
+        controls::choose(ui.color_mode, 0);
+        controls::choose(
+            ui.color_appearance,
+            usize::from(initial_appearance == Appearance::Light),
+        );
+        controls::choose(ui.color_role, 0);
         let (jobs, job_rx) = mpsc::channel();
         let (done_tx, done) = mpsc::channel();
         let target = hwnd.0 as usize;
@@ -510,6 +531,11 @@ impl App {
             batch_checked: RefCell::new(None),
             batch_forgot: RefCell::new(None),
             times_dirty: Cell::new(false),
+            color_mode: Cell::new(ColorMode::Normal),
+            color_appearance: Cell::new(initial_appearance),
+            color_role: Cell::new(ColorRole::Background),
+            color_hex_dirty: Cell::new(false),
+            custom_colors: RefCell::new([COLORREF(0x00FF_FFFF); 16]),
             note: RefCell::new(None),
             updating: Cell::new(false),
             focus: Cell::new(None),
@@ -619,11 +645,15 @@ impl App {
             WM_DRAWITEM => {
                 // SAFETY: lparam points at the DRAWITEMSTRUCT of this message.
                 let item = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
-                if item.CtlID != u32::from(ids::ANSWERS) {
-                    return None;
+                if item.CtlID == u32::from(ids::ANSWERS) {
+                    self.draw_answer(item);
+                    return Some(LRESULT(1));
                 }
-                self.draw_answer(item);
-                Some(LRESULT(1))
+                if item.CtlID == u32::from(ids::COLOR_SWATCH) {
+                    self.draw_color_swatch(item);
+                    return Some(LRESULT(1));
+                }
+                None
             }
             WM_NOTIFY => {
                 // SAFETY: lparam points at the NMHDR of this notification.
@@ -643,6 +673,7 @@ impl App {
             WM_CLOSE => {
                 // a value typed a moment ago is written before the window goes (the worker ends after its jobs)
                 self.flush_times();
+                self.flush_color_hex();
                 None
             }
             WM_APP_DONE => {
@@ -755,9 +786,23 @@ impl App {
             }
             return;
         }
+        if id == ids::COLOR_HEX {
+            match code {
+                EN_CHANGE => self.color_hex_dirty.set(true),
+                EN_KILLFOCUS => self.flush_color_hex(),
+                _ => {}
+            }
+            return;
+        }
         // A click or a choice (and Enter, Esc) writes what was typed before it acts
         if code == BN_CLICKED || code == CBN_SELCHANGE {
             self.flush_times();
+            if !matches!(
+                id,
+                ids::COLOR_RESET_ROLE | ids::COLOR_RESET_MODE | ids::COLOR_PICK
+            ) {
+                self.flush_color_hex();
+            }
         }
         let checked = |hwnd| Want::On(controls::is_checked(hwnd));
         match (id, code) {
@@ -768,6 +813,51 @@ impl App {
             (ids::SOUND, CBN_SELCHANGE) => self.on_sound_choice(),
             (ids::SOUND_TEST, BN_CLICKED) => self.test_sound(),
             (ids::SOUND_BROWSE, BN_CLICKED) => self.browse_sound(),
+            (ids::COLOR_MODE, CBN_SELCHANGE) => {
+                let mode = settings_ui::color_mode_of(controls::chosen(self.ui.color_mode));
+                self.color_mode.set(mode);
+                self.updating.set(true);
+                self.ui
+                    .set_color_presets(&settings_ui::color_preset_choices(self.lang.get(), mode));
+                self.updating.set(false);
+                self.sync_color_controls(&self.items.borrow());
+            }
+            (ids::COLOR_APPEARANCE, CBN_SELCHANGE) => {
+                let app =
+                    settings_ui::color_appearance_of(controls::chosen(self.ui.color_appearance));
+                self.color_appearance.set(app);
+                self.sync_color_controls(&self.items.borrow());
+            }
+            (ids::COLOR_ROLE, CBN_SELCHANGE) => {
+                let role = settings_ui::color_role_of(controls::chosen(self.ui.color_role));
+                self.color_role.set(role);
+                self.sync_color_controls(&self.items.borrow());
+            }
+            (ids::COLOR_PRESET, CBN_SELCHANGE) => {
+                let mode = self.color_mode.get();
+                let want = settings_ui::color_preset_want(controls::chosen(self.ui.color_preset));
+                self.run(Job::Write(vec![(Name::ColorPreset(mode), want)]));
+            }
+            (ids::COLOR_PICK, BN_CLICKED) => self.pick_color(),
+            (ids::COLOR_RESET_ROLE, BN_CLICKED) => {
+                self.color_hex_dirty.set(false);
+                let name = Name::ColorRole(
+                    self.color_mode.get(),
+                    self.color_appearance.get(),
+                    self.color_role.get(),
+                );
+                self.run(Job::Write(vec![(name, Want::ColorHex(None))]));
+            }
+            (ids::COLOR_RESET_MODE, BN_CLICKED) => {
+                self.color_hex_dirty.set(false);
+                let wants = settings_ui::color_reset_mode_wants(
+                    &self.items.borrow(),
+                    self.color_mode.get(),
+                );
+                if !wants.is_empty() {
+                    self.run(Job::Write(wants));
+                }
+            }
             (ids::START, BN_CLICKED) => self.run(Job::Relay(RelayAct::Start)),
             (ids::STOP, BN_CLICKED) => self.run(Job::Relay(RelayAct::Stop)),
             (ids::RESTART, BN_CLICKED) => self.run(Job::Relay(RelayAct::Restart)),
@@ -972,6 +1062,128 @@ impl App {
         }
     }
 
+    fn flush_color_hex(&self) {
+        if !self.color_hex_dirty.replace(false) {
+            return;
+        }
+        let raw = controls::text_of(self.ui.color_hex);
+        let trimmed = raw.trim();
+        let (mode, app, role) = (
+            self.color_mode.get(),
+            self.color_appearance.get(),
+            self.color_role.get(),
+        );
+        let (_, current_hex, overridden) =
+            settings_ui::color_effective(&self.items.borrow(), mode, app, role);
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+            if overridden {
+                self.send(Job::Write(vec![(
+                    Name::ColorRole(mode, app, role),
+                    Want::ColorHex(None),
+                )]));
+            } else {
+                self.sync_color_controls(&self.items.borrow());
+            }
+            return;
+        }
+        match HexColor::parse(trimmed) {
+            Some(hex) => {
+                if hex.to_hex() == current_hex && overridden {
+                    return;
+                }
+                self.send(Job::Write(vec![(
+                    Name::ColorRole(mode, app, role),
+                    Want::ColorHex(Some(hex)),
+                )]));
+            }
+            None => {
+                let line = self.texts().color_invalid_hex.to_owned();
+                controls::set_text(self.ui.status, &line);
+                *self.note.borrow_mut() = Some(line);
+                self.sync_color_controls(&self.items.borrow());
+            }
+        }
+    }
+
+    fn pick_color(&self) {
+        self.color_hex_dirty.set(false);
+        let (mode, app, role) = (
+            self.color_mode.get(),
+            self.color_appearance.get(),
+            self.color_role.get(),
+        );
+        let (rgb, _, _) = settings_ui::color_effective(&self.items.borrow(), mode, app, role);
+        let initial =
+            COLORREF(u32::from(rgb.0) | (u32::from(rgb.1) << 8) | (u32::from(rgb.2) << 16));
+        let mut custom = *self.custom_colors.borrow();
+        let mut cc = CHOOSECOLORW {
+            lStructSize: size_of::<CHOOSECOLORW>() as u32,
+            hwndOwner: self.hwnd,
+            rgbResult: initial,
+            lpCustColors: custom.as_mut_ptr(),
+            Flags: CC_RGBINIT | CC_FULLOPEN,
+            ..Default::default()
+        };
+        // SAFETY: `cc` and `custom` stay valid for the duration of the modal dialog.
+        let picked = unsafe { ChooseColorW(&mut cc).as_bool() };
+        *self.custom_colors.borrow_mut() = custom;
+        if !picked {
+            return;
+        }
+        let r = (cc.rgbResult.0 & 0xFF) as u8;
+        let g = ((cc.rgbResult.0 >> 8) & 0xFF) as u8;
+        let b = ((cc.rgbResult.0 >> 16) & 0xFF) as u8;
+        let hex = HexColor(r, g, b);
+        self.run(Job::Write(vec![(
+            Name::ColorRole(mode, app, role),
+            Want::ColorHex(Some(hex)),
+        )]));
+    }
+
+    fn sync_color_controls(&self, items: &[Item]) {
+        let (mode, app, role) = (
+            self.color_mode.get(),
+            self.color_appearance.get(),
+            self.color_role.get(),
+        );
+        let (_, hex, overridden) = settings_ui::color_effective(items, mode, app, role);
+        self.updating.set(true);
+        controls::choose(
+            self.ui.color_preset,
+            settings_ui::color_preset_index(items, mode),
+        );
+        controls::set_text(self.ui.color_hex, &hex);
+        self.color_hex_dirty.set(false);
+        self.updating.set(false);
+        if !self.busy() {
+            controls::enable(self.ui.color_reset_role, overridden);
+            controls::enable(
+                self.ui.color_reset_mode,
+                settings_ui::color_mode_has_custom(items, mode),
+            );
+        }
+        // SAFETY: valid child window handle.
+        unsafe {
+            let _ = InvalidateRect(Some(self.ui.color_swatch), None, false);
+        }
+    }
+
+    fn draw_color_swatch(&self, item: &DRAWITEMSTRUCT) {
+        let (rgb, _, _) = settings_ui::color_effective(
+            &self.items.borrow(),
+            self.color_mode.get(),
+            self.color_appearance.get(),
+            self.color_role.get(),
+        );
+        let color = COLORREF(u32::from(rgb.0) | (u32::from(rgb.1) << 8) | (u32::from(rgb.2) << 16));
+        // SAFETY: the DC and rectangle belong to this WM_DRAWITEM message; the brush is deleted here.
+        unsafe {
+            let brush = CreateSolidBrush(color);
+            FillRect(item.hDC, &item.rcItem, brush);
+            let _ = DeleteObject(brush.into());
+        }
+    }
+
     /// A job is done: when it was the last one handed over, the window shows what was read and what the jobs did.
     fn on_done(&self) {
         while let Ok(outcome) = self.done.try_recv() {
@@ -1021,6 +1233,11 @@ impl App {
             self.lang.set(lang);
             let t = settings_ui::texts(lang);
             self.ui.set_texts(&t);
+            self.ui
+                .set_color_presets(&settings_ui::color_preset_choices(
+                    lang,
+                    self.color_mode.get(),
+                ));
             // SAFETY: the title of this window; the string outlives the call.
             let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(t.title)) };
             self.arrange();
@@ -1116,6 +1333,7 @@ impl App {
         self.accounts.set(accounts);
         *self.items.borrow_mut() = items;
         self.enable_all();
+        self.sync_color_controls(&self.items.borrow());
     }
 
     /// The controls that act, as the settings now allow.
