@@ -450,6 +450,7 @@ next call does).
 | Variable | Meaning |
 | --- | --- |
 | `OPREASON_LANG` | `en` or `ja`: language of messages, the window and the log viewer while none was chosen in the window ([Language](#language)). Default: English (`LANG` and the Windows display language do not count) |
+| `OPREASON_SOUND` | Notification sound while `sound` is not set in `settings.json` ([Settings](#settings)): a built-in preset (`crystal-op`, `crystal-ask`, `marimba-op`, `marimba-ask`, `synth-op`, `synth-ask`, `minimal-op`, `minimal-ask`), an absolute `.wav` file path, `off`, or `default` (effective default: `crystal-op`) |
 | `OPREASON_LOCK_WAIT` | seconds to wait for another call's approval (default 90, below the 120-second default timeout of Claude Code's Bash tool) |
 | `OPREASON_OP_EXE` | path of `op.exe` (default: `op.exe` in `PATH`) |
 | `OPREASON_EXE` | WSL: path of `op-reason.exe` (default: `op-reason.exe` in `PATH`); `launcher.ps1` is looked for in its folder |
@@ -840,6 +841,7 @@ buttons. Design: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/sup
 | Setting | Values (default) | Kept in |
 | --- | --- | --- |
 | `lang` | `en`, `ja`, `default` (`default`: `OPREASON_LANG`, else English) | `settings.json` |
+| `sound` | `default`, a built-in preset (`crystal-op`, `crystal-ask`, `marimba-op`, `marimba-ask`, `synth-op`, `synth-ask`, `minimal-op`, `minimal-ask`), an absolute `.wav` path, or `off` (`default`: `OPREASON_SOUND`, else `crystal-op`) | `settings.json`; applies to op and SSH relay windows at once (pass-through toasts stay silent) |
 | `relay.mode` | `per-call`, `show-only` (`per-call`) | `settings.json`, read by the relay when it starts; its options win |
 | `relay.time-limit` | `<n>[s\|m\|h]`, a bare number is minutes, at most `24h` (`60m`) | `settings.json` |
 | `relay.answer-wait` | `<n>[s\|m]`, a bare number is seconds, at most `60m` (`60s`) | `settings.json` |
@@ -854,6 +856,7 @@ buttons. Design: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/sup
 ```powershell
 op-reason --settings list                          # every setting: its value now, its default, where it is kept
 op-reason --settings get relay.mode                # per-call
+op-reason --settings set sound marimba-op          # choose one of the 8 built-in sounds (or off, or a .wav path)
 op-reason --settings set relay.autostart on        # make op-reason's task and start the relay
 op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
@@ -919,6 +922,12 @@ op-reason --settings answers forget --all [--json]     # forget every answer
 `op-reason --settings` without more words, and a double click on `op-reason.exe`, open the settings window and return
 at once (there is one window per logon; starting it again brings it to the front). It speaks the language of `lang`
 and changes it at once:
+
+- **Language and notification sound**: choose the language (`lang`) and the notification sound (`sound`) played when an
+  approval window opens (`op` calls, batches, pre-approvals, and SSH relay windows; Windows' own toast notification is
+  silenced so it does not double up). Pick `Default (crystal-op)`, any of the 8 built-in presets, `Custom WAV file…`
+  (**Browse…**), or `Off (silent)`, and preview the selected sound with **Test**. Invalid or missing custom `.wav`
+  files fall back to silence safely (and `op-reason --settings check` reports them).
 
 - **SSH relay**: a line that says whether the relay runs, its process, its mode and who started it. **Start**, **Stop**
   and **Restart** are greyed when op-reason may not act, for example on a relay that another task started. The check
