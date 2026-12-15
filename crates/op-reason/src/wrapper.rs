@@ -882,13 +882,17 @@ pub(crate) fn missing_line(lang: Lang, missing: &Missing) -> String {
     }
 }
 
-/// The payload and `WSLENV` for a runner: `OPREASON_PAYLOAD`, plus `OPREASON_SOUND` when set, plus the token
-/// variables with `/w` in service mode; desktop and help remove the token variables from the environment.
+/// The payload and `WSLENV` for a runner: `OPREASON_PAYLOAD`, plus `OPREASON_SOUND` and `OPREASON_TEST_WINDOW` when
+/// set, plus the token variables with `/w` in service mode; desktop and help remove the token variables from the
+/// environment.
 fn runner_env(cmd: &mut std::process::Command, payload_json: &str, kind: Kind) {
     cmd.env(contract::ENV_PAYLOAD, payload_json);
     let mut vars = vec![contract::ENV_PAYLOAD];
     if std::env::var_os(op_reason_core::sound::ENV_SOUND).is_some() {
         vars.push(op_reason_core::sound::ENV_SOUND);
+    }
+    if std::env::var_os(op_reason_core::colors::ENV_TEST_WINDOW).is_some() {
+        vars.push(op_reason_core::colors::ENV_TEST_WINDOW);
     }
     match kind {
         Kind::ServiceAccount => {

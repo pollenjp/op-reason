@@ -2,11 +2,13 @@
 //! and the relay's words, over a [`System`] that reads and changes what lives outside `settings.json`. Everything that
 //! decides what to stop, start, write or refuse is here, so that it is tested with a fake system.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::io;
 
 use serde_json::Value;
 
+use crate::colors::{Appearance, ColorMode};
 use crate::settings::catalog::{self, Name, Want};
 use crate::settings::cli::RelayAct;
 use crate::settings::file::{self, Values};
@@ -378,7 +380,10 @@ impl<'a> Now<'a> {
         self.values
             .ignored
             .iter()
-            .find(|(k, _)| k == path)
+            .find(|(k, _)| {
+                k == path
+                    || (path.starts_with(k.as_str()) && path.as_bytes().get(k.len()) == Some(&b'.'))
+            })
             .map(|(_, v)| v.clone())
     }
 
@@ -401,7 +406,7 @@ impl<'a> Now<'a> {
             let (path, value, relay_value) = self.file_value(name);
             item.value = Some(value.clone());
             item.state = if let Some(raw) = self
-                .ignored(path)
+                .ignored(&path)
                 .or_else(|| self.ignored(file::WHOLE_FILE))
             {
                 State::Ignored(raw)
@@ -505,26 +510,49 @@ impl<'a> Now<'a> {
 
     /// A file setting: its path in `settings.json`, its value (the default when not set), and the running relay's
     /// value when the relay tells it.
-    fn file_value(&self, name: &Name) -> (&'static str, String, Option<String>) {
+    fn file_value(&self, name: &Name) -> (Cow<'static, str>, String, Option<String>) {
         let v = &self.values;
         if *name == Name::Lang {
             return (
-                "lang",
+                Cow::Borrowed("lang"),
                 v.lang.map_or("default", |l| l.code()).to_owned(),
                 None,
             );
         }
         if *name == Name::Sound {
             return (
-                "sound",
+                Cow::Borrowed("sound"),
                 v.sound.as_ref().map_or("default", Sound::as_str).to_owned(),
+                None,
+            );
+        }
+        if let Name::ColorPreset(mode) = name {
+            return (
+                Cow::Owned(format!("colors.{}.preset", mode.as_str())),
+                v.colors.mode(*mode).stored_preset().as_str().to_owned(),
+                None,
+            );
+        }
+        if let Name::ColorRole(mode, app, role) = name {
+            return (
+                Cow::Owned(format!(
+                    "colors.{}.{}.{}",
+                    mode.as_str(),
+                    app.as_str(),
+                    role.as_str()
+                )),
+                v.colors
+                    .mode(*mode)
+                    .overrides(*app)
+                    .get(*role)
+                    .map_or_else(|| "default".to_owned(), |c| c.to_hex()),
                 None,
             );
         }
         if *name == Name::RelayTrayIcon {
             // The relay applies it at once: no value of the running relay to compare
             return (
-                "relay.trayIcon",
+                Cow::Borrowed("relay.trayIcon"),
                 on_off(v.tray_icon.unwrap_or(true)).to_owned(),
                 None,
             );
@@ -532,17 +560,17 @@ impl<'a> Now<'a> {
         let info = self.relay_info();
         match name {
             Name::RelayMode => (
-                "relay.mode",
+                Cow::Borrowed("relay.mode"),
                 v.mode.unwrap_or_default().as_str().to_owned(),
                 info.map(|i| i.mode.clone()),
             ),
             Name::RelayTimeLimit => (
-                "relay.timeLimit",
+                Cow::Borrowed("relay.timeLimit"),
                 values::minutes_text(v.time_limit.unwrap_or(values::DEFAULT_TIME_LIMIT)),
                 info.map(|i| values::minutes_text(i.time_limit)),
             ),
             _ => (
-                "relay.answerWait",
+                Cow::Borrowed("relay.answerWait"),
                 values::seconds_text(v.answer_wait.unwrap_or(values::DEFAULT_ANSWER_WAIT)),
                 info.map(|i| values::seconds_text(i.answer_wait)),
             ),
@@ -596,6 +624,13 @@ pub fn list(ctx: &Ctx) -> Vec<Item> {
     let now = Now::read(ctx);
     let distros = ctx.sys.distributions().unwrap_or_default();
     let mut names = catalog::fixed();
+    for mode in ColorMode::ALL {
+        for app in Appearance::ALL {
+            for (role, _) in now.values.colors.mode(mode).overrides(app).iter() {
+                names.push(Name::ColorRole(mode, app, role));
+            }
+        }
+    }
     names.extend(distros.iter().map(|d| Name::SkillWsl(d.name.clone())));
     names.extend(
         now.values
@@ -655,6 +690,13 @@ fn same(now: &Now, name: &Name, want: &Want, item: &Item) -> bool {
                     (Some(a), Some(b)) => a.same(b),
                     _ => false,
                 }
+        }
+        (Name::ColorPreset(mode), Want::ColorPreset(p)) => {
+            !matches!(item.state, State::Ignored(_)) && now.values.colors.mode(*mode).preset == *p
+        }
+        (Name::ColorRole(mode, app, role), Want::ColorHex(c)) => {
+            !matches!(item.state, State::Ignored(_))
+                && now.values.colors.mode(*mode).overrides(*app).get(*role) == *c
         }
         (Name::RelayMode | Name::RelayTimeLimit | Name::RelayAnswerWait, w) => {
             let wanted = match w {
@@ -810,14 +852,18 @@ fn on_of(wants: &[(Name, Want)], name: &Name) -> Option<bool> {
 
 /// Writes the file settings in one write; returns the changes and whether a relay value changed in the file.
 fn set_file(ctx: &Ctx, wants: &[&(Name, Want)]) -> (Vec<Change>, bool) {
-    let paths = |name: &Name| -> &'static [&'static str] {
+    let paths = |name: &Name| -> Vec<&'static str> {
         match name {
-            Name::Lang => &["lang"],
-            Name::Sound => &["sound"],
-            Name::RelayMode => &["relay", "mode"],
-            Name::RelayTimeLimit => &["relay", "timeLimit"],
-            Name::RelayTrayIcon => &["relay", "trayIcon"],
-            _ => &["relay", "answerWait"],
+            Name::Lang => vec!["lang"],
+            Name::Sound => vec!["sound"],
+            Name::ColorPreset(mode) => vec!["colors", mode.as_str(), "preset"],
+            Name::ColorRole(mode, app, role) => {
+                vec!["colors", mode.as_str(), app.as_str(), role.as_str()]
+            }
+            Name::RelayMode => vec!["relay", "mode"],
+            Name::RelayTimeLimit => vec!["relay", "timeLimit"],
+            Name::RelayTrayIcon => vec!["relay", "trayIcon"],
+            _ => vec!["relay", "answerWait"],
         }
     };
     let mut before_text: Option<String> = None;
@@ -827,14 +873,21 @@ fn set_file(ctx: &Ctx, wants: &[&(Name, Want)]) -> (Vec<Change>, bool) {
         let text = file::edit(current, |m| {
             for (name, want) in wants {
                 let value = match want {
-                    Want::Default | Want::Lang(None) | Want::Sound(None) => None,
+                    Want::Default
+                    | Want::Lang(None)
+                    | Want::Sound(None)
+                    | Want::ColorPreset(None)
+                    | Want::ColorHex(None) => None,
                     Want::Lang(Some(l)) => Some(Value::from(l.code())),
                     Want::Sound(Some(s)) => Some(Value::from(s.as_str())),
+                    Want::ColorPreset(Some(p)) => Some(Value::from(p.as_str())),
+                    Want::ColorHex(Some(c)) => Some(Value::from(c.to_hex())),
                     Want::Mode(mode) => Some(Value::from(mode.as_str())),
                     Want::Secs(s) => Some(Value::from(*s)),
                     Want::On(on) => Some(Value::from(*on)),
                 };
-                file::put(m, paths(name), value);
+                let p = paths(name);
+                file::put(m, &p, value);
             }
         });
         after_text = Some(text.clone());
@@ -851,8 +904,8 @@ fn set_file(ctx: &Ctx, wants: &[&(Name, Want)]) -> (Vec<Change>, bool) {
                 Err(e) => Done::Failed(Why::Failed(e.to_string())),
                 Ok(()) => {
                     let path = paths(name);
-                    if file::field(before_text.as_deref(), path)
-                        == file::field(after_text.as_deref(), path)
+                    if file::field(before_text.as_deref(), &path)
+                        == file::field(after_text.as_deref(), &path)
                     {
                         Done::Same
                     } else {
@@ -872,6 +925,13 @@ fn file_text(name: &Name, v: &Values) -> String {
     match name {
         Name::Lang => v.lang.map_or("default", |l| l.code()).to_owned(),
         Name::Sound => v.sound.as_ref().map_or("default", Sound::as_str).to_owned(),
+        Name::ColorPreset(mode) => v.colors.mode(*mode).stored_preset().as_str().to_owned(),
+        Name::ColorRole(mode, app, role) => v
+            .colors
+            .mode(*mode)
+            .overrides(*app)
+            .get(*role)
+            .map_or_else(|| "default".to_owned(), |c| c.to_hex()),
         Name::RelayMode => v.mode.unwrap_or_default().as_str().to_owned(),
         Name::RelayTimeLimit => {
             values::minutes_text(v.time_limit.unwrap_or(values::DEFAULT_TIME_LIMIT))
@@ -1918,6 +1978,8 @@ mod tests {
             [
                 "lang",
                 "sound",
+                "colors.normal.preset",
+                "colors.test.preset",
                 "relay.mode",
                 "relay.time-limit",
                 "relay.answer-wait",

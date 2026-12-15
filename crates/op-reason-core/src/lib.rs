@@ -20,6 +20,7 @@
 pub mod args;
 pub mod base64;
 pub mod batch;
+pub mod colors;
 pub mod contract;
 pub mod hold;
 pub mod hook;

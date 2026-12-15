@@ -1,6 +1,7 @@
 //! The list of settings (design `2026-11-23-settings-design.md` §4): their names, which are kept in `settings.json`,
 //! the values each takes and its default.
 
+use crate::colors::{Appearance, ColorMode, ColorPreset, ColorRole, HexColor};
 use crate::lang::Lang;
 use crate::settings::values::{self, RelayMode};
 use crate::sound::Sound;
@@ -12,6 +13,10 @@ pub enum Name {
     Lang,
     /// `sound` (file): notification sound preset, `off`, custom `.wav` path, or `default`.
     Sound,
+    /// `colors.<normal|test>.preset` (file): window color preset or `default`.
+    ColorPreset(ColorMode),
+    /// `colors.<normal|test>.<dark|light>.<role>` (file): `#rrggbb` override or `default`.
+    ColorRole(ColorMode, Appearance, ColorRole),
     /// `relay.mode` (file).
     RelayMode,
     /// `relay.time-limit` (file).
@@ -39,6 +44,8 @@ pub fn fixed() -> Vec<Name> {
     vec![
         Name::Lang,
         Name::Sound,
+        Name::ColorPreset(ColorMode::Normal),
+        Name::ColorPreset(ColorMode::Test),
         Name::RelayMode,
         Name::RelayTimeLimit,
         Name::RelayAnswerWait,
@@ -50,6 +57,7 @@ pub fn fixed() -> Vec<Name> {
     ]
 }
 
+const COLORS_PREFIX: &str = "colors.";
 const WSL_PREFIX: &str = "skill.wsl.";
 const FOLDER_PREFIX: &str = "skill.folder.";
 
@@ -68,7 +76,26 @@ impl Name {
             "start-menu" => Name::StartMenu,
             "skill.windows" => Name::SkillWindows,
             _ => {
-                if let Some(distro) = text.strip_prefix(WSL_PREFIX) {
+                if let Some(rest) = text.strip_prefix(COLORS_PREFIX) {
+                    let parts: Vec<&str> = rest.split('.').collect();
+                    match parts.as_slice() {
+                        [mode, "preset"] => {
+                            let mode = ColorMode::parse(mode)
+                                .ok_or_else(|| Usage::UnknownName(text.to_owned()))?;
+                            Name::ColorPreset(mode)
+                        }
+                        [mode, app, role] => {
+                            let mode = ColorMode::parse(mode)
+                                .ok_or_else(|| Usage::UnknownName(text.to_owned()))?;
+                            let app = Appearance::parse(app)
+                                .ok_or_else(|| Usage::UnknownName(text.to_owned()))?;
+                            let role = ColorRole::parse(role)
+                                .ok_or_else(|| Usage::UnknownName(text.to_owned()))?;
+                            Name::ColorRole(mode, app, role)
+                        }
+                        _ => return Err(Usage::UnknownName(text.to_owned())),
+                    }
+                } else if let Some(distro) = text.strip_prefix(WSL_PREFIX) {
                     if !distro_name(distro) {
                         return Err(Usage::BadDistro(distro.to_owned()));
                     }
@@ -94,6 +121,15 @@ impl Name {
         match self {
             Name::Lang => "lang".into(),
             Name::Sound => "sound".into(),
+            Name::ColorPreset(mode) => format!("colors.{}.preset", mode.as_str()),
+            Name::ColorRole(mode, app, role) => {
+                format!(
+                    "colors.{}.{}.{}",
+                    mode.as_str(),
+                    app.as_str(),
+                    role.as_str()
+                )
+            }
             Name::RelayMode => "relay.mode".into(),
             Name::RelayTimeLimit => "relay.time-limit".into(),
             Name::RelayAnswerWait => "relay.answer-wait".into(),
@@ -113,6 +149,8 @@ impl Name {
             self,
             Name::Lang
                 | Name::Sound
+                | Name::ColorPreset(_)
+                | Name::ColorRole(_, _, _)
                 | Name::RelayMode
                 | Name::RelayTimeLimit
                 | Name::RelayAnswerWait
@@ -123,7 +161,9 @@ impl Name {
     /// The default as `get` prints it; `relay.running` has none (it is a state).
     pub fn default_text(&self) -> Option<&'static str> {
         match self {
-            Name::Lang | Name::Sound => Some("default"),
+            Name::Lang | Name::Sound | Name::ColorPreset(_) | Name::ColorRole(_, _, _) => {
+                Some("default")
+            }
             Name::RelayMode => Some(RelayMode::default().as_str()),
             Name::RelayTimeLimit => Some("60m"),
             Name::RelayAnswerWait => Some("60s"),
@@ -178,6 +218,10 @@ pub enum Want {
     Lang(Option<Lang>),
     /// `sound`: a preset, `off`, a `.wav` path, or `default` (`None`: not chosen, `OPREASON_SOUND` then `crystal-op`).
     Sound(Option<Sound>),
+    /// `colors.<mode>.preset`: a concrete preset, or `None` for `default`.
+    ColorPreset(Option<ColorPreset>),
+    /// `colors.<mode>.<appearance>.<role>`: a `#rrggbb` override, or `None` for `default`.
+    ColorHex(Option<HexColor>),
     /// `relay.mode`.
     Mode(RelayMode),
     /// `relay.time-limit`, `relay.answer-wait`: seconds.
@@ -233,6 +277,17 @@ pub fn want(name: &Name, text: &str) -> Result<Want, Usage> {
                 .map(|s| Want::Sound(Some(s)))
                 .ok_or_else(bad),
         },
+        Name::ColorPreset(_) => match ColorPreset::parse(text) {
+            Some(ColorPreset::Default) => Ok(Want::ColorPreset(None)),
+            Some(preset) => Ok(Want::ColorPreset(Some(preset))),
+            None => Err(bad()),
+        },
+        Name::ColorRole(_, _, _) => match text {
+            "default" => Ok(Want::ColorHex(None)),
+            _ => HexColor::parse(text)
+                .map(|c| Want::ColorHex(Some(c)))
+                .ok_or_else(bad),
+        },
         _ if text == "default" && name.is_file() => Ok(Want::Default),
         Name::RelayMode => RelayMode::parse(text).map(Want::Mode).ok_or_else(bad),
         Name::RelayTimeLimit => values::time_limit(text).map(Want::Secs).ok_or_else(bad),
@@ -248,9 +303,15 @@ pub fn want(name: &Name, text: &str) -> Result<Want, Usage> {
 /// A value as the command line writes it.
 pub fn want_text(name: &Name, want: &Want) -> String {
     match want {
-        Want::Default | Want::Lang(None) | Want::Sound(None) => "default".into(),
+        Want::Default
+        | Want::Lang(None)
+        | Want::Sound(None)
+        | Want::ColorPreset(None)
+        | Want::ColorHex(None) => "default".into(),
         Want::Lang(Some(l)) => l.code().into(),
         Want::Sound(Some(s)) => s.as_str().to_owned(),
+        Want::ColorPreset(Some(p)) => p.as_str().into(),
+        Want::ColorHex(Some(c)) => c.to_hex(),
         Want::Mode(m) => m.as_str().into(),
         Want::Secs(s) => match name {
             Name::RelayTimeLimit => values::minutes_text(*s),
@@ -362,9 +423,11 @@ mod tests {
         assert!(Name::RelayTrayIcon.is_file() && !Name::StartMenu.is_file());
         assert_eq!(Name::RelayTrayIcon.default_text(), Some("on"));
         assert_eq!(Name::StartMenu.default_text(), Some("off"));
-        assert_eq!(fixed().len(), 10);
+        assert_eq!(fixed().len(), 12);
         assert!(
             fixed().contains(&Name::Sound)
+                && fixed().contains(&Name::ColorPreset(ColorMode::Normal))
+                && fixed().contains(&Name::ColorPreset(ColorMode::Test))
                 && fixed().contains(&Name::RelayTrayIcon)
                 && fixed().contains(&Name::StartMenu)
         );

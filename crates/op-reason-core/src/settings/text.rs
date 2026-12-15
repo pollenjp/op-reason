@@ -33,6 +33,13 @@ Settings
   sound                     default | <preset> | <path.wav> | off
                             presets: crystal-op (default), crystal-ask, marimba-op,
                             marimba-ask, synth-op, synth-ask, minimal-op, minimal-ask
+  colors.<normal|test>.preset
+                            default | blue | amber | teal | purple | slate | test
+                            (default: blue for normal, test for test)
+  colors.<normal|test>.<dark|light>.<role>
+                            #RRGGBB | default
+                            roles: background, header_bg, surface, border, accent,
+                            text, secondary, code_bg, band_bg, caution, critical
   relay.mode                per-call | show-only | default
   relay.time-limit          <n>[s|m|h] | default (60m)
   relay.answer-wait         <n>[s|m] | default (60s)
@@ -71,6 +78,13 @@ Every change is recorded in the log (op-reason --log).
   sound                     default | <プリセット> | <path.wav> | off
                             プリセット: crystal-op (既定), crystal-ask, marimba-op,
                             marimba-ask, synth-op, synth-ask, minimal-op, minimal-ask
+  colors.<normal|test>.preset
+                            default | blue | amber | teal | purple | slate | test
+                            (既定: 通常は blue、テスト時は test)
+  colors.<normal|test>.<dark|light>.<role>
+                            #RRGGBB | default
+                            ロール: background, header_bg, surface, border, accent,
+                            text, secondary, code_bg, band_bg, caution, critical
   relay.mode                per-call | show-only | default
   relay.time-limit          <n>[s|m|h] | default (60m)
   relay.answer-wait         <n>[s|m] | default (60s)
