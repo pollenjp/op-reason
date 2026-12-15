@@ -15,6 +15,7 @@ use crate::settings::skill::{self, SkillAct, SkillNow, SkillState};
 use crate::settings::task::{self, TaskNow, TaskWant};
 use crate::settings::values;
 use crate::settings::wsl::Distro;
+use crate::sound::{Sound, WavFileState};
 
 /// A place for the skill.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +136,10 @@ pub trait System {
     fn relay_ctl(&self, pipe: &str, line: &str) -> Result<String, crate::ssh::ctl::CtlError>;
     /// Who runs the settings, for the relay's records: `claude` or `human`.
     fn caller(&self) -> String;
+    /// Checks whether a custom `.wav` sound file exists and has a valid RIFF/WAVE header.
+    fn sound_file(&self, path: &str) -> WavFileState {
+        crate::sound::check_wav_file(std::path::Path::new(path))
+    }
 }
 
 /// What a command works with.
@@ -199,6 +204,8 @@ pub enum State {
     Shortcut(ShortcutState),
     /// A WSL distribution that does not run: not looked at.
     NotRunning,
+    /// A custom notification sound `.wav` file is missing, invalid, or unreadable.
+    SoundFile(WavFileState),
     /// The value could not be read.
     Unreadable(String),
 }
@@ -406,6 +413,13 @@ impl<'a> Now<'a> {
                     relay: relay_value,
                     pid,
                 }
+            } else if *name == Name::Sound
+                && let Some(Sound::File(path)) = &self.values.sound
+            {
+                match sys.sound_file(path) {
+                    WavFileState::Ok => State::Ok,
+                    other => State::SoundFile(other),
+                }
             } else {
                 State::Ok
             };
@@ -497,6 +511,13 @@ impl<'a> Now<'a> {
             return (
                 "lang",
                 v.lang.map_or("default", |l| l.code()).to_owned(),
+                None,
+            );
+        }
+        if *name == Name::Sound {
+            return (
+                "sound",
+                v.sound.as_ref().map_or("default", Sound::as_str).to_owned(),
                 None,
             );
         }
@@ -627,6 +648,14 @@ fn same(now: &Now, name: &Name, want: &Want, item: &Item) -> bool {
     match (name, want) {
         (_, _) if matches!(item.state, State::Unreadable(_)) => false,
         (Name::Lang, Want::Lang(l)) => now.values.lang == *l,
+        (Name::Sound, Want::Sound(s)) => {
+            !matches!(item.state, State::SoundFile(_))
+                && match (&now.values.sound, s) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => a.same(b),
+                    _ => false,
+                }
+        }
         (Name::RelayMode | Name::RelayTimeLimit | Name::RelayAnswerWait, w) => {
             let wanted = match w {
                 Want::Default => name.default_text().map(str::to_owned),
@@ -784,6 +813,7 @@ fn set_file(ctx: &Ctx, wants: &[&(Name, Want)]) -> (Vec<Change>, bool) {
     let paths = |name: &Name| -> &'static [&'static str] {
         match name {
             Name::Lang => &["lang"],
+            Name::Sound => &["sound"],
             Name::RelayMode => &["relay", "mode"],
             Name::RelayTimeLimit => &["relay", "timeLimit"],
             Name::RelayTrayIcon => &["relay", "trayIcon"],
@@ -797,8 +827,9 @@ fn set_file(ctx: &Ctx, wants: &[&(Name, Want)]) -> (Vec<Change>, bool) {
         let text = file::edit(current, |m| {
             for (name, want) in wants {
                 let value = match want {
-                    Want::Default | Want::Lang(None) => None,
+                    Want::Default | Want::Lang(None) | Want::Sound(None) => None,
                     Want::Lang(Some(l)) => Some(Value::from(l.code())),
+                    Want::Sound(Some(s)) => Some(Value::from(s.as_str())),
                     Want::Mode(mode) => Some(Value::from(mode.as_str())),
                     Want::Secs(s) => Some(Value::from(*s)),
                     Want::On(on) => Some(Value::from(*on)),
@@ -840,6 +871,7 @@ fn set_file(ctx: &Ctx, wants: &[&(Name, Want)]) -> (Vec<Change>, bool) {
 fn file_text(name: &Name, v: &Values) -> String {
     match name {
         Name::Lang => v.lang.map_or("default", |l| l.code()).to_owned(),
+        Name::Sound => v.sound.as_ref().map_or("default", Sound::as_str).to_owned(),
         Name::RelayMode => v.mode.unwrap_or_default().as_str().to_owned(),
         Name::RelayTimeLimit => {
             values::minutes_text(v.time_limit.unwrap_or(values::DEFAULT_TIME_LIMIT))
@@ -1885,6 +1917,7 @@ mod tests {
             names,
             [
                 "lang",
+                "sound",
                 "relay.mode",
                 "relay.time-limit",
                 "relay.answer-wait",
@@ -2066,5 +2099,83 @@ mod tests {
         let names: Vec<&str> = records[0].iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["relay.mode", "relay.running"]);
         assert_eq!(records[0][1].done, Done::Failed(Why::NoTask));
+    }
+
+    #[test]
+    fn sound_setting_round_trips_and_checks_custom_wav_files() {
+        use crate::sound::{Preset, Sound, WavFileState};
+        let f = Fake::new();
+        assert_eq!(
+            get(&f.ctx(), &Name::Sound).value.as_deref(),
+            Some("default")
+        );
+        let c = set(
+            &f,
+            &[(
+                Name::Sound,
+                Want::Sound(Some(Sound::Preset(Preset::MarimbaOp))),
+            )],
+        );
+        assert_eq!(c[0].done, Done::Done);
+        assert_eq!(
+            get(&f.ctx(), &Name::Sound).value.as_deref(),
+            Some("marimba-op")
+        );
+        assert!(
+            check(
+                &f.ctx(),
+                &[(
+                    Name::Sound,
+                    Want::Sound(Some(Sound::Preset(Preset::MarimbaOp)))
+                )]
+            )[0]
+            .same
+        );
+        // Custom wav file: missing makes check report different
+        let path = r"C:\sounds\custom.wav";
+        f.sound_files
+            .borrow_mut()
+            .insert(path.into(), WavFileState::Missing);
+        let c = set(
+            &f,
+            &[(Name::Sound, Want::Sound(Some(Sound::File(path.into()))))],
+        );
+        assert_eq!(c[0].done, Done::Done);
+        let checked = check(
+            &f.ctx(),
+            &[(Name::Sound, Want::Sound(Some(Sound::File(path.into()))))],
+        );
+        assert!(!checked[0].same);
+        assert_eq!(
+            checked[0].item.state,
+            State::SoundFile(WavFileState::Missing)
+        );
+        // Valid wav file: case-insensitive path match passes check
+        f.sound_files
+            .borrow_mut()
+            .insert(path.into(), WavFileState::Ok);
+        let checked = check(
+            &f.ctx(),
+            &[(
+                Name::Sound,
+                Want::Sound(Some(Sound::File(r"c:\sounds\CUSTOM.WAV".into()))),
+            )],
+        );
+        assert!(checked[0].same);
+        assert_eq!(checked[0].item.state, State::Ok);
+        // default removes sound from settings.json
+        let c = set(&f, &[(Name::Sound, Want::Sound(None))]);
+        assert_eq!(c[0].done, Done::Done);
+        assert_eq!(
+            get(&f.ctx(), &Name::Sound).value.as_deref(),
+            Some("default")
+        );
+        assert!(
+            !f.settings
+                .borrow()
+                .as_deref()
+                .unwrap_or("")
+                .contains("sound")
+        );
     }
 }

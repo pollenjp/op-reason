@@ -162,6 +162,7 @@ impl<'a> Shown<'a> {
             .map_err(|e| e.message())?;
         w.draw_without_gpu();
         w.show();
+        crate::win::sound::play_configured();
         let t0 = Instant::now();
         while !w.painted() && t0.elapsed() < Duration::from_millis(500) {
             window::pump();

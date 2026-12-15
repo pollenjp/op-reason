@@ -453,6 +453,35 @@ public static class LinkClick
   }
 }
 
+Write-Host '== Notification sound (settings.json and OPREASON_SOUND)'
+Reset-Fake
+$env:FAKE_SLEEP_MS = '300'
+[System.IO.File]::WriteAllText($settingsFile, '{"v":1,"sound":"off"}')
+$r = Invoke-Launcher (New-Payload 'desktop' @('whoami') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound off check' 'op whoami')) 'sound-off'
+$st = Get-Status
+Check 'sound=off in settings.json shows the window and a silent toast without error' (
+  $r.rc -eq 0 -and $null -ne $st -and $st.window -eq 'shown' -and $st.toast -eq 'shown') ("rc=$($r.rc) status=" + ($st | ConvertTo-Json -Compress))
+
+Reset-Fake
+$env:FAKE_SLEEP_MS = '300'
+$customWav = Join-Path $work 'custom.wav'
+Copy-Item -LiteralPath (Join-Path $root 'crates\op-reason-win\assets\sounds\crystal-op.wav') -Destination $customWav -Force
+[System.IO.File]::WriteAllText($settingsFile, ('{"v":1,"sound":"' + ($customWav -replace '\\', '\\') + '"}'))
+$r = Invoke-Launcher (New-Payload 'desktop' @('whoami') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound custom wav check' 'op whoami')) 'sound-wav'
+$st = Get-Status
+Check 'custom WAV path in settings.json plays safely with silent toast' (
+  $r.rc -eq 0 -and $null -ne $st -and $st.window -eq 'shown' -and $st.toast -eq 'shown') ("rc=$($r.rc) status=" + ($st | ConvertTo-Json -Compress))
+
+Reset-Fake
+$env:FAKE_SLEEP_MS = '300'
+Remove-Item -Force -ErrorAction SilentlyContinue $settingsFile
+$env:OPREASON_SOUND = Join-Path $work 'missing.wav'
+$r = Invoke-Launcher (New-Payload 'desktop' @('whoami') 'en' 'held' 90 'inherit' (New-Facts 'human' 'sound missing wav check' 'op whoami')) 'sound-missing'
+Remove-Item Env:OPREASON_SOUND -ErrorAction SilentlyContinue
+$st = Get-Status
+Check 'missing WAV path in OPREASON_SOUND falls back safely without error' (
+  $r.rc -eq 0 -and $null -ne $st -and $st.window -eq 'shown' -and $st.toast -eq 'shown') ("rc=$($r.rc) status=" + ($st | ConvertTo-Json -Compress))
+
 Write-Host '== Screenshots'
 $shotCases = @(
   @{ file = '01-window-ja.png'; lang = 'ja'; title = '1Password CLI の承認の依頼'; facts = (New-Facts 'claude' 'staging の VM を作るのに Proxmox の API の token を読む' 'op read op://Private/proxmox/token' ([ordered]@{ workspace = 'w1'; label = 'op-reason の作業'; pane = 'w1:p2' }) @([ordered]@{ kind = 'shared-cleared' })) },

@@ -56,15 +56,26 @@ impl Shown {
     }
 }
 
-/// Shows the notification; with a tag, also in [`GROUP`], and returns what removing it needs.
-fn show(lines: &[String], tag: Option<&str>) -> windows::core::Result<Option<Shown>> {
+/// Builds the toast XML; `silent` adds `<audio silent="true"/>` so Windows does not play its own sound alongside
+/// op-reason's custom notification sound.
+fn build_xml(lines: &[String], silent: bool) -> String {
     let mut xml = String::from(r#"<toast><visual><binding template="ToastGeneric">"#);
     for l in lines {
         xml.push_str("<text>");
         xml.push_str(&escape(l));
         xml.push_str("</text>");
     }
-    xml.push_str("</binding></visual></toast>");
+    xml.push_str("</binding></visual>");
+    if silent {
+        xml.push_str(r#"<audio silent="true"/>"#);
+    }
+    xml.push_str("</toast>");
+    xml
+}
+
+/// Shows the notification; with a tag, also in [`GROUP`], and returns what removing it needs.
+fn show(lines: &[String], tag: Option<&str>, silent: bool) -> windows::core::Result<Option<Shown>> {
+    let xml = build_xml(lines, silent);
     let doc = XmlDocument::new()?;
     doc.LoadXml(&HSTRING::from(xml))?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
@@ -94,10 +105,11 @@ pub struct Pending {
 
 /// Starts showing a notice that stays: a one-time notice of the relay, the shared approval of a WSL call.
 pub fn start(lines: Vec<String>) -> Pending {
-    spawn(lines, None)
+    spawn(lines, None, false)
 }
 
 /// Starts showing the notification of a window, to be removed when the window closes ([`Pending::hide`]).
+/// Silent so Windows' default toast sound does not double up with op-reason's custom notification sound.
 pub fn start_for_window(lines: Vec<String>) -> Pending {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let tag = format!(
@@ -105,17 +117,17 @@ pub fn start_for_window(lines: Vec<String>) -> Pending {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     );
-    spawn(lines, Some(tag))
+    spawn(lines, Some(tag), true)
 }
 
 /// The worker shows the notification and sends the result; a window's worker then waits: told to hide, it removes the
 /// notification (also when the window closed before it was shown); its `Pending` dropped instead, it keeps it.
-fn spawn(lines: Vec<String>, tag: Option<String>) -> Pending {
+fn spawn(lines: Vec<String>, tag: Option<String>, silent: bool) -> Pending {
     let (tx, rx) = mpsc::channel();
     let (hide_tx, hide_rx) = mpsc::channel::<()>();
     let (removed_tx, removed_rx) = mpsc::channel::<()>();
     let tagged = tag.is_some();
-    thread::spawn(move || match show(&lines, tag.as_deref()) {
+    thread::spawn(move || match show(&lines, tag.as_deref(), silent) {
         Ok(shown) => {
             let _ = tx.send("shown".to_owned());
             if let Some(shown) = shown
@@ -159,5 +171,25 @@ impl Pending {
         if let Some(tx) = self.hide.take() {
             self.hidden = tx.send(()).is_ok();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_xml_adds_silent_audio_only_when_requested() {
+        let lines = vec!["Title".to_owned(), "A & <B>".to_owned()];
+        let loud = build_xml(&lines, false);
+        assert_eq!(
+            loud,
+            r#"<toast><visual><binding template="ToastGeneric"><text>Title</text><text>A &amp; &lt;B&gt;</text></binding></visual></toast>"#
+        );
+        let quiet = build_xml(&lines, true);
+        assert_eq!(
+            quiet,
+            r#"<toast><visual><binding template="ToastGeneric"><text>Title</text><text>A &amp; &lt;B&gt;</text></binding></visual><audio silent="true"/></toast>"#
+        );
     }
 }

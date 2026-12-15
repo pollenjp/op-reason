@@ -149,6 +149,75 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn the_sound_setting_is_set_read_checked_and_validated() {
+    let sb = Sandbox::new("sound");
+    let out = sb.settings(&["get", "sound"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "default");
+
+    let out = sb.settings(&["set", "sound", "marimba-op"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let out = sb.settings(&["get", "sound"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "marimba-op");
+    let out = sb.settings(&["check", "sound=marimba-op"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+
+    let out = sb.settings(&["set", "sound", "off"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let out = sb.settings(&["get", "sound"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "off");
+
+    // Valid custom WAV file passes check
+    let valid_wav = sb.root.join("custom.wav");
+    fs::write(
+        &valid_wav,
+        op_reason_win::sounds::bytes(op_reason_core::sound::Preset::CrystalOp),
+    )
+    .unwrap();
+    let valid_str = valid_wav.display().to_string();
+    let out = sb.settings(&["set", "sound", &valid_str]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let pair = format!("sound={valid_str}");
+    let out = sb.settings(&["check", &pair, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["same"], true);
+    assert_eq!(v["settings"][0]["state"], "ok");
+
+    // Invalid (non-WAV) file fails check with sound-file-not-wav
+    let bad_wav = sb.root.join("bad.wav");
+    fs::write(&bad_wav, b"not a wav file").unwrap();
+    let bad_str = bad_wav.display().to_string();
+    let out = sb.settings(&["set", "sound", &bad_str]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let bad_pair = format!("sound={bad_str}");
+    let out = sb.settings(&["check", &bad_pair, "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["same"], false);
+    assert_eq!(v["settings"][0]["state"], "sound-file-not-wav");
+
+    // Missing WAV file fails check with sound-file-missing
+    let missing_wav = sb.root.join("missing.wav");
+    let missing_str = missing_wav.display().to_string();
+    let out = sb.settings(&["set", "sound", &missing_str]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let missing_pair = format!("sound={missing_str}");
+    let out = sb.settings(&["check", &missing_pair, "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["same"], false);
+    assert_eq!(v["settings"][0]["state"], "sound-file-missing");
+
+    // Resetting to default removes "sound" from settings.json
+    let out = sb.settings(&["set", "sound", "default"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let out = sb.settings(&["get", "sound"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "default");
+    assert_eq!(file_value(&sb, &["sound"]), Value::Null);
+}
+
+#[test]
 fn the_skill_is_placed_checked_and_removed_on_windows() {
     let sb = Sandbox::new("skill");
     let out = sb.settings(&["set", "skill.windows", "on"]);
@@ -931,6 +1000,10 @@ fn the_window_changes_the_settings_with_its_controls() {
     }
     for id in [
         ids::LANG,
+        ids::SOUND,
+        ids::SOUND_TEST,
+        ids::SOUND_BROWSE,
+        ids::SOUND_PATH,
         ids::RELAY_LINE,
         ids::START,
         ids::STOP,
@@ -1002,6 +1075,39 @@ fn the_window_changes_the_settings_with_its_controls() {
         "{}",
         title(window)
     );
+    assert!(wait_until(Duration::from_secs(60), || enabled(refresh)));
+    // Choosing synth-op writes sound=synth-op, and choosing off disables the Test button
+    let sound = control(window, ids::SOUND).unwrap();
+    let sound_test = control(window, ids::SOUND_TEST).unwrap();
+    // SAFETY: a message without pointers (index 5 = synth-op).
+    unsafe { SendMessageW(sound, CB_SETCURSEL, Some(WPARAM(5)), None) };
+    notify(window, ids::SOUND, CBN_SELCHANGE);
+    assert!(
+        wait_until(Duration::from_secs(30), || file_value(&sb, &["sound"])
+            == "synth-op"),
+        "{}",
+        file_value(&sb, &[])
+    );
+    assert!(wait_until(Duration::from_secs(60), || enabled(refresh)));
+    assert!(enabled(sound_test));
+    // SAFETY: a message without pointers (index 10 = Off).
+    unsafe {
+        SendMessageW(
+            sound,
+            CB_SETCURSEL,
+            Some(WPARAM(op_reason_win::settings_ui::SOUND_OFF_INDEX)),
+            None,
+        )
+    };
+    notify(window, ids::SOUND, CBN_SELCHANGE);
+    assert!(
+        wait_until(Duration::from_secs(30), || file_value(&sb, &["sound"])
+            == "off"),
+        "{}",
+        file_value(&sb, &[])
+    );
+    assert!(wait_until(Duration::from_secs(60), || enabled(refresh)));
+    assert!(!enabled(sound_test), "Test is disabled when sound is off");
     let log = sb.log();
     assert!(log.contains(r#""from":"window""#), "{log}");
 }

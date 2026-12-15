@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 use op_reason_core::contract;
 use op_reason_core::lang::{self, Lang};
 use op_reason_core::settings::answers::{self, Act};
-use op_reason_core::settings::catalog::{Name, Want};
+use op_reason_core::settings::catalog::{self, Name, Want};
 use op_reason_core::settings::cli::RelayAct;
 use op_reason_core::settings::engine::{self, Change, Ctx, Item, System};
 use op_reason_core::settings::text;
+use op_reason_core::sound::Sound;
 use op_reason_core::ssh::ctl::{CtlError, Entry, Reply, Which};
 use windows::Win32::Foundation::{
     COLORREF, CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED,
@@ -46,8 +47,8 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus};
 use windows::Win32::UI::Shell::{
-    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-    SIGDN_FILESYSPATH,
+    Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+    FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, BN_CLICKED, CB_GETLBTEXT, CB_GETLBTEXTLEN,
@@ -78,7 +79,7 @@ const ONE_WINDOW: &str = r"Local\op-reason-settings-window";
 const STYLE: WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
 const EX_STYLE: WINDOW_EX_STYLE = WS_EX_CONTROLPARENT;
 /// The window's width, in pixels at 96 DPI (its height follows from the layout).
-const WIDTH: i32 = 700;
+const WIDTH: i32 = 720;
 /// The narrowest the window may be made.
 const MIN_WIDTH: i32 = 480;
 /// The worker finished a job.
@@ -579,14 +580,22 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_GETMINMAXINFO => {
-                // at its narrowest the mode and the times take two rows: the smallest height is measured there
+                // Keep the minimum track height within the monitor's work area so the window stays on screen even on
+                // 768 px high displays.
                 let dpi = self.dpi.get();
                 let narrowest = controls::scale(MIN_WIDTH, dpi);
-                let need = self.ui.arrange_need(narrowest, &self.metrics());
+                let need = self
+                    .ui
+                    .arrange_need(controls::scale(WIDTH, dpi), &self.metrics());
                 let (w, h) = self.outer(narrowest, need);
+                let area = work_area();
+                let max_h = (area.bottom - area.top).max(controls::scale(320, dpi));
                 // SAFETY: lparam points at the MINMAXINFO of this message.
                 let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
-                info.ptMinTrackSize = POINT { x: w, y: h };
+                info.ptMinTrackSize = POINT {
+                    x: w,
+                    y: h.min(max_h),
+                };
                 Some(LRESULT(0))
             }
             WM_DPICHANGED => {
@@ -756,6 +765,9 @@ impl App {
                 Name::Lang,
                 settings_ui::lang_want(controls::chosen(self.ui.lang)),
             )])),
+            (ids::SOUND, CBN_SELCHANGE) => self.on_sound_choice(),
+            (ids::SOUND_TEST, BN_CLICKED) => self.test_sound(),
+            (ids::SOUND_BROWSE, BN_CLICKED) => self.browse_sound(),
             (ids::START, BN_CLICKED) => self.run(Job::Relay(RelayAct::Start)),
             (ids::STOP, BN_CLICKED) => self.run(Job::Relay(RelayAct::Stop)),
             (ids::RESTART, BN_CLICKED) => self.run(Job::Relay(RelayAct::Restart)),
@@ -917,6 +929,49 @@ impl App {
         }
     }
 
+    fn on_sound_choice(&self) {
+        let index = controls::chosen(self.ui.sound);
+        match settings_ui::sound_choice_want(index) {
+            Some(want) => self.run(Job::Write(vec![(Name::Sound, want)])),
+            None => self.browse_sound(),
+        }
+    }
+
+    fn browse_sound(&self) {
+        let Some(path) = pick_wav_file(self.hwnd, self.texts().sound_wav_filter) else {
+            // Restore the combo box to the active setting when the user cancels after picking "Custom WAV file…".
+            self.updating.set(true);
+            controls::choose(
+                self.ui.sound,
+                settings_ui::sound_index(&self.items.borrow()),
+            );
+            self.updating.set(false);
+            return;
+        };
+        match catalog::want(&Name::Sound, &path) {
+            Ok(want) => self.run(Job::Write(vec![(Name::Sound, want)])),
+            Err(usage) => {
+                self.updating.set(true);
+                controls::choose(
+                    self.ui.sound,
+                    settings_ui::sound_index(&self.items.borrow()),
+                );
+                self.updating.set(false);
+                controls::set_text(self.ui.status, &text::usage_error(self.lang.get(), &usage));
+            }
+        }
+    }
+
+    fn test_sound(&self) {
+        let sound = settings_ui::sound_effective(&self.items.borrow());
+        if sound == Sound::Off {
+            return;
+        }
+        if !crate::win::sound::play(&sound) {
+            controls::set_text(self.ui.status, self.texts().sound_test_failed);
+        }
+    }
+
     /// A job is done: when it was the last one handed over, the window shows what was read and what the jobs did.
     fn on_done(&self) {
         while let Ok(outcome) = self.done.try_recv() {
@@ -975,6 +1030,11 @@ impl App {
         let before = self.selected();
         self.updating.set(true);
         controls::choose(self.ui.lang, settings_ui::lang_index(&items));
+        controls::choose(self.ui.sound, settings_ui::sound_index(&items));
+        controls::set_text(
+            self.ui.sound_path,
+            &settings_ui::sound_path_text(lang, &items),
+        );
         controls::set_text(self.ui.relay_line, &settings_ui::relay_line(lang, &items));
         controls::set_checked(
             self.ui.autostart,
@@ -1064,6 +1124,10 @@ impl App {
             controls::enable(hwnd, true);
         }
         let (start, stop, restart) = settings_ui::relay_buttons(&self.items.borrow());
+        controls::enable(
+            self.ui.sound_test,
+            settings_ui::sound_can_test(&self.items.borrow()),
+        );
         controls::enable(self.ui.start, start);
         controls::enable(self.ui.stop, stop);
         controls::enable(self.ui.restart, restart);
@@ -1211,6 +1275,33 @@ impl App {
         controls::enable(self.ui.place, place);
         controls::enable(self.ui.remove, remove);
         controls::enable(self.ui.check, check);
+    }
+}
+
+/// The file picker (`IFileOpenDialog` for `.wav` files); the chosen path, or nothing when it was cancelled.
+fn pick_wav_file(owner: HWND, filter_name: &str) -> Option<String> {
+    let name = HSTRING::from(filter_name);
+    let spec = HSTRING::from("*.wav");
+    let filters = [COMDLG_FILTERSPEC {
+        pszName: PCWSTR(name.as_ptr()),
+        pszSpec: PCWSTR(spec.as_ptr()),
+    }];
+    // SAFETY: COM calls on this thread (initialized apartment-threaded by `open`); the filter strings outlive
+    // `SetFileTypes`, and the path the dialog returns is freed here.
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST)
+            .ok()?;
+        dialog.SetFileTypes(&filters).ok()?;
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as *const c_void));
+        text
     }
 }
 

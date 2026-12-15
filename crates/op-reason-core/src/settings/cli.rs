@@ -11,6 +11,7 @@ use crate::settings::catalog::{self, Name, Usage, Want};
 use crate::settings::engine::{self, Change, Ctx, Done, Item, ShortcutState, State};
 use crate::settings::skill::SkillState;
 use crate::settings::text;
+use crate::sound::WavFileState;
 use crate::ssh::ctl::Which;
 
 pub use crate::settings::text::{usage, usage_error};
@@ -118,7 +119,7 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
             no_json()?;
             let wants = match plain.as_slice() {
                 [] => return Err(Usage::NoValue("set".into())),
-                [name, value] if !value.contains('=') => {
+                [name, value] if !name.contains('=') => {
                     let name = Name::parse(name)?;
                     let want = catalog::want(&name, value)?;
                     vec![(name, want)]
@@ -189,13 +190,22 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
     }
 }
 
-/// `<name>=<value>` pairs, each split at its last `=` (folders may hold one, values never do); a name may come once.
+/// `<name>=<value>` pairs: fixed setting names split at the first `=` (so a `sound=<path>` value may hold `=`),
+/// while `skill.folder.<folder>=<value>` splits at its last `=` (folders may hold `=`, its values never do); a name
+/// may come once.
 fn pairs(args: &[&String]) -> Result<Vec<(Name, Want)>, Usage> {
     let mut out: Vec<(Name, Want)> = Vec::new();
     for a in args {
-        let (name, value) = a
-            .rsplit_once('=')
-            .ok_or_else(|| Usage::NoValue((*a).clone()))?;
+        let (name, value) = match a.split_once('=') {
+            Some((left, right))
+                if !left.starts_with("skill.folder.") && Name::parse(left).is_ok() =>
+            {
+                (left, right)
+            }
+            _ => a
+                .rsplit_once('=')
+                .ok_or_else(|| Usage::NoValue((*a).clone()))?,
+        };
         let name = Name::parse(name)?;
         if out.iter().any(|(n, _)| *n == name) {
             return Err(Usage::Twice(name.text()));
@@ -410,6 +420,12 @@ fn item_json(item: &Item, version: &str) -> Value {
             ShortcutState::Foreign(t) => ("foreign", json!({"target": t})),
         },
         State::NotRunning => ("not-running", json!({})),
+        State::SoundFile(ws) => match ws {
+            WavFileState::Ok => ("ok", json!({})),
+            WavFileState::Missing => ("sound-file-missing", json!({})),
+            WavFileState::NotWav => ("sound-file-not-wav", json!({})),
+            WavFileState::Unreadable(e) => ("sound-file-unreadable", json!({"error": e})),
+        },
         State::Unreadable(e) => ("unreadable", json!({"error": e})),
     };
     json!({
@@ -485,6 +501,22 @@ mod tests {
                 Want::On(true)
             )])),
             "a pair splits at its last ="
+        );
+        assert_eq!(
+            p(&["set", "sound", r"D:\a=b\chime.wav"]),
+            Ok(Command::Set(vec![(
+                Name::Sound,
+                Want::Sound(Some(crate::sound::Sound::File(r"D:\a=b\chime.wav".into())))
+            )])),
+            "sound value may hold ="
+        );
+        assert_eq!(
+            p(&["set", r"sound=D:\a=b\chime.wav"]),
+            Ok(Command::Set(vec![(
+                Name::Sound,
+                Want::Sound(Some(crate::sound::Sound::File(r"D:\a=b\chime.wav".into())))
+            )])),
+            "sound= pair splits at its first ="
         );
         assert_eq!(p(&["set"]), Err(Usage::NoValue("set".into())));
         assert_eq!(

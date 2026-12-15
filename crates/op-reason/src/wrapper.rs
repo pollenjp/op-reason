@@ -882,40 +882,38 @@ pub(crate) fn missing_line(lang: Lang, missing: &Missing) -> String {
     }
 }
 
-/// The payload and `WSLENV` for a runner: `OPREASON_PAYLOAD`, plus the token variables with `/w` in service mode;
-/// desktop and help remove the token variables from the environment.
+/// The payload and `WSLENV` for a runner: `OPREASON_PAYLOAD`, plus `OPREASON_SOUND` when set, plus the token
+/// variables with `/w` in service mode; desktop and help remove the token variables from the environment.
 fn runner_env(cmd: &mut std::process::Command, payload_json: &str, kind: Kind) {
     cmd.env(contract::ENV_PAYLOAD, payload_json);
-    let base = contract::ENV_PAYLOAD;
+    let mut vars = vec![contract::ENV_PAYLOAD];
+    if std::env::var_os(op_reason_core::sound::ENV_SOUND).is_some() {
+        vars.push(op_reason_core::sound::ENV_SOUND);
+    }
     match kind {
         Kind::ServiceAccount => {
-            cmd.env("OP_BIOMETRIC_UNLOCK_ENABLED", "false").env(
-                "WSLENV",
-                launch::wslenv_plus(&[
-                    base,
-                    "OP_SERVICE_ACCOUNT_TOKEN/w",
-                    "OP_BIOMETRIC_UNLOCK_ENABLED/w",
-                ]),
-            );
+            vars.extend([
+                "OP_SERVICE_ACCOUNT_TOKEN/w",
+                "OP_BIOMETRIC_UNLOCK_ENABLED/w",
+            ]);
+            cmd.env("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
+                .env("WSLENV", launch::wslenv_plus(&vars));
         }
         Kind::Connect => {
+            vars.extend([
+                "OP_CONNECT_HOST/w",
+                "OP_CONNECT_TOKEN/w",
+                "OP_BIOMETRIC_UNLOCK_ENABLED/w",
+            ]);
             cmd.env_remove("OP_SERVICE_ACCOUNT_TOKEN")
                 .env("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
-                .env(
-                    "WSLENV",
-                    launch::wslenv_plus(&[
-                        base,
-                        "OP_CONNECT_HOST/w",
-                        "OP_CONNECT_TOKEN/w",
-                        "OP_BIOMETRIC_UNLOCK_ENABLED/w",
-                    ]),
-                );
+                .env("WSLENV", launch::wslenv_plus(&vars));
         }
         Kind::Desktop | Kind::Help => {
             cmd.env_remove("OP_SERVICE_ACCOUNT_TOKEN")
                 .env_remove("OP_CONNECT_HOST")
                 .env_remove("OP_CONNECT_TOKEN")
-                .env("WSLENV", launch::wslenv_plus(&[base]));
+                .env("WSLENV", launch::wslenv_plus(&vars));
         }
     }
 }

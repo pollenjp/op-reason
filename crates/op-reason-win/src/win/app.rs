@@ -813,6 +813,7 @@ pub(super) fn show_window(
     match window::Window::create(t, lang, others, Box::new(remember)) {
         Ok(w) => {
             w.show();
+            super::sound::play_configured();
             // The first frame is drawn while the queue is served; `shown` means it was presented.
             let t0 = Instant::now();
             loop {
