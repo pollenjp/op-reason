@@ -680,6 +680,14 @@ shell command, and it gives each call a reason
   with a reason (what for, and where to) and points to `op-reason --skill`. Quoted text, here-documents, comments and
   arguments (`grep ssh ~/.ssh/config`) do not count. What the hook cannot see, such as ssh inside a script, gets the
   description.
+- **git that stays off SSH runs without one.** For a git command, the hook asks git itself for the configuration (the
+  remotes of the repository in the call's `cwd`, after `-C` and earlier `cd`s, and `url.<base>.insteadOf` and
+  `pushInsteadOf`, from the configuration files, `-c` and the `GIT_CONFIG_*` variables). When every URL the command
+  may reach, once rewritten, uses no SSH (`https://` and the like), the command runs without a reason (it still gets
+  the description). A command that names no remote counts every remote, and a repository with submodules their URLs
+  too. When the hook cannot tell (outside a repository, a remote in a variable, behind `sudo` and other wrappers,
+  inside `bash -c`, a command that changes the configuration, `GIT_CONFIG_*` or `HOME`), it asks for a reason as
+  before.
 - **Commands for another machine.** A tool that runs a command on another machine, such as hc's
   `hc exec --on <machine> -- <command>`, starts it there as a child of its own service: a variable set here does not
   travel with it. List such tools in `hook.json` (below), and the hook adds the reason and its source to their command

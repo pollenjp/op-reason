@@ -651,6 +651,12 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   止め、理由 (何のために・どこへ) を付けて打ち直すようエージェントに返し、`op-reason --skill` を案内します。引用符の中・
   here document・コメント・引数 (`grep ssh ~/.ssh/config`) の `ssh` では止めません。hook から見えないもの (script の中の ssh
   など) には説明が付きます。
+- **SSH に出ない git は止めない。** git のコマンドは、hook が git 自身で設定 (呼び出しの `cwd`・`-C`・前の `cd` の先の
+  repository の remote と、`url.<base>.insteadOf`・`pushInsteadOf`。設定ファイル・`-c`・環境変数 `GIT_CONFIG_*` を含む) を
+  読み、書き換えた後の URL がどれも SSH でない (`https://` など) と分かったときは理由なしで通します (説明は付きます)。
+  remote を指さないコマンドは全部の remote を、submodule のある repository は submodule の URL も見ます。読めない・分からない
+  とき (repository の外・変数の remote・`sudo` などの包みの奥・`bash -c` の中・コマンドが設定や `GIT_CONFIG_*`・`HOME` を
+  変える) は、今までどおり理由を求めます。
 - **別のマシンへのコマンド。** 別のマシンでコマンドを打つ道具 (hc の `hc exec --on <マシン> -- <コマンド>` など) は、
   向こうでその道具のサービスの子としてコマンドを起こすので、こちらで置いた環境変数は届きません。その道具を `hook.json`
   (下) に書くと、hook がその道具の受け取り方で、理由と出どころをコマンドラインに足します。理由はパーセント符号化

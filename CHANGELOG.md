@@ -12,6 +12,16 @@
   existence and RIFF/WAVE headers, and missing or malformed custom files fall back to silence safely. The PowerShell
   fallback (`launcher/launcher.ps1`) honors `off` and custom `.wav` paths with a silent toast and falls back to the
   standard toast sound for built-in presets.
+- **The coding agents' hook lets git over HTTPS run without a reason.** `op-reason --hook` denied every `git push`,
+  `pull`, `fetch`, `clone`, `ls-remote`, `remote update` and `submodule update` that gave no `OPREASON_SSH_REASON`,
+  also where git reaches its remotes over HTTPS (an `https://` remote, or `url.https://github.com/.insteadOf
+  git@github.com:` in the agent's `GIT_CONFIG_*`), which uses no SSH key and opens no window. Now the hook asks git for
+  the configuration in the call's `cwd` (after `-C` and earlier `cd`s, with the command's `-c`): the remotes (every
+  remote when the command names none), `insteadOf` and `pushInsteadOf`, and the submodules' URLs. When every URL the
+  command may reach uses no SSH, it runs with the description as its reason. When the hook cannot tell (outside a
+  repository, a remote in a variable, behind `sudo` and other wrappers, inside `bash -c`, a command that changes the
+  configuration or mentions `GIT_CONFIG_*` or `HOME`), it denies as before. The denial now says that it is not the
+  user's and that over HTTPS no window opens, so that the agent gives the reason and runs the command again.
 - **An app started from a launcher is the root of its own SSH call.** The relay made the client's parent the root of a
   call that no Claude Code and no interactive shell is above, for a program that starts `ssh.exe` itself. For an app
   that talks to the agent's pipe itself (an Electron app such as Orca, started from the Start menu), that parent was

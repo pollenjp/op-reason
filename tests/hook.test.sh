@@ -6,7 +6,7 @@
 #
 #   bash tests/hook.test.sh [<op-reason binary>]
 #
-# Needs bash, jq and pwsh.
+# Needs bash, jq, pwsh and git.
 #
 # ## What it checks
 #
@@ -19,6 +19,8 @@
 #     input that is not JSON, input over 4 MiB
 #   - A command that visibly runs ssh without a reason is denied, naming what it saw and op-reason --skill; the false
 #     positives of the design (quotes, a here-document, a comment, grep) get the reason instead
+#   - git with the call's cwd: a remote over HTTPS runs without a reason (with the description); a remote over SSH,
+#     insteadOf to SSH, and git inside bash -c are denied
 #   - hook.json (OPREASON_HOOK_CONFIG): hc exec gets --env with the reason (percent-encoded, pct:…) and its source,
 #     which a fake hc receives as one argument each (from bash and from pwsh); a literal reason given in front of hc is
 #     passed on too
@@ -208,6 +210,32 @@ for cmd in "echo 'ssh host'" $'cat <<\'EOF\' >notes.md\nssh host\nEOF' "ls # the
     jqe '.hookSpecificOutput | has("updatedInput") and (has("permissionDecision") | not)' "${work}/out"
 done
 unset detail
+
+echo "== git that stays off SSH (the call's cwd)"
+for kind in https ssh; do
+  mkdir -p "${work}/repos/${kind}"
+  git -C "${work}/repos/${kind}" init -q
+done
+git -C "${work}/repos/https" remote add origin https://example.org/me/r.git
+git -C "${work}/repos/ssh" remote add origin git@example.org:me/r.git
+# answer_in <dir> <command>: a Bash call from <dir>
+answer_in() {
+  call Bash "$2" "Fetch" | jq -c --arg w "$1" '. + {cwd: $w}' >"${work}/in"
+  hook
+}
+for cmd in "git fetch origin" "cd ../https && git push origin HEAD" "git ls-remote https://example.org/other.git"; do
+  answer_in "${work}/repos/https" "${cmd}"
+  check "a remote over HTTPS runs without a reason, with the description: ${cmd}" \
+    jqe '.hookSpecificOutput | (has("permissionDecision") | not) and (.updatedInput.command | startswith("export OPREASON_SSH_REASON="))' \
+    "${work}/out"
+done
+for cmd in "git fetch origin" "git -C ../https fetch && git push" "bash -c 'git fetch'"; do
+  answer_in "${work}/repos/ssh" "${cmd}"
+  check "a remote over SSH, or what the hook cannot tell, is denied: ${cmd}" \
+    jqe '.hookSpecificOutput.permissionDecision == "deny"' "${work}/out"
+done
+answer_in "${work}/repos/https" "git -c url.git@example.org:.insteadOf=https://example.org/ fetch"
+check "insteadOf to SSH is denied" jqe '.hookSpecificOutput.permissionDecision == "deny"' "${work}/out"
 
 echo "== hc exec gets the reason (hook.json)"
 answer Bash "hc exec --on m -- make deploy" "Deploy the site" "${work}/hook.json"

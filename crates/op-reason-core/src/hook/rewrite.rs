@@ -3,7 +3,7 @@
 
 use super::config::{self, Config};
 use super::ps::SINGLE_QUOTES;
-use super::{Dialect, ENV_REASON, ENV_SOURCE, Simple, Word, detect};
+use super::{Dialect, ENV_REASON, ENV_SOURCE, Simple, Word, detect, git};
 use crate::args;
 use crate::ssh::call::{self, REASON_MAX};
 
@@ -19,13 +19,15 @@ pub enum Outcome {
 }
 
 /// The outcome for `command` of a tool of `dialect`, whose call says `description`: a reason taken from it is marked
-/// with `source` (`OPREASON_SSH_REASON_SOURCE`, such as `bash-description`).
+/// with `source` (`OPREASON_SSH_REASON_SOURCE`, such as `bash-description`). `place`: where the command runs, to tell a
+/// git command that stays off SSH (§5.5); without it every counted git command counts.
 pub fn rewrite(
     dialect: Dialect,
     command: &str,
     description: &str,
     source: &str,
     cfg: &Config,
+    place: Option<&git::Place>,
 ) -> Outcome {
     if command.trim().is_empty() {
         return Outcome::Pass;
@@ -35,7 +37,7 @@ pub fn rewrite(
     if cfg.require
         && !given
         && let Some(simples) = &simples
-        && let Some(seen) = detect::find(simples, cfg)
+        && let Some(seen) = find(dialect, command, simples, cfg, place)
     {
         return Outcome::Deny { seen };
     }
@@ -76,6 +78,32 @@ pub fn rewrite(
         out.insert_str(0, &prefix(dialect, &reason, source));
     }
     Outcome::Rewrite(out)
+}
+
+/// The first command of `simples` that visibly runs ssh, leaving out git commands that `place` shows to stay off SSH.
+fn find(
+    dialect: Dialect,
+    command: &str,
+    simples: &[Simple],
+    cfg: &Config,
+    place: Option<&git::Place>,
+) -> Option<String> {
+    let Some(place) = place.filter(|_| !git::mentions_config(command)) else {
+        return detect::find(simples, cfg);
+    };
+    let dirs = git::dirs_before(simples, dialect);
+    detect::find_except(simples, cfg, &mut |n, args| {
+        let Some(Some(dirs)) = dirs.get(n) else {
+            return false;
+        };
+        git::plan(args).is_some_and(|mut plan| {
+            // Git Bash turns `/c/…` into `C:/…` for git.exe; the probe runs git without it
+            for d in &mut plan.dirs {
+                *d = git::windows_path(d, dialect);
+            }
+            git::stays_off_ssh(&plan, dirs, place)
+        })
+    })
 }
 
 /// A text as a reason: normalized as reasons are (control characters to spaces, runs of spaces folded, trimmed) and cut
@@ -305,7 +333,7 @@ mod tests {
 
     /// [`super::rewrite`] for Claude Code's tools: a reason from the description is marked as the tool's source.
     fn rewrite(dialect: Dialect, command: &str, description: &str, cfg: &Config) -> Outcome {
-        super::rewrite(dialect, command, description, dialect.source(), cfg)
+        super::rewrite(dialect, command, description, dialect.source(), cfg, None)
     }
     use crate::hook::config::Forward;
 
@@ -498,7 +526,8 @@ mod tests {
                 "make deploy",
                 "Build \u{202E}it",
                 crate::hook::SOURCE_AGY,
-                &Config::default()
+                &Config::default(),
+                None
             ),
             Outcome::Rewrite(
                 "export OPREASON_SSH_REASON='Build <U+202E>it' OPREASON_SSH_REASON_SOURCE=agy-summary; make deploy"
@@ -681,5 +710,90 @@ mod tests {
             "a OPREASON_SSH_REASON_X OPREASON_SSH_REASON",
             Dialect::Sh
         ));
+    }
+
+    #[test]
+    fn a_git_command_that_stays_off_ssh_needs_no_reason() {
+        use crate::hook::git::tests::{git, isolated, temp_repo};
+        let root = temp_repo("rewrite");
+        let Some(place) = isolated(&root) else {
+            eprintln!("no git: skipped");
+            return;
+        };
+        let https = root.join("https");
+        let ssh = root.join("ssh");
+        for (dir, url) in [
+            (&https, "https://example.org/me/r.git"),
+            (&ssh, "git@example.org:me/r.git"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+            git(&place, dir, &["init", "-q"]);
+            git(&place, dir, &["remote", "add", "origin", url]);
+        }
+        let run = |d: Dialect, c: &str| {
+            super::rewrite(d, c, "Fetch", d.source(), &Config::default(), Some(&place))
+        };
+        let denied = |d: Dialect, c: &str| matches!(run(d, c), Outcome::Deny { .. });
+        for c in [
+            "git -C https fetch",
+            "cd https && git push origin HEAD",
+            "cd https && git pull && git -C ../https ls-remote origin",
+            "git ls-remote https://example.org/other.git",
+            "git clone https://example.org/me/r.git copy",
+        ] {
+            assert!(
+                matches!(run(Dialect::Sh, c), Outcome::Rewrite(_)),
+                "{c}: the description still fills the reason"
+            );
+        }
+        for c in [
+            "git -C ssh fetch",
+            "git -C https fetch && git -C ssh push",
+            "cd ssh && git push",
+            "git fetch",
+            "cd \"$D\" && git -C https fetch",
+            "bash -c 'git -C https fetch'",
+            "sudo git -C https fetch",
+            "env -i git -C https fetch",
+            "GIT_CONFIG_COUNT=0 git -C https fetch",
+            "git -C https remote set-url origin git@example.org:r.git && git -C https push",
+            "git -C https -c url.git@example.org:.insteadOf=https://example.org/ fetch",
+            "git clone git@example.org:me/r.git",
+        ] {
+            assert!(denied(Dialect::Sh, c), "{c}");
+        }
+        assert!(!denied(Dialect::Ps, "Set-Location https; git fetch"));
+        assert!(!denied(Dialect::Ps, "$out = git -C https fetch 2>&1"));
+        assert!(denied(Dialect::Ps, "Set-Location ssh; git fetch"));
+        if cfg!(windows) {
+            // Git Bash's paths: /c/Users/…
+            let p = https.to_string_lossy().replace('\\', "/");
+            let msys = format!("/{}{}", p[..1].to_ascii_lowercase(), &p[2..]);
+            assert!(
+                !denied(Dialect::Sh, &format!("git -C '{msys}' fetch")),
+                "{msys}"
+            );
+            assert!(
+                !denied(Dialect::Sh, &format!("cd '{msys}' && git fetch")),
+                "{msys}"
+            );
+        }
+        assert!(denied(
+            Dialect::Ps,
+            "$env:GIT_CONFIG_COUNT = 0; git -C https fetch"
+        ));
+        // without a place, as before
+        assert!(matches!(
+            super::rewrite(
+                Dialect::Sh,
+                "git -C https fetch",
+                "x",
+                "bash-description",
+                &Config::default(),
+                None
+            ),
+            Outcome::Deny { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
