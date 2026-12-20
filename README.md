@@ -1016,21 +1016,22 @@ of their own and are recorded with `from: tray`.
 ## Development
 
 ```sh
-nix develop path:./nix                       # Rust, pwsh, fish, jq, shellcheck, shfmt, python3
+nix develop path:./nix                       # Rust, pwsh, fish, jq, shellcheck, shfmt
 cargo test --workspace                       # unit tests and the call table
 cargo build && bash tests/run-all.sh         # black-box tests with fake op-reason.exe, powershell.exe and op.exe
-python3 docs/images/make_readme_svgs.py      # the animations of the READMEs (docs/images/*.svg)
+go tool make-readme-svgs                     # the animations of the READMEs (docs/images/*.svg, Go via mise.toml)
 # op-reason.exe is a Cargo workspace of its own: in crates/op-reason-win, `cargo build -p fake-op -p fake-ssh` and then
 # `cargo test --workspace` on Windows (on Linux, the portable parts only)
 # On Windows (Windows PowerShell 5.1): tests\windows\launcher.test.ps1, entry.test.ps1, entry-plan.test.ps1
 ```
 
-- The animations of the READMEs are made by `docs/images/make_readme_svgs.py` (Python, standard library only). To
-  change a text or the layout, change the script, not the SVGs, and run it again in the development shell. Their
-  texts are copies of op-reason's (the window, the refusal, the log table, the relay's window and toasts): `--check`,
-  which CI runs, fails when the SVGs differ from the script's output, or when a copied text or time is no longer in the
-  Rust sources or in the HTML page of the relay's toasts (`docs/html/relay-screens.html`). The 1Password approval
-  prompt in them is a reproduction drawn after the screenshots in 1Password's documentation, not the real screen.
+- The animations of the READMEs are made by `go tool make-readme-svgs` (`cmd/make-readme-svgs`, pure Go, standard
+  library only, versions pinned in `mise.toml`). To change a text or the layout, change the Go tool, not the SVGs,
+  and run `go tool make-readme-svgs` again. Their texts are copies of op-reason's (the window, the refusal, the log
+  table, the relay's window and toasts): `--check`, which CI runs, fails when the SVGs differ from the tool's output,
+  or when a copied text or time is no longer in the Rust sources or in the HTML page of the relay's toasts
+  (`docs/html/relay-screens.html`). The 1Password approval prompt in them is a reproduction drawn after the
+  screenshots in 1Password's documentation, not the real screen.
 - The checks with the real 1Password app are listed in [docs/manual-verification.md](docs/manual-verification.md).
 - The design: [docs/superpowers/specs/2026-11-15-op-reason-design.md](docs/superpowers/specs/2026-11-15-op-reason-design.md);
   `op-reason.exe`: [docs/superpowers/specs/2026-11-15-windows-exe-design.md](docs/superpowers/specs/2026-11-15-windows-exe-design.md);

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="212" viewBox="0 0 880 212" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">op-reason-log</title>
 <desc id="desc">Animation: op-reason-log prints one line per call: the time, the result (approved, refused (no reason), denied), the seconds, the caller (Claude or Human), the reason and the command. The Caller, Reason and Result columns light up in turn.</desc>
 <style>

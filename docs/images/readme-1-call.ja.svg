@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="539" viewBox="0 0 880 539" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">op-reason: 1 回の呼び出し</title>
 <desc id="desc">アニメーション: WSL の端末で Claude Code が op --reason &quot;staging の VM を作るのに Proxmox の API の token を読む&quot; read &quot;op://Private/proxmox/token&quot; を打つ。画面の右上に op-reason のウィンドウが暗い色で開き、一番上に理由を大きな字で、呼び手 (Claude Code と process id)・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に色分けして出し、1Password の画面がふつう出る所を帯で示す。op-reason のウィンドウの左、手前に 1Password の承認の画面 (公開されている画像に合わせて描いた再現。実機の画面そのものではない) が出る: 1Passwordアクセスリクエストの見出し、端末のアイコンと 1Password のアイコンをつなぐチェック、許可 WindowsTerminal CLIにアクセスするには、アカウント Example、キャンセル と 認証。認証 を押すと op が値を出し (図では伏せた)、op-reason が sign out してウィンドウが消え、op-reason-log にその呼び出しが 1 行で出る (許可・Claude・理由・コマンド)。</desc>
 <style>

@@ -17,6 +17,7 @@
 
 The diagrams are PlantUML (`plantuml/`, `architecture/plantuml/`) rendered to SVG in `out/`.
 
-The animations of the READMEs are SVGs in `images/`, made by `images/make_readme_svgs.py`: change the script, not the
-SVGs ([README.md, Development](../README.md#development)). The HTML page `html/relay-screens.html` plays the scene of
-the relay's toasts with the same texts and times; the script's `--check` fails when they are no longer in it.
+The animations of the READMEs are SVGs in `images/`, made by `go tool make-readme-svgs` (`cmd/make-readme-svgs`):
+change the tool, not the SVGs ([README.md, Development](../README.md#development)). The HTML page
+`html/relay-screens.html` plays the scene of the relay's toasts with the same texts and times; the tool's `--check`
+fails when they are no longer in it.

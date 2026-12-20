@@ -44,8 +44,35 @@ jobs:
         run: |
           nix develop path:./nix --command shellcheck -x tests/*.sh
           nix develop path:./nix --command shfmt -d tests/*.sh
-      - name: The README animations match their script (and its copies of the Rust texts)
-        run: nix develop path:./nix --command python3 docs/images/make_readme_svgs.py --check
+
+  readme-svgs:
+    name: README SVGs (Go lint, vulncheck, tests, --check)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          minimum_release_age: 7d
+          install_args: --locked
+      - name: Format (gofmt)
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "${unformatted}" ]; then
+            printf 'Unformatted Go files:\n%s\n' "${unformatted}" >&2
+            exit 1
+          fi
+      - name: Go vet
+        run: go vet ./...
+      - name: golangci-lint (v2)
+        run: golangci-lint run
+      - name: govulncheck
+        run: govulncheck ./...
+      - name: Go unit and parity tests
+        run: go test ./...
+      - name: Windows cross-build (CGO_ENABLED=0)
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+      - name: The README animations match the Go tool (and its copies of the Rust texts)
+        run: go tool make-readme-svgs --check
 
   nix:
     name: Nix package and lock age

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="539" viewBox="0 0 880 539" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">op-reason の SSH の中継: ウィンドウ・トースト・通知</title>
 <desc id="desc">アニメーション。Windows の画面で、ウィンドウを出さずに通った署名は、左上に op-reason のウィンドウと同じ暗い色の小さなカード (トースト) を後ろの字がうっすら透ける濃さ 90% で出す: 通過 · 人、ssh のコマンドと接続先、ターミナルの許可 · 理由なし。4 秒で薄れて消える。ansible の 1 回の実行は同じ呼び出しで 8 回署名し、1 枚のカードが数 (×2 … ×8) と最後のホストを出し、署名のたびに光る。ほかの 3 つの呼び出しはそれぞれ一番上にカードを入れてほかを下へずらし、4 枚目と 5 枚目は一番古いものをすぐ消す。消したカードは、その最後の署名から 4 秒まで 3 枚目の下の +N が数える (+1、+2)。どのカードも最後の署名から 4 秒で薄れて消える。最後に、新しい呼び出しが右上の op-reason のウィンドウで聞く。ウィンドウのプロセスの木は Claude Code から、起点の印の付いた bash.exe (動かすコマンドをその下の箱に出す) を経て ssh.exe (その下にコマンドを出す) まで続き、起点から下を「この呼び出し」の枠が囲む (この呼び出しを許可 が効く範囲)。答えを待つ残り秒が減っていき、右下に Windows の通知が出て、その間に左上には別のトーストが出る。この呼び出しを許可 を押すとウィンドウと通知が一緒に消え、その呼び出しの続きの署名は左上の 1 枚のトースト (×3) に出る。</desc>
 <style>

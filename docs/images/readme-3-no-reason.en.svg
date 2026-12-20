@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="308" viewBox="0 0 880 308" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">op-reason: a call without a reason</title>
 <desc id="desc">Animation: op read &quot;op://Private/proxmox/token&quot; without --reason is refused at once, before any window or approval prompt: op-reason prints its short usage and &quot;op-reason: There is no reason (--reason). People need it too.&quot;, and echo $? shows the exit code 2.</desc>
 <style>

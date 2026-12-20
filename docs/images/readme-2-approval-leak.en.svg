@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="536" viewBox="0 0 880 536" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">One approval and the next calls: op alone and op-reason</title>
 <desc id="desc">Animation of two screens side by side. Left, op alone in one WSL session: the first op call opens the 1Password prompt in the middle of the screen and you approve it once; when a later call runs in the same WSL session, the value comes out with no prompt at all. Right, op-reason: every call opens op-reason's window at the top right with the caller and the reason, along with the prompt, so the next call in the same session is asked again and you see who asks and why.</desc>
 <style>

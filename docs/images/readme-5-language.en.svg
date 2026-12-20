@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="539" viewBox="0 0 880 539" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">op-reason: choosing the language in the window</title>
 <desc id="desc">Animation: op-reason's window opens in English, its default, at the top right of the screen, with the language switch, a pill of English and 日本語, at the right of its last row, and the 1Password approval prompt (a reproduction after 1Password's published screenshots, not the real screen) opens left of the window. A click on 日本語 turns the window Japanese at once: 日本語 is now bold on the lighter half of the pill, and English is the half to click. The prompt keeps the focus, and the choice is kept in %LOCALAPPDATA%\op-reason\settings.json. After the approval, the next call opens its window in Japanese.</desc>
 <style>
