@@ -1,0 +1,12 @@
+# Go tooling (`go tool make-readme-svgs`) and Go static analysis tools.
+# Pin full versions. Update via `mise upgrade --bump <tool>` (7-day release age enforced below).
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+
+[settings]
+lockfile = true
+minimum_release_age = "7d"
+# Rust is managed by rustup / Nix; do not let mise read rust-toolchain.toml
+idiomatic_version_file_enable_tools = []

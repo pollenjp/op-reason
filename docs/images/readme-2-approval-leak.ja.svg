@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="536" viewBox="0 0 880 536" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">1 回の承認と次の呼び出し: op だけと op-reason</title>
 <desc id="desc">アニメーション。2 つの画面を並べる。左は 1 つの WSL セッションで op だけを使うとき: 1 回目の op で画面の真ん中に出る 1Password の承認の画面を許可すると、同じ WSL セッションの次の op では画面なしで値が出る。右は op-reason: 呼ぶたびに承認の画面と一緒に、右上の op-reason のウィンドウが呼び手と理由を出すので、同じセッションの次の op もまた承認を求められ、誰が・なぜが分かる。</desc>
 <style>

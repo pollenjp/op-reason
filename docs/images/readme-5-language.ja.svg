@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="539" viewBox="0 0 880 539" role="img" aria-labelledby="title desc">
-<!-- Made by docs/images/make_readme_svgs.py: change the script, not this file -->
+<!-- Made by go tool make-readme-svgs: change the tool, not this file -->
 <title id="title">op-reason: ウィンドウで表示の言語を選ぶ</title>
 <desc id="desc">アニメーション: 画面の右上に op-reason のウィンドウが既定の英語で開き、最下行の右に言語の切り替え (English と 日本語 を並べた丸いスイッチ) が出る。ウィンドウの左には 1Password の承認の画面 (公開されている画像に合わせて描いた再現。実機の画面そのものではない) が出る。日本語 を押すと、ウィンドウはその場で日本語に変わる (日本語 が明るい側で太字になり、English が押せる側になる)。フォーカスは承認の画面のままで、選んだ言語は %LOCALAPPDATA%\op-reason\settings.json に残る。許可したあとの次の呼び出しは、ウィンドウが日本語で開く。</desc>
 <style>

@@ -968,18 +968,18 @@ op-reason の中継を起こし直し・止め (op-reason のタスクが起こ�
 ## 開発
 
 ```sh
-nix develop path:./nix                       # Rust・pwsh・fish・jq・shellcheck・shfmt・python3
+nix develop path:./nix                       # Rust・pwsh・fish・jq・shellcheck・shfmt
 cargo test --workspace                       # 単体テストと呼び出しの表
 cargo build && bash tests/run-all.sh         # 偽の op-reason.exe・powershell.exe・op.exe での黒箱のテスト
-python3 docs/images/make_readme_svgs.py      # README の動く図 (docs/images/*.svg)
+go tool make-readme-svgs                     # README の動く図 (docs/images/*.svg、Go は mise.toml で版を固定)
 # op-reason.exe は別の Cargo workspace: crates/op-reason-win で、Windows なら `cargo build -p fake-op -p fake-ssh` のあと
 # `cargo test --workspace` (Linux では Windows に依らない部分だけ)
 ```
 
-- README の動く図は `docs/images/make_readme_svgs.py` (標準ライブラリだけの Python) で作ります。文言や配置を
-  直すときは SVG ではなく script を直し、devShell の中で流して作り直してください。図の文は op-reason の文 (ウィンドウ・断り・
-  記録の表・中継のウィンドウとトースト) の写しです。CI が流す `--check` は、SVG が script の出力と違うときと、写した文や時間が
-  Rust のソースか中継のトーストの HTML 版 (`docs/html/relay-screens.html`) から消えたときに落ちます。
+- README の動く図は `go tool make-readme-svgs` (`cmd/make-readme-svgs`、標準ライブラリだけの純 Go) で作ります。文言や配置を
+  直すときは SVG ではなく Go のツールを直し、`go tool make-readme-svgs` を流して作り直してください。図の文は op-reason の文
+  (ウィンドウ・断り・記録の表・中継のウィンドウとトースト) の写しです。CI が流す `--check` は、SVG がツールの出力と違うときと、
+  写した文や時間が Rust のソースか中継のトーストの HTML 版 (`docs/html/relay-screens.html`) から消えたときに落ちます。
   図の中の 1Password の承認の画面は、1Password の文書に載っている画像に合わせて描いた再現で、実機の画面そのものではありません。
 - 本物の 1Password で確かめる手順: [docs/manual-verification.ja.md](docs/manual-verification.ja.md)
 - 設計: [docs/superpowers/specs/2026-11-15-op-reason-design.md](docs/superpowers/specs/2026-11-15-op-reason-design.md) (英語)。
