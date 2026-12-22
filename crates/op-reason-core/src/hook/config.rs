@@ -21,6 +21,8 @@ pub struct Config {
     pub ssh_commands: Vec<String>,
     /// Part 3: the tools that run a command elsewhere.
     pub forward: Vec<Forward>,
+    /// On Windows, deny commands that run the 1Password CLI itself (`op`, `op.exe`) rather than through op-reason.
+    pub deny_op: bool,
 }
 
 impl Default for Config {
@@ -30,6 +32,7 @@ impl Default for Config {
             require: true,
             ssh_commands: Vec::new(),
             forward: Vec::new(),
+            deny_op: true,
         }
     }
 }
@@ -108,6 +111,10 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.require = b,
                 None => problems.push("require is not true or false".to_owned()),
             },
+            "deny-op" => match value.as_bool() {
+                Some(b) => cfg.deny_op = b,
+                None => problems.push("deny-op is not true or false".to_owned()),
+            },
             "ssh-commands" => match strings(value) {
                 Some(list) => cfg.ssh_commands = list.iter().map(|s| program_name(s)).collect(),
                 None => problems.push("ssh-commands is not a list of names".to_owned()),
@@ -179,7 +186,7 @@ mod tests {
     fn defaults_without_a_file() {
         let (cfg, warning) = load(Some(Path::new("/nonexistent/op-reason/hook.json")));
         assert_eq!(cfg, Config::default());
-        assert!(cfg.describe && cfg.require && cfg.forward.is_empty());
+        assert!(cfg.describe && cfg.require && cfg.deny_op && cfg.forward.is_empty());
         assert_eq!(warning, None);
         assert_eq!(load(None), (Config::default(), None));
     }
@@ -187,11 +194,11 @@ mod tests {
     #[test]
     fn reads_every_key() {
         let (cfg, problems) = parse(
-            r#"{"describe": false, "require": true, "ssh-commands": ["deploy-ssh", "C:\\bin\\My-SSH.exe"],
+            r#"{"describe": false, "require": true, "deny-op": false, "ssh-commands": ["deploy-ssh", "C:\\bin\\My-SSH.exe"],
                 "forward": [{"command": ["HC.exe", "exec"], "env": ["--env", "{name}={value}"]}]}"#,
         );
         assert!(problems.is_empty(), "{problems:?}");
-        assert!(!cfg.describe);
+        assert!(!cfg.describe && !cfg.deny_op);
         assert_eq!(cfg.ssh_commands, vec!["deploy-ssh", "my-ssh"]);
         assert_eq!(
             cfg.forward,
@@ -205,14 +212,17 @@ mod tests {
     #[test]
     fn bad_parts_are_skipped_and_named() {
         let (cfg, problems) = parse(
-            r#"{"describe": "yes", "forward": [{"command": [], "env": ["{name}={value}"]},
+            r#"{"describe": "yes", "deny-op": 0, "forward": [{"command": [], "env": ["{name}={value}"]},
                 {"command": ["hc"], "env": ["--env"]}, {"command": ["hc", "run"], "env": ["-e", "{name}={value}"]}],
                 "other": 1}"#,
         );
-        assert!(cfg.describe, "a wrong value keeps the default");
+        assert!(
+            cfg.describe && cfg.deny_op,
+            "a wrong value keeps the default"
+        );
         assert_eq!(cfg.forward.len(), 1);
         assert_eq!(cfg.forward[0].command, vec!["hc", "run"]);
-        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert_eq!(problems.len(), 5, "{problems:?}");
         let (cfg, problems) = parse("not json");
         assert_eq!(cfg, Config::default());
         assert_eq!(problems.len(), 1);

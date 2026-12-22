@@ -39,7 +39,9 @@ calls, [2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-bat
    started from WSL gets a pipe in place of a terminal or `/dev/null`, and `op item create` / `op item edit` read an
    item template from a pipe. For those two, stdin is read first when it is a pipe or a file; with a terminal,
    `/dev/null`, a closed or an empty stdin the payload says `stdin: "null"` (`op.exe` gets `NUL`), and so does
-   `/dev/null` for any call. The runner is then started with `/dev/null`.
+   `/dev/null` for any call. The runner is then started with `/dev/null`. A UTF-8 byte order mark in front of such a
+   template is taken off (`stdin::without_bom`: Windows PowerShell 5.1 pipes one), and a template that was only the
+   mark counts as empty.
 5. **Lock** `<state>/lock` (flock), waiting up to `OPREASON_LOCK_WAIT` seconds (exit 75). While waiting: drain stdin if
    another op-reason starts feeding it; skip the lock if the holder reads our output. `<state>/current.json` names the
    holder.
@@ -96,7 +98,11 @@ what the PowerShell entry and the launcher do, in one process:
    `op.exe` with the caller's stdin and stdout, its stderr copied through while the tail is kept for `denied` and
    `timeout`. A desktop `op inject` without `-i` reads its template from stdin before the lock (when stdin is not a
    console), and `op.exe` gets the same bytes; so do `op item create` / `op item edit` from a pipe or a file, and an
-   empty one gives `op.exe` `NUL` instead (an empty template can only fail). `op.exe` runs in a kill-on-close Job Object (created suspended, put in
+   empty one gives `op.exe` `NUL` instead (an empty template can only fail). Their template goes without a leading
+   UTF-8 byte order mark (`stdin::without_bom`), which Windows PowerShell 5.1 puts in front of what it pipes when the
+   console's input code page is UTF-8. The PowerShell entry does the same: `op-reason.ps1` makes `[Console]::InputEncoding`
+   UTF-8 without a mark while it pipes to the launcher, and through `op-reason.cmd` it reads the template itself and
+   writes it, without the mark, to the launcher's stdin (only the mark: payload `stdin: "null"`). `op.exe` runs in a kill-on-close Job Object (created suspended, put in
    the job, resumed): if the exe dies, `op.exe` ends too; when `op.exe` ends by itself the flag is cleared.
 6. **Close** the session (`whoami --format json`, then `signout --all` when signed in; not for service calls; the
    account ID and host of a whoami that succeeded go to `account.json`), **end** record, remove `holder.json`, release
@@ -408,6 +414,10 @@ It reads the call (JSON, at most 4 MiB) on stdin and `hook.json` (`OPREASON_HOOK
 
 1. leaves the call as it is (prints nothing; agy: `{"decision":"allow"}`, which approves nothing there) for another
    event or tool, Claude Code's `plan` and `dontAsk` permission modes, and input it cannot read;
+   on Windows (`op-reason.exe`), where `op` is the 1Password CLI itself, it denies a command that runs it directly
+   (`detect::find_op`: `op`, `op.exe` or its full path through the same wrappers and `-c` strings, not into a `forward`
+   tool's command; not `op` alone nor the help and version calls of `args::is_help`), unless `hook.json` says
+   `"deny-op": false`;
 2. parses the command with its dialect's lexer (`hook/sh.rs`, `hook/ps.rs`: simple commands, each word with its value,
    whether it is literal and its byte span) and looks through leading assignments, wrappers, environment runners,
    literal `-c` strings and the command after `--` of a `forward` tool for a program that visibly signs

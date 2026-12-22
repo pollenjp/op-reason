@@ -418,6 +418,7 @@ op-reason を初めて使うエージェントは、最初に `op-reason --skill
 Windows なら `op-reason --settings set skill.windows on`、WSL の distro なら `set skill.wsl.<distro> on` です
 ([設定](#設定))。SSH の鍵では、hook の `op-reason --hook claude|codex|agy` が Claude Code・Codex CLI・Antigravity CLI の SSH の呼び出しごとに理由を渡します
 ([コーディングエージェント: SSH の呼び出しごとの理由](#コーディングエージェント-ssh-の呼び出しごとの理由))。
+Windows では、同じ hook が 1Password CLI (`op`・`op.exe`) を直に起こすコマンドも止めます。
 
 ### 表示の言語
 
@@ -669,6 +670,13 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   (`pct:Deploy%20the%20site`) で、どの shell にも文字としか読まれない字だけで渡し、向こうの `op-reason-ssh` と中継が戻します
   (向こうにもこの版以降の op-reason が要ります)。コマンドの中で渡した理由は、引用符で囲んだ文字列なら先へ渡り、変数で作った
   理由は渡りません。
+- **Windows では 1Password CLI を直に起こさせない。** Windows の `op` は 1Password CLI そのもので、直に起こすと、
+  ウィンドウも理由も無い 1Password の承認だけが出ます。それを起こすコマンド (`op`・`op.exe`・そのフルパス。包みの奥・
+  `bash -c '…'`・`pwsh -Command …` の中も) は止め、同じ呼び出しを `op-reason --reason "…" <op の引数>` で打つことと
+  `op-reason --skill` を読むことを返します。`op` だけ・`op --version`・`op --help`・`op help …`・`op <コマンド> --help` は
+  1Password に何も聞かないので通します。`op-reason …`、op に触れるだけの語 (`grep 'op item get' docs`・`Get-Command op`)、
+  変数でできた program (`& $op …`)、`wsl.exe … op …` (WSL の `op` は op-reason)、`forward` の道具のコマンド (別のマシンで
+  動く) も通します。`op` が op-reason の WSL と Linux では止めません。`hook.json` の `"deny-op": false` で切れます。
 
 Claude Code では、hook を設定 (`~/.claude/settings.json`) に登録します。shell がコマンドを読まないように exec の形にします:
 
@@ -740,6 +748,7 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 | --- | --- | --- |
 | `describe` | `true` | 説明から理由を埋める |
 | `require` | `true` | 見える ssh に理由が無ければ止める |
+| `deny-op` | `true` | Windows で、1Password CLI (`op`・`op.exe`) を直に起こすコマンドを止める |
 | `ssh-commands` | `[]` | ssh として数えるプログラムを足す (自作の ssh の包みなど) |
 | `forward` | `[]` | 別のマシンでコマンドを打つ道具。`command`: そのコマンドの始まりの語 (プログラム、続けてそのまま続く語)。`env`: 環境変数 1 つごとに足す引数 (`{name}` と `{value}` を置き換える。字は英数字と `_ = : . / + - %` だけ)。hook は `command` の語の直後に足します。`--` より後ろの語は向こうで打つコマンドで、見える ssh かどうかもそこで見ます |
 
@@ -944,6 +953,14 @@ op-reason の中継を起こし直し・止め (op-reason のタスクが起こ�
   `op --reason "…" item edit <項目の ID> --vault <vault> 'notesPlain=…' </dev/null >/dev/null`。0.9.0 までは op に
   pipe が渡り、`op item edit` が承認の後に `invalid JSON provided` で落ちました
   ([設計](docs/superpowers/specs/2026-12-04-op-stdin-design.md))。
+- **Windows PowerShell 5.1 の BOM。** `powershell.exe` は、端末の入力のコードページが UTF-8 のとき、program へパイプで流す
+  ものの頭に UTF-8 の BOM (EF BB BF) を付けます。`$OutputEncoding` によりません (`[Console]::InputEncoding` で決まります。
+  PowerShell 7 は `$OutputEncoding` が `[Text.Encoding]::UTF8` でなければ付けません)。op は BOM 付きのテンプレートを
+  `invalid JSON in piped input` で断ります。op-reason は `op item create`・`op item edit` のテンプレートの頭の BOM を落とし
+  (Windows・WSL・PowerShell の入口のどれでも)、BOM だけのテンプレートは空と同じ (`NUL`) にします。ほかの呼び出しの stdin は
+  そのままです。0.12.1 までは op に BOM が渡りました。その版では、テンプレートを BOM 無しの UTF-8 のファイルに書き、
+  stdin を `NUL` にして `--template <ファイル>` で渡してください。`op-reason.cmd` を通すときは、op の最後の `-` を書かないで
+  ください (Windows PowerShell の `-File` は素の `-` を入口に渡せません。op は `-` が無くてもパイプのテンプレートを読みます)。
 - **長く動く `op run`。** lock とウィンドウは `op` が終わるまで残ります。server を `op run` で起こさず、値を解いたら `op` を終わらせて
   ください。
 - **呼び出しを止める道具。** 承認の画面が出ている間に道具が `op-reason` を止めると (コマンドの時間切れなど)、ウィンドウが消えて

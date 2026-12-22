@@ -519,6 +519,58 @@ function Get-RefsPlan([string[]]$opArgs) {
   return $p
 }
 
+# Whether the call reads an item template from stdin when stdin is not a character device: op item create and op item
+# edit (items is op's alias of item). The same rule as reads_item_template in crates/op-reason-core/src/stdin.rs: the
+# first two arguments that are not flags, skipping the values of op's global flags; nothing after -- is op's.
+function Test-ReadsItemTemplate([string[]]$opArgs) {
+  $globalValue = @('--account', '--config', '--encoding', '--format', '--session')
+  $words = New-Object System.Collections.ArrayList
+  $i = 0
+  while ($i -lt $opArgs.Length -and $words.Count -lt 2) {
+    $a = [string]$opArgs[$i]
+    if ($a -ceq '--') { break }
+    if ($globalValue -ccontains $a) { $i += 2; continue }
+    if (-not $a.StartsWith('-', [StringComparison]::Ordinal)) { [void]$words.Add($a) }
+    $i++
+  }
+  return ($words.Count -eq 2 -and ($words[0] -ceq 'item' -or $words[0] -ceq 'items') -and
+    ($words[1] -ceq 'create' -or $words[1] -ceq 'edit'))
+}
+
+# Windows PowerShell 5.1 (.NET Framework) writes the preamble of [Console]::InputEncoding first into the stdin of a
+# program it starts with a redirected stdin: a pipe to a native command, or ProcessStartInfo.RedirectStandardInput. With
+# the console's input code page UTF-8 (65001) that is a UTF-8 byte order mark, whatever $OutputEncoding says, and op
+# takes it for invalid JSON. This makes the input encoding UTF-8 without a mark and returns the one to put back ($null:
+# nothing changed). PowerShell 7 writes no mark for it.
+function Use-InputEncodingWithoutBom {
+  try {
+    $enc = [Console]::InputEncoding
+    if ($enc.CodePage -eq 65001 -and $enc.GetPreamble().Length -gt 0) {
+      [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+      return $enc
+    }
+  } catch { }
+  return $null
+}
+
+# The item template on this process's stdin (op-reason.cmd: the caller's bytes), read to the end, without a UTF-8 byte
+# order mark in front: the caller may be Windows PowerShell 5.1, which puts one before what it pipes. The same as
+# without_bom in crates/op-reason-core/src/stdin.rs.
+function Read-StdinTemplate {
+  $ms = New-Object System.IO.MemoryStream
+  try {
+    $in = [Console]::OpenStandardInput()
+    $in.CopyTo($ms)
+  } catch { }
+  $bytes = $ms.ToArray()
+  if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+    $rest = New-Object byte[] ($bytes.Length - 3)
+    [Array]::Copy($bytes, 3, $rest, 0, $rest.Length)
+    $bytes = $rest
+  }
+  return , $bytes
+}
+
 # The current directory of the file system, where relative file names in op's arguments are read from.
 function Get-FileSystemCwd {
   try {
@@ -1127,6 +1179,18 @@ $payload = [ordered]@{
   lock = 'held'; lockWait = $lockWait; stderr = 'scan'
 }
 if ($null -ne $facts) { $payload.facts = $facts }
+# op item create / op item edit read an item template from a pipe or a file. Through op-reason.cmd the template comes as
+# bytes on stdin: read it here and hand it on without the byte order mark that Windows PowerShell 5.1 puts in front of
+# what it pipes; an empty one (or only the mark) gives op.exe NUL, as on WSL (design 2026-12-04-op-stdin-design.md)
+$template = $null
+if ($fromShim -and (Test-ReadsItemTemplate $plan.opArgs)) {
+  $redirected = $false
+  try { $redirected = [Console]::IsInputRedirected } catch { }
+  if ($redirected) {
+    $template = Read-StdinTemplate
+    if ($template.Length -eq 0) { $payload.stdin = 'null' }
+  }
+}
 $payloadJson = ConvertTo-AsciiJson (ConvertTo-Json -InputObject $payload -Compress -Depth 6)
 if ($payloadJson.Length -gt 32000) { Stop-Refused 'too-long' 2 @(($M.payloadLong -f $payloadJson.Length), $M.longHint) $false }
 
@@ -1142,6 +1206,7 @@ $ended = $false
 $exitCode = 1
 $savedOutEnc = $null
 $savedPsOutEnc = $null
+$savedInEnc = $null
 try {
   [void](New-Item -ItemType Directory -Force -Path $runDir)
   $startRecord = [ordered]@{
@@ -1172,7 +1237,22 @@ try {
     $psi.Arguments = (@($psArgs | ForEach-Object { Format-WinArg $_ }) -join ' ')
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $false
+    $feed = ($null -ne $template -and $template.Length -gt 0)
+    if ($feed) {
+      # The template read above, through a pipe of its own (stdout and stderr stay the shim's)
+      $psi.RedirectStandardInput = $true
+      $savedInEnc = Use-InputEncodingWithoutBom
+    }
     $proc = [System.Diagnostics.Process]::Start($psi)
+    if ($feed) {
+      # op.exe may end without reading it (a denial): a closed pipe is no error of the call
+      try {
+        $stream = $proc.StandardInput.BaseStream
+        $stream.Write($template, 0, $template.Length)
+        $stream.Flush()
+      } catch { }
+      try { $proc.StandardInput.Close() } catch { }
+    }
     $proc.WaitForExit()
     $exitCode = $proc.ExitCode
   } else {
@@ -1188,6 +1268,8 @@ try {
       # script that names it makes powershell.exe -File read all of a redirected stdin before the script runs, and the
       # shim's binary stdin would never reach op.exe (tests/windows/entry-plan.test.ps1 keeps the name out)
       $pipelineInput = $ExecutionContext.SessionState.PSVariable.GetValue('input')
+      # Without a byte order mark in front (Windows PowerShell 5.1 with the console's input code page UTF-8)
+      $savedInEnc = Use-InputEncodingWithoutBom
       $pipelineInput | & $psExe @psArgs
     } else {
       & $psExe @psArgs
@@ -1239,6 +1321,7 @@ try {
   foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
   if ($null -ne $savedOutEnc) { try { [Console]::OutputEncoding = $savedOutEnc } catch { } }
   if ($null -ne $savedPsOutEnc) { $OutputEncoding = $savedPsOutEnc }
+  if ($null -ne $savedInEnc) { try { [Console]::InputEncoding = $savedInEnc } catch { } }
   try { Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
 }
 exit $exitCode

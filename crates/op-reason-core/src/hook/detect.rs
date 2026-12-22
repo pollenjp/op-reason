@@ -23,6 +23,63 @@ pub fn find_except(
         .find_map(|(n, s)| in_words(&s.words, 0, cfg, 0, &mut |args| off_ssh(n, args)))
 }
 
+/// The first command of `simples` that runs the 1Password CLI itself (`op`, `op.exe`, its full path), as a short label
+/// (`op item create`). It is looked for as [`find`] looks for ssh: through assignments, wrappers, environment runners
+/// and shells' command strings, but not into the command of a tool of `forward`, which runs on another machine (where
+/// `op` may be op-reason). A call that asks 1Password nothing does not count: `op` alone, and the help and version
+/// calls that op-reason runs without a reason (`op --version`, `op --help`, `op help …`, `op <command> --help`).
+pub fn find_op(simples: &[Simple], cfg: &Config) -> Option<String> {
+    simples
+        .iter()
+        .find_map(|s| op_in_words(&s.words, 0, cfg, 0))
+}
+
+fn op_in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Option<String> {
+    if depth > DEPTH_MAX {
+        return None;
+    }
+    match resolve(words, from, cfg) {
+        Resolved::At(i) => {
+            let words = words.get(i..)?;
+            if program_name(&words.first()?.value) != "op" {
+                return None;
+            }
+            let args: Vec<String> = words[1..].iter().map(|w| w.value.clone()).collect();
+            if args.is_empty() || crate::args::is_help(&args) {
+                return None;
+            }
+            // op and its command (the first two words that are not flags, nor values of op's global flags)
+            let mut label = vec!["op"];
+            let mut k = 1;
+            while let Some(w) = words.get(k).filter(|w| w.literal && w.value != "--") {
+                let v = w.value.as_str();
+                if label.len() == 3 {
+                    break;
+                }
+                if v == "--account" || crate::refs::GLOBAL_VALUE_FLAGS.contains(&v) {
+                    k += 2;
+                    continue;
+                }
+                if !v.starts_with('-') {
+                    label.push(v);
+                }
+                k += 1;
+            }
+            Some(label.join(" "))
+        }
+        Resolved::Text(text, d) => {
+            let inner = match d {
+                Dialect::Sh => sh::parse_at(&text, false, depth + 1),
+                Dialect::Ps => ps::parse_at(&text, false, depth + 1),
+            }?;
+            inner
+                .iter()
+                .find_map(|s| op_in_words(&s.words, 0, cfg, depth + 1))
+        }
+        Resolved::Nothing => None,
+    }
+}
+
 /// What a simple command runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolved {
@@ -641,6 +698,98 @@ mod tests {
         assert_eq!(
             ps_find("Write-Output (git fetch)").as_deref(),
             Some("git fetch")
+        );
+    }
+    fn sh_op(src: &str) -> Option<String> {
+        find_op(&sh::parse(src).unwrap(), &Config::default())
+    }
+
+    fn ps_op(src: &str) -> Option<String> {
+        find_op(&ps::parse(src).unwrap(), &Config::default())
+    }
+
+    #[test]
+    fn commands_that_run_op_itself() {
+        for (src, label) in [
+            ("op item get x --fields password", "op item get"),
+            ("op read op://v/i/f", "op read op://v/i/f"),
+            ("OP_FORMAT=json op item list", "op item list"),
+            ("op.exe whoami", "op whoami"),
+            ("OP.EXE signin", "op signin"),
+            ("/c/Users/me/bin/op.exe inject -i t.tpl", "op inject t.tpl"),
+            ("op --account a --format json item edit x", "op item edit"),
+            ("printf '{}' | op item create -", "op item create"),
+            ("cd /tmp && op vault list", "op vault list"),
+            ("env OP_DEBUG=1 op item get x", "op item get"),
+            ("timeout 30 op item get x", "op item get"),
+            ("bash -lc 'op item get x'", "op item get"),
+            ("pwsh -Command 'op item get x'", "op item get"),
+            ("x=$(op read op://v/i/f)", "op read op://v/i/f"),
+            ("op run -- make deploy", "op run"),
+        ] {
+            assert_eq!(sh_op(src).as_deref(), Some(label), "{src}");
+        }
+        for (src, label) in [
+            ("op item get x", "op item get"),
+            (
+                r"& 'C:\Program Files\1Password CLI\op.exe' item get x",
+                "op item get",
+            ),
+            ("$json | op item create --vault v -", "op item create"),
+            ("$t = (op read op://v/i/f)", "op read op://v/i/f"),
+            ("powershell -Command \"op item list\"", "op item list"),
+        ] {
+            assert_eq!(ps_op(src).as_deref(), Some(label), "{src}");
+        }
+    }
+
+    #[test]
+    fn calls_that_ask_1password_nothing_and_other_programs() {
+        for src in [
+            "op",
+            "op --version",
+            "op -v",
+            "op --help",
+            "op -h",
+            "op help item",
+            "op item create --help",
+            "op item get -h x",
+            "op-reason --reason 'read the token' item get x",
+            "op-reason.exe --reason 'read' read op://v/i/f",
+            "op-reason --skill",
+            "/c/Users/me/AppData/Local/Programs/op-reason/op-reason.exe --reason r item get x",
+            "op-reason-ssh host",
+            "grep -rn 'op item get' docs",
+            "echo op item get x",
+            "# op item get x",
+            "which op",
+            "command -v op",
+            "wsl.exe -- op item get x",
+            "wsl op item get x",
+            "cat op",
+            "$OP item get x",
+        ] {
+            assert_eq!(sh_op(src), None, "{src}");
+        }
+        for src in [
+            "op --version",
+            "Get-Command op -ErrorAction SilentlyContinue",
+            "'op item get x' | Out-File notes.txt",
+            "Select-String 'op item' README.md",
+            "op-reason --reason 'read the token' item get x",
+            // a program made of expansions is not seen (as for ssh)
+            "& $op item get x",
+            r#"& "$env:LOCALAPPDATA\Microsoft\WinGet\Links\op.exe" read op://v/i/f"#,
+        ] {
+            assert_eq!(ps_op(src), None, "{src}");
+        }
+        // the command of a tool of `forward` runs on another machine, where op may be op-reason
+        assert_eq!(
+            find_op(
+                &sh::parse("hc exec --on m -- op item get x").unwrap(),
+                &with_hc()
+            ),
+            None
         );
     }
 }

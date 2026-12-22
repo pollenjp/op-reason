@@ -6,6 +6,10 @@
 //! 2. denies a command that visibly runs ssh without mentioning it ([`detect`]),
 //! 3. passes the reason through the tools that run a command on another machine (`forward` in [`config`]).
 //!
+//! On Windows, where `op` is the 1Password CLI itself (on WSL and Linux it is op-reason's wrapper), it first denies a
+//! command that runs the 1Password CLI directly ([`detect::find_op`]): such a call shows 1Password's approval without
+//! op-reason's window and its reason.
+//!
 //! It never approves a call (in Claude Code no `permissionDecision: "allow"`; Codex and agy need an `allow` that
 //! approves nothing there), never exits 2, and says nothing it does not need to (agy needs a decision in every answer).
 //! The lexers ([`sh`], [`ps`]) know just enough of each shell for that.
@@ -174,7 +178,7 @@ pub fn answer(
 ) -> Option<String> {
     let call: Option<Value> = serde_json::from_str(input).ok();
     let output = match agent {
-        Agent::Claude => claude(call.as_ref()?, cfg, lang)?,
+        Agent::Claude => claude(call.as_ref()?, cfg, lang, windows)?,
         Agent::Codex => codex(call.as_ref()?, cfg, lang, windows)?,
         Agent::Agy => agy(call.as_ref(), cfg, lang, windows),
     };
@@ -184,7 +188,7 @@ pub fn answer(
 /// Claude Code (design §3.2): `PreToolUse` for the Bash and PowerShell tools, the command and its description in
 /// `tool_input`. Nothing to write leaves the call as it is; a rewrite gives the whole input with the new command and
 /// decides nothing.
-fn claude(call: &Value, cfg: &config::Config, lang: Lang) -> Option<Value> {
+fn claude(call: &Value, cfg: &config::Config, lang: Lang, windows: bool) -> Option<Value> {
     if !pre_tool_use(call) {
         return None;
     }
@@ -199,6 +203,9 @@ fn claude(call: &Value, cfg: &config::Config, lang: Lang) -> Option<Value> {
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("");
+    if let Some(seen) = raw_op(dialect, command, cfg, windows) {
+        return Some(deny(op_deny_message(lang, &seen)));
+    }
     let place = git::cwd_of(call).map(git::Place::new);
     Some(
         match rewrite::rewrite(
@@ -236,6 +243,9 @@ fn codex(call: &Value, cfg: &config::Config, lang: Lang, windows: bool) -> Optio
     }
     let command = call.get("tool_input")?.get("command")?.as_str()?;
     let dialect = if windows { Dialect::Ps } else { Dialect::Sh };
+    if let Some(seen) = raw_op(dialect, command, cfg, windows) {
+        return Some(deny(op_deny_message(lang, &seen)));
+    }
     let place = git::cwd_of(call).map(git::Place::new);
     // no description: nothing to fill, so no source either
     Some(
@@ -265,13 +275,27 @@ fn pre_tool_use(call: &Value) -> bool {
 
 /// The denial of Claude Code and Codex.
 fn denial(lang: Lang, dialect: Dialect, seen: &str, cfg: &config::Config) -> Value {
+    deny(deny_message(lang, dialect, seen, !cfg.forward.is_empty()))
+}
+
+/// A denial of Claude Code and Codex with `reason`.
+fn deny(reason: String) -> Value {
     json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": deny_message(lang, dialect, seen, !cfg.forward.is_empty()),
+            "permissionDecisionReason": reason,
         }
     })
+}
+
+/// On Windows (`windows`), where `op` is the 1Password CLI itself, the label of the command in `command` that runs it
+/// directly (`op item create`), unless `deny-op` is off in `hook.json`. On WSL and Linux `op` is op-reason's wrapper.
+fn raw_op(dialect: Dialect, command: &str, cfg: &config::Config, windows: bool) -> Option<String> {
+    if !windows || !cfg.deny_op {
+        return None;
+    }
+    detect::find_op(&dialect.parse(command)?, cfg)
 }
 
 /// Antigravity CLI (design §3.4): `PreToolUse` for `run_command`, the command in `toolCall.args.CommandLine` and a short
@@ -304,6 +328,9 @@ fn agy(call: Option<&Value>, cfg: &config::Config, lang: Lang, windows: bool) ->
         .and_then(Value::as_str)
         .unwrap_or("");
     let dialect = if windows { Dialect::Ps } else { Dialect::Sh };
+    if let Some(seen) = raw_op(dialect, command, cfg, windows) {
+        return json!({ "decision": "deny", "reason": op_deny_message(lang, &seen) });
+    }
     let place = git::cwd_of(call).map(git::Place::new);
     match rewrite::rewrite(dialect, command, summary, SOURCE_AGY, cfg, place.as_ref()) {
         rewrite::Outcome::Pass => pass,
@@ -331,6 +358,29 @@ pub fn usage(lang: Lang) -> String {
                      SSH の呼び出しの理由 (OPREASON_SSH_REASON) を渡します。\n  README の「コーディングエージェント: SSH の\
                      呼び出しごとの理由」を見てください。\n"
             .to_owned(),
+    }
+}
+
+/// The reason of the denial of a command that runs the 1Password CLI itself (`seen`, such as `op item get`): call it
+/// through op-reason with a reason, and read the guide first.
+pub fn op_deny_message(lang: Lang, seen: &str) -> String {
+    match lang {
+        Lang::En => format!(
+            "op-reason: this command runs the 1Password CLI itself ({seen}). 1Password would ask the user without \
+             saying who asks or why. Run it through op-reason with a reason, one sentence on what for: the user \
+             reads it in op-reason's window next to 1Password's approval. This is not a denial by the user. For \
+             example:\nop-reason --reason 'read the deploy token for the staging release' item get deploy-token \
+             --fields credential\nRead op-reason --skill first (how to pass a template, what to do when a call is \
+             denied). op --version and op --help run as they are."
+        ),
+        Lang::Ja => format!(
+            "op-reason: このコマンドは 1Password CLI を直に起こします ({seen})。1Password は、誰が何のために使うのかを\
+             示さずにユーザーへ承認を求めることになります。op-reason を通し、理由 (何のためにか 1 文) を付けて\
+             打ってください。ユーザーは 1Password の承認の横の op-reason のウィンドウで理由を読みます。これは\
+             ユーザーの拒否ではありません。例:\nop-reason --reason 'staging のリリースのためにデプロイの token を\
+             読む' item get deploy-token --fields credential\n先に op-reason --skill を読んでください (テンプレートの\
+             渡し方・拒否されたときにすること)。op --version と op --help はそのまま打てます。"
+        ),
     }
 }
 
@@ -767,5 +817,130 @@ mod tests {
             "deny"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn on_windows_a_command_that_runs_op_itself_is_denied() {
+        let cfg = config::Config::default();
+        let claude_on = |tool: &str, command: &str, windows: bool| {
+            super::answer(
+                Agent::Claude,
+                &call(tool, command, "Read a value"),
+                &cfg,
+                Lang::En,
+                windows,
+            )
+        };
+        for (tool, command, seen) in [
+            ("Bash", "op item get x --fields password", "op item get"),
+            ("PowerShell", "op.exe read op://v/i/f", "op read op://v/i/f"),
+            (
+                "PowerShell",
+                r"$json | & 'C:\Users\me\AppData\Local\Microsoft\WinGet\Links\op.exe' item create --vault v -",
+                "op item create",
+            ),
+            (
+                "Bash",
+                "\"/c/Program Files/1Password CLI/op.exe\" --account a item edit x",
+                "op item edit",
+            ),
+        ] {
+            let a = claude_on(tool, command, true).unwrap_or_default();
+            let out = &parsed(&a)["hookSpecificOutput"];
+            assert_eq!(out["permissionDecision"], "deny", "{command}: {a}");
+            let why = out["permissionDecisionReason"].as_str().unwrap();
+            assert!(
+                why.contains(&format!("({seen})"))
+                    && why.contains("op-reason --reason '")
+                    && why.contains("op-reason --skill")
+                    && why.contains("not a denial by the user"),
+                "{why}"
+            );
+            // on WSL and Linux op is op-reason's wrapper
+            let off = claude_on(tool, command, false).unwrap_or_default();
+            assert!(!off.contains("\"deny\""), "{command}: {off}");
+        }
+        // what asks 1Password nothing, and op-reason itself, run (with the reason filled as before)
+        for (tool, command) in [
+            ("PowerShell", "op --version"),
+            ("Bash", "op --help"),
+            ("Bash", "op help item"),
+            ("PowerShell", "op item create --help"),
+            ("Bash", "op-reason --reason 'read the token' item get x"),
+            (
+                "PowerShell",
+                "op-reason.exe --reason 'read the token' read op://v/i/f",
+            ),
+            ("PowerShell", "Get-Command op"),
+            ("Bash", "grep -r 'op item get' docs"),
+            ("Bash", "wsl.exe -- op item get x"),
+        ] {
+            let a = claude_on(tool, command, true).unwrap_or_default();
+            assert!(!a.contains("\"deny\""), "{command}: {a}");
+        }
+        // deny-op off in hook.json
+        let off = config::Config {
+            deny_op: false,
+            ..config::Config::default()
+        };
+        assert!(
+            !super::answer(
+                Agent::Claude,
+                &call("Bash", "op item get x", "Read"),
+                &off,
+                Lang::En,
+                true
+            )
+            .unwrap_or_default()
+            .contains("\"deny\"")
+        );
+        // in plan and dontAsk nothing changes
+        let quiet = call("Bash", "op item get x", "Read").replace("\"default\"", "\"plan\"");
+        assert_eq!(
+            super::answer(Agent::Claude, &quiet, &cfg, Lang::En, true),
+            None
+        );
+        // Codex and agy (PowerShell on Windows)
+        let codex = super::answer(
+            Agent::Codex,
+            &codex_call("op item get x"),
+            &cfg,
+            Lang::En,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed(&codex)["hookSpecificOutput"]["permissionDecision"],
+            "deny",
+            "{codex}"
+        );
+        let agy = parsed(
+            &super::answer(
+                Agent::Agy,
+                &agy_call("op.exe item list", "List items"),
+                &cfg,
+                Lang::Ja,
+                true,
+            )
+            .unwrap(),
+        );
+        assert_eq!(agy["decision"], "deny", "{agy}");
+        let why = agy["reason"].as_str().unwrap();
+        assert!(
+            why.contains("(op item list)") && why.contains("op-reason --skill"),
+            "{why}"
+        );
+        assert_eq!(
+            parsed(
+                &super::answer(
+                    Agent::Agy,
+                    &agy_call("op.exe item list", "List items"),
+                    &cfg,
+                    Lang::En,
+                    false
+                )
+                .unwrap()
+            )["decision"],
+            "allow"
+        );
     }
 }

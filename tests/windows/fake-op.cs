@@ -5,8 +5,9 @@
 // console or NUL, pipe, disk, none).
 //   whoami   writes FAKE_WHOAMI_OUT (when set) and exits with FAKE_WHOAMI_RC (default 1)
 //   signout  writes SIGNOUT-OUT / SIGNOUT-ERR and exits 0
-//   other    sleeps FAKE_SLEEP_MS, writes FAKE_OUT, copies stdin to stdout byte for byte (unless FAKE_NO_STDIN is set),
-//            writes FAKE_ERR_TEXT (default "FAKE-ERR") to stderr and exits with FAKE_RC (default 0)
+//   other    sleeps FAKE_SLEEP_MS, writes FAKE_OUT, copies stdin to stdout byte for byte (unless FAKE_NO_STDIN is set;
+//            to the file FAKE_STDIN_FILE instead when that is set), writes FAKE_ERR_TEXT (default "FAKE-ERR") to stderr
+//            and exits with FAKE_RC (default 0)
 //   --opened <file> <url>   not op's: the click tests register it as the handler of onepassword: URLs; appends the
 //            URL and a newline to the file, records no call and exits 0
 using System;
@@ -103,7 +104,15 @@ public static class FakeOp
             {
                 using (Stream stdin = Console.OpenStandardInput())
                 {
-                    stdin.CopyTo(stdout);
+                    string copy = Env("FAKE_STDIN_FILE");
+                    if (copy != null)
+                    {
+                        using (Stream file = File.Create(copy)) stdin.CopyTo(file);
+                    }
+                    else
+                    {
+                        stdin.CopyTo(stdout);
+                    }
                 }
             }
             stdout.Flush();

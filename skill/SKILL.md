@@ -5,7 +5,8 @@ description: >-
   for every call (WSL or Windows), or when an `op` call was refused for a missing reason or ended with an op-reason
   exit code (2, 75, 127). Also when running ssh, git over ssh, scp or ansible where op-reason's SSH relay stands in
   front of the 1Password SSH agent (OPREASON_SSH_REASON), or when op-reason's hook (Claude Code, Codex CLI or
-  Antigravity CLI) refused a command that runs ssh without a reason. Covers how to call op with --reason, how to run
+  Antigravity CLI) refused a command that runs ssh without a reason or, on Windows, runs op.exe directly, or when op
+  item create fails with invalid JSON from Windows PowerShell 5.1. Covers how to call op with --reason, how to run
   several calls with one approval (op-reason --batch when all are known, op-reason --pre-approve when the next depends
   on an output), how to give ssh a reason, what to do when an approval is denied or times out, and how to keep secrets
   out of the conversation.
@@ -45,7 +46,9 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
 - No reason needed (and no prompt): `op --version`, `op --help`, `op <command> --help`.
 - Never run `op.exe` (or any other copy of the 1Password CLI) directly: it bypasses the reason, the window and the
   log, and from WSL its approval would be reused by later calls and subshells in the same WSL session (and any panes
-  sharing that parent, such as under `tmux`).
+  sharing that parent, such as under `tmux`). On Windows, op-reason's hook (Claude Code, Codex CLI, Antigravity CLI)
+  refuses a command that runs `op`, `op.exe` or its full path (except `op --version` and `op --help`): that is not
+  a denial by the person; run the same call as `op-reason --reason "…" <op arguments…>`.
 - The full usage: `op` without arguments, or `op-reason --help`.
 
 ## Several calls with one approval
@@ -123,6 +126,7 @@ op --reason "delete the stale test item" item delete <item ID> --vault <vault>
 | What you see | What happened | What to do |
 | --- | --- | --- |
 | exit 2, "There is no reason (--reason)" or "The reason (--reason) is empty" | no reason | add one and call again |
+| the hook refused the command: "op-reason: this command runs the 1Password CLI itself (op …)" (Windows) | the command called `op` / `op.exe` directly, not through op-reason (nothing ran) | run the same call as `op-reason --reason "…" <op arguments…>`; not a denial by the person |
 | exit 2, "The batch file … is not a batch", "The batch has …" or "Call N …" | the batch file is wrong (nothing ran) | fix it as the line says and run it again |
 | exit 127, "A batch needs op-reason.exe" | op-reason.exe cannot run here (the PowerShell fallback runs one call at a time) | run the calls one by one |
 | exit 2, "A pre-approval needs two calls…", "Call N runs op …, which cannot be approved ahead", "different accounts" | the pre-approval's file is wrong (nothing ran) | fix it as the line says, or use a batch or ordinary calls |
@@ -133,7 +137,7 @@ op --reason "delete the stale test item" item delete <item ID> --vault <vault>
 | exit 75, "Another op call is still waiting for its approval" | another call holds the lock while its prompt is open | tell the user; call again after that prompt is answered |
 | exit 127 | `op.exe`, `op-reason.exe`, `launcher.ps1`, `powershell.exe` or `wslpath` was not found, or could not be started (the message says which) | tell the user; do not work around it with another op |
 | exit 1 with an `op-reason:` line (`could not start op.exe`, `op-reason: launcher: …`, or `op-reason.exe ended without starting the call`) | op could not be started | report the line |
-| op's `[ERROR] … invalid JSON provided` or `invalid JSON in piped input` from `op item create` / `op item edit`, after the approval | op read your stdin as an item template (below) | do not call again as it is; give stdin `/dev/null` (`</dev/null`) or a whole template with `-`, then call once |
+| op's `[ERROR] … invalid JSON provided` or `invalid JSON in piped input` from `op item create` / `op item edit`, after the approval | op read your stdin as an item template (below); from Windows PowerShell 5.1, a template piped to op-reason 0.12.1 or earlier starts with a byte order mark | do not call again as it is; without a template, give stdin `/dev/null` (`</dev/null`; `< NUL` in `cmd`); with one, pipe the whole template with `-`, or, with op-reason 0.12.1 or earlier on Windows PowerShell 5.1, write it to a UTF-8 file without a byte order mark and pass `--template <file>` with stdin from `NUL` (below); then call once |
 | an `op-reason:` line that says the call runs through `launcher.ps1` instead | op-reason.exe did not start (Smart App Control, for example); the call went on through the fallback | nothing to do for this call; mention it to the user once |
 
 Do not retry denied or timed-out calls: every retry shows another prompt, and people who see many prompts start
@@ -162,6 +166,21 @@ stdin is taken for the template.
     template on stdin (`op item create … -`) or let the user type it into 1Password.
 - Create an item from a template: pipe the whole JSON and end the arguments with `-`
   (`printf '%s' "$json" | op --reason "…" item create --vault <vault> -`). Without a template, give `</dev/null`.
+- On Windows, Windows PowerShell 5.1 (`powershell.exe`) puts a UTF-8 byte order mark (EF BB BF) in front of what it
+  pipes to a program (`$json | op-reason --reason "…" item create --vault <vault> -`) when the console's input code
+  page is UTF-8, whatever `$OutputEncoding` says: `[Console]::InputEncoding` adds it (PowerShell 7 adds none, unless
+  `$OutputEncoding` is `[Text.Encoding]::UTF8`). op-reason takes the mark off an item template; op-reason 0.12.1 and
+  earlier do not, and op fails with `invalid JSON in piped input`. With those, or to avoid the pipe, write the
+  template to a file as UTF-8 without a mark and pass the file, with stdin from `NUL`; remove the file afterwards if
+  it holds a secret:
+
+  ```powershell
+  [IO.File]::WriteAllText("$PWD\item.json", $json, (New-Object Text.UTF8Encoding $false))
+  cmd /c 'op-reason --reason "create the login item for the staging admin" item create --vault <vault> --template=item.json < NUL'
+  ```
+
+  Through `op-reason.cmd` (where Smart App Control blocks op-reason.exe), leave out the last `-`: Windows PowerShell
+  cannot pass a bare `-` to the script, and op reads a piped template without it.
 - op-reason 0.9.0 and earlier passed a pipe to `op.exe` even for a terminal or `/dev/null` (from WSL, every call):
   `op item edit` then fails after the approval with `invalid JSON provided`. Tell the user to update op-reason instead
   of calling again.

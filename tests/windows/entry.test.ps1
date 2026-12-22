@@ -12,6 +12,10 @@
 #   - refusals: no reason → exit 2, usage on stderr, a refused record
 #   - through op-reason.cmd: binary stdin and stdout byte for byte; empty arguments and -- arrive unchanged; a denial is
 #     logged as denied and op's stderr reaches the caller
+#   - an item template (op item create / edit) without the UTF-8 byte order mark that Windows PowerShell 5.1 puts in
+#     front of what it pipes (with the console's input code page UTF-8): piped from PowerShell to op-reason.ps1 or to
+#     op-reason.cmd, or a file with a mark through op-reason.cmd; only the mark gives op.exe NUL; other calls keep the
+#     bytes; the input encoding is put back
 #   - a held mutex: exit 75 and an end record with lock-timeout
 #   - service account: op gets the token and OP_BIOMETRIC_UNLOCK_ENABLED=false; kind service-account
 #   - --skill and --version
@@ -40,7 +44,7 @@ $log = Join-Path $env:LOCALAPPDATA 'op-reason\log.jsonl'
 
 function Reset-Fake {
   Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $fakeDir 'calls.jsonl'), $log
-  foreach ($n in @('FAKE_RC', 'FAKE_WHOAMI_RC', 'FAKE_ERR_TEXT', 'FAKE_SLEEP_MS', 'FAKE_OUT', 'FAKE_NO_STDIN', 'OP_SERVICE_ACCOUNT_TOKEN', 'OP_CONNECT_HOST', 'OPREASON_LOCK_WAIT')) {
+  foreach ($n in @('FAKE_RC', 'FAKE_WHOAMI_RC', 'FAKE_ERR_TEXT', 'FAKE_SLEEP_MS', 'FAKE_OUT', 'FAKE_NO_STDIN', 'FAKE_STDIN_FILE', 'OP_SERVICE_ACCOUNT_TOKEN', 'OP_CONNECT_HOST', 'OPREASON_LOCK_WAIT')) {
     [Environment]::SetEnvironmentVariable($n, $null, 'Process')
   }
 }
@@ -69,8 +73,10 @@ function Invoke-Cmd([string]$cmdline) {
 }
 
 function Test-SameBytes([string]$a, [string]$b) {
-  $x = [System.IO.File]::ReadAllBytes($a)
-  $y = [System.IO.File]::ReadAllBytes($b)
+  return (Test-Bytes ([System.IO.File]::ReadAllBytes($a)) ([System.IO.File]::ReadAllBytes($b)))
+}
+
+function Test-Bytes([byte[]]$x, [byte[]]$y) {
   if ($x.Length -ne $y.Length) { return $false }
   for ($k = 0; $k -lt $x.Length; $k++) { if ($x[$k] -ne $y[$k]) { return $false } }
   return $true
@@ -109,6 +115,63 @@ Check "the caller's environment and console encoding are put back" ($env:OP_CONN
 Reset-Fake
 $piped = ('{"title":"piped"}' | & $entry --reason 'pipe a template' item create --dry-run -)
 Check 'from PowerShell, pipeline input reaches op on stdin' ((@($piped) -join "`n") -ceq '{"title":"piped"}') ("got: " + (@($piped) -join '|'))
+
+Write-Host '== A byte order mark in front of an item template'
+# Windows PowerShell 5.1 writes the preamble of [Console]::InputEncoding first into a native command's stdin: with the
+# console's input code page UTF-8 that is EF BB BF, whatever $OutputEncoding says. Make it so where there is a console
+# (without one the checks still hold, with no mark to take off). Through op-reason.cmd, op's "-" (read the template from
+# stdin) is left out: powershell.exe -File cannot take a bare "-" as an argument, and op reads a piped template without
+# it.
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$bom = [byte[]](0xEF, 0xBB, 0xBF)
+$stdinCopy = Join-Path $work 'stdin.bin'
+$inBefore = $null
+try { $inBefore = [Console]::InputEncoding; [Console]::InputEncoding = [System.Text.Encoding]::UTF8 } catch { $inBefore = $null }
+$preamble = -1
+try { $preamble = [Console]::InputEncoding.GetPreamble().Length } catch { }
+Reset-Fake
+$env:FAKE_STDIN_FILE = $stdinCopy
+$null = ('{"title":"piped"}' | & $entry --reason 'pipe a template' item create -)
+$got = [System.IO.File]::ReadAllBytes($stdinCopy)
+$preambleAfter = -2
+try { $preambleAfter = [Console]::InputEncoding.GetPreamble().Length } catch { $preambleAfter = -1 }
+Check 'from PowerShell: op gets the piped item template without a byte order mark; the input encoding is put back' (
+  (Test-Bytes $got $utf8.GetBytes("{`"title`":`"piped`"}`r`n")) -and $preambleAfter -eq $preamble) ("preamble=$preamble after=$preambleAfter got=" + [BitConverter]::ToString($got))
+
+# Piped to op-reason.cmd: ASCII text, since how PowerShell encodes the rest depends on $OutputEncoding, which a script
+# that another script runs (as a CI step does) cannot change for its pipes
+Reset-Fake
+$env:FAKE_STDIN_FILE = $stdinCopy
+$null = ('{"title":"piped"}' | & $shim --reason 'pipe a template' item create --vault v)
+$got = [System.IO.File]::ReadAllBytes($stdinCopy)
+$calls = @(Get-Calls)
+Check 'piped to op-reason.cmd: op gets the item template without the byte order mark' (
+  (Test-Bytes $got $utf8.GetBytes("{`"title`":`"piped`"}`r`n")) -and $calls.Count -ge 1 -and $calls[0].stdin -eq 'pipe') ("got=" + [BitConverter]::ToString($got) + ' calls=' + ($calls | ConvertTo-Json -Compress))
+
+# A file with a mark through op-reason.cmd, byte for byte (non-ASCII text too)
+$want = $utf8.GetBytes('{"title":"caf' + [char]0xe9 + '"}' + "`r`n")
+$bomFile = Join-Path $work 'bom-template.json'
+[System.IO.File]::WriteAllBytes($bomFile, [byte[]](@($bom) + @($want)))
+Reset-Fake
+$env:FAKE_STDIN_FILE = $stdinCopy
+$rc = Invoke-Cmd ('"' + $shim + '" --reason "a template file with a mark" item create --vault v < "' + $bomFile + '"')
+$got = [System.IO.File]::ReadAllBytes($stdinCopy)
+Check 'op-reason.cmd < a file with a byte order mark: op gets the item template without it' ($rc -eq 0 -and (Test-Bytes $got $want)) ("rc=$rc got=" + [BitConverter]::ToString($got))
+
+$bomOnly = Join-Path $work 'bom-only.json'
+[System.IO.File]::WriteAllBytes($bomOnly, $bom)
+Reset-Fake
+$env:FAKE_NO_STDIN = '1'
+$rc = Invoke-Cmd ('"' + $shim + '" --reason "only the mark" item edit x notesPlain=a < "' + $bomOnly + '"')
+$calls = @(Get-Calls)
+Check 'op-reason.cmd: only the byte order mark (an empty template) gives op.exe NUL' ($rc -eq 0 -and $calls.Count -ge 1 -and $calls[0].stdin -eq 'char') ("rc=$rc calls=" + ($calls | ConvertTo-Json -Compress))
+
+Reset-Fake
+$env:FAKE_STDIN_FILE = $stdinCopy
+$rc = Invoke-Cmd ('"' + $shim + '" --reason "read" item get x < "' + $bomFile + '"')
+$got = [System.IO.File]::ReadAllBytes($stdinCopy)
+Check 'other calls keep the bytes as they are (stdin with a mark)' ($rc -eq 0 -and (Test-Bytes $got ([System.IO.File]::ReadAllBytes($bomFile)))) ("rc=$rc got=" + [BitConverter]::ToString($got))
+if ($null -ne $inBefore) { try { [Console]::InputEncoding = $inBefore } catch { } }
 
 Write-Host '== The references a call reads'
 Reset-Fake
