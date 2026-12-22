@@ -138,20 +138,18 @@ try { $preambleAfter = [Console]::InputEncoding.GetPreamble().Length } catch { $
 Check 'from PowerShell: op gets the piped item template without a byte order mark; the input encoding is put back' (
   (Test-Bytes $got $utf8.GetBytes("{`"title`":`"piped`"}`r`n")) -and $preambleAfter -eq $preamble) ("preamble=$preamble after=$preambleAfter got=" + [BitConverter]::ToString($got))
 
-# What an agent pipes: UTF-8 without a mark in $OutputEncoding (the mark still comes from the input encoding)
-$templateText = '{"title":"caf' + [char]0xe9 + '"}'
-$want = $utf8.GetBytes($templateText + "`r`n")
-$psOutEnc = $OutputEncoding
-$OutputEncoding = $utf8
+# Piped to op-reason.cmd: ASCII text, since how PowerShell encodes the rest depends on $OutputEncoding, which a script
+# that another script runs (as a CI step does) cannot change for its pipes
 Reset-Fake
 $env:FAKE_STDIN_FILE = $stdinCopy
-$null = ($templateText | & $shim --reason 'pipe a template' item create --vault v)
-$OutputEncoding = $psOutEnc
+$null = ('{"title":"piped"}' | & $shim --reason 'pipe a template' item create --vault v)
 $got = [System.IO.File]::ReadAllBytes($stdinCopy)
 $calls = @(Get-Calls)
 Check 'piped to op-reason.cmd: op gets the item template without the byte order mark' (
-  (Test-Bytes $got $want) -and $calls.Count -ge 1 -and $calls[0].stdin -eq 'pipe') ("got=" + [BitConverter]::ToString($got) + ' calls=' + ($calls | ConvertTo-Json -Compress))
+  (Test-Bytes $got $utf8.GetBytes("{`"title`":`"piped`"}`r`n")) -and $calls.Count -ge 1 -and $calls[0].stdin -eq 'pipe') ("got=" + [BitConverter]::ToString($got) + ' calls=' + ($calls | ConvertTo-Json -Compress))
 
+# A file with a mark through op-reason.cmd, byte for byte (non-ASCII text too)
+$want = $utf8.GetBytes('{"title":"caf' + [char]0xe9 + '"}' + "`r`n")
 $bomFile = Join-Path $work 'bom-template.json'
 [System.IO.File]::WriteAllBytes($bomFile, [byte[]](@($bom) + @($want)))
 Reset-Fake
