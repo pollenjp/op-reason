@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>op-reason app icon</title>
+  <defs>
+    <linearGradient id="op-bg" x1="16" y1="16" x2="240" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="op-sheen" x1="128" y1="16" x2="128" y2="148" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="op-bubble" x1="88" y1="52" x2="208" y2="144" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EFF6FF"/>
+      <stop offset="100%" stop-color="#93C5FD"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded square tile -->
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#op-bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#op-sheen)"/>
+  <rect x="17" y="17" width="222" height="222" rx="51" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="2"/>
+
+  <!-- Back layer: Reason speech bubble (upper-right) -->
+  <path d="M104 54 H188 C200 54 208 62 208 74 V116 C208 128 200 136 188 136 H146 L124 152 V136 H104 C92 136 84 128 84 116 V74 C84 62 92 54 104 54 Z"
+        fill="url(#op-bubble)" fill-opacity="0.94"/>
+  <!-- Reason text lines inside bubble -->
+  <rect x="106" y="76" width="80" height="12" rx="6" fill="#1D4ED8" fill-opacity="0.72"/>
+  <rect x="106" y="99" width="54" height="12" rx="6" fill="#1D4ED8" fill-opacity="0.50"/>
+
+  <!-- Subtle shadow behind key for clean separation -->
+  <g transform="translate(0, 6)" opacity="0.24">
+    <circle cx="88" cy="162" r="32" fill="none" stroke="#0F172A" stroke-width="18"/>
+    <rect x="116" y="153" width="88" height="18" rx="9" fill="#0F172A"/>
+    <rect x="154" y="167" width="16" height="27" rx="6" fill="#0F172A"/>
+    <rect x="180" y="167" width="16" height="20" rx="6" fill="#0F172A"/>
+  </g>
+
+  <!-- Front layer: Crisp white key -->
+  <circle cx="88" cy="162" r="32" fill="none" stroke="#FFFFFF" stroke-width="18"/>
+  <rect x="116" y="153" width="88" height="18" rx="9" fill="#FFFFFF"/>
+  <rect x="154" y="167" width="16" height="27" rx="6" fill="#FFFFFF"/>
+  <rect x="180" y="167" width="16" height="20" rx="6" fill="#FFFFFF"/>
+</svg>

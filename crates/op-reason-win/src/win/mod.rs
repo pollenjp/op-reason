@@ -9,6 +9,7 @@ pub mod batch;
 pub mod console;
 pub mod hold;
 pub mod holder;
+pub mod icon;
 pub mod job;
 pub mod mutex;
 pub mod opexe;

@@ -1,5 +1,5 @@
-//! Embeds Windows resources (`RT_VERSION` / `VS_VERSION_INFO` and `RT_MANIFEST`) into `op-reason.exe` in a single
-//! `.res` compiled with the Windows SDK's `rc.exe` via `winresource`.
+//! Embeds Windows resources (`RT_VERSION` / `VS_VERSION_INFO`, `RT_GROUP_ICON`, and `RT_MANIFEST`) into
+//! `op-reason.exe` in a single `.res` compiled with the Windows SDK's `rc.exe` via `winresource`.
 //!
 //! `RT_VERSION` populates `FileVersion` / `ProductVersion` (both numeric `VS_FIXEDFILEINFO` and string table, tracking
 //! `Cargo.toml`) and metadata (`ProductName`, `FileDescription`, `OriginalFilename`, `InternalName`, `CompanyName`) so
@@ -41,8 +41,24 @@ fn embed_resources() {
     )
     .expect("could not write the manifest");
 
+    let icon_path = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"),
+    )
+    .join(manifest::APP_ICON_REL_PATH);
+    assert!(
+        icon_path.is_file(),
+        "application icon is missing: {}",
+        icon_path.display()
+    );
+
     let mut res = winresource::WindowsResource::new();
     res.set_language(manifest::LANG_EN_US)
+        .set_icon_with_id(
+            icon_path
+                .to_str()
+                .expect("application icon path must be valid UTF-8"),
+            &manifest::APP_ICON_ID.to_string(),
+        )
         .set_version_info(winresource::VersionInfo::FILEVERSION, ver_num)
         .set_version_info(winresource::VersionInfo::PRODUCTVERSION, ver_num)
         .set("FileVersion", &ver_str)
@@ -67,6 +83,7 @@ fn embed_resources() {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/manifest.rs");
+    println!("cargo:rerun-if-changed=assets/icon.ico");
     #[cfg(windows)]
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         embed_resources();

@@ -4,7 +4,7 @@
   Design: docs/superpowers/specs/2026-12-07-windows-installer-design.md
 
   Built by .github/scripts/windows-msi.ps1 with:
-    candle.exe -arch x64 -dProductVersion=<X.Y.Z> -dStageDir=<stage> -dLicenseRtf=<rtf> installer\windows\op-reason.wxs
+    candle.exe -arch x64 -dProductVersion=<X.Y.Z> -dStageDir=<stage> -dLicenseRtf=<rtf> -dAppIcon=<ico> installer\windows\op-reason.wxs
     light.exe -ext WixUIExtension -sice:ICE91 -out <out>\op-reason-windows.msi op-reason.wixobj
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
@@ -27,6 +27,8 @@
 
     <!-- Default level 100: Level 1 features install by default; Level 1000 features are opt-in. -->
     <Property Id="INSTALLLEVEL" Value="100" />
+    <Icon Id="OpReasonIcon.ico" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="OpReasonIcon.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/pollenjp/op-reason" />
     <Property Id="ARPHELPLINK" Value="https://github.com/pollenjp/op-reason#readme" />
 

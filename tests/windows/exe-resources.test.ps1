@@ -1,6 +1,6 @@
 #Requires -Version 7
-# Verifies that the built op-reason.exe embeds both PE VS_VERSION_INFO (RT_VERSION) matching Cargo.toml and the full
-# application manifest (RT_MANIFEST, type 24, id 1).
+# Verifies that the built op-reason.exe embeds PE VS_VERSION_INFO (RT_VERSION) matching Cargo.toml, the full
+# application manifest (RT_MANIFEST, type 24, id 1), and the multi-size application icon (RT_GROUP_ICON, type 14, id 1).
 #
 #   pwsh -File tests\windows\exe-resources.test.ps1 -Exe crates\op-reason-win\target\release\op-reason.exe
 param(
@@ -71,15 +71,15 @@ public static class OpReasonPeManifestReader {
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint SizeofResource(IntPtr hModule, IntPtr hResInfo);
 
-    public static string ReadManifest(string path) {
+    public static byte[] ReadResourceBytes(string path, int resourceId, int resourceType) {
         IntPtr hMod = LoadLibraryExW(path, IntPtr.Zero, LOAD_LIBRARY_AS_DATAFILE);
         if (hMod == IntPtr.Zero) {
             throw new InvalidOperationException("LoadLibraryExW failed: " + Marshal.GetLastWin32Error());
         }
         try {
-            IntPtr hRes = FindResourceW(hMod, new IntPtr(1), new IntPtr(24));
+            IntPtr hRes = FindResourceW(hMod, new IntPtr(resourceId), new IntPtr(resourceType));
             if (hRes == IntPtr.Zero) {
-                throw new InvalidOperationException("RT_MANIFEST (type=24, id=1) not found: " + Marshal.GetLastWin32Error());
+                throw new InvalidOperationException("Resource (type=" + resourceType + ", id=" + resourceId + ") not found: " + Marshal.GetLastWin32Error());
             }
             uint size = SizeofResource(hMod, hRes);
             if (size == 0) {
@@ -95,10 +95,14 @@ public static class OpReasonPeManifestReader {
             }
             byte[] buf = new byte[size];
             Marshal.Copy(ptr, buf, 0, (int)size);
-            return Encoding.UTF8.GetString(buf);
+            return buf;
         } finally {
             FreeLibrary(hMod);
         }
+    }
+
+    public static string ReadManifest(string path) {
+        return Encoding.UTF8.GetString(ReadResourceBytes(path, 1, 24));
     }
 }
 '@
@@ -145,5 +149,32 @@ $codePage = $doc.SelectSingleNode('/asm:assembly/asmv3:application/asmv3:windows
 Check 'activeCodePage is UTF-8' `
   ($null -ne $codePage -and $codePage.InnerText -eq 'UTF-8') `
   "got=$($codePage.OuterXml)"
+
+Write-Host "## 3. Embedded RT_GROUP_ICON (type=14, id=1)"
+$grpBytes = [OpReasonPeManifestReader]::ReadResourceBytes($Exe, 1, 14)
+$grpReserved = [BitConverter]::ToUInt16($grpBytes, 0)
+$grpType = [BitConverter]::ToUInt16($grpBytes, 2)
+$grpCount = [BitConverter]::ToUInt16($grpBytes, 4)
+# GRPICONDIRENTRY is 14 bytes (vs 16 bytes in an .ico file): bWidth(1) bHeight(1) ... nID(2)
+$grpSizes = @()
+for ($i = 0; $i -lt $grpCount; $i++) {
+  $off = 6 + $i * 14
+  $w = $grpBytes[$off]; if ($w -eq 0) { $w = 256 }
+  $grpSizes += [int]$w
+}
+$grpSizesSorted = ($grpSizes | Sort-Object) -join ','
+Write-Host "  GRPICONDIR reserved=$grpReserved type=$grpType count=$grpCount sizes=$grpSizesSorted"
+Check 'RT_GROUP_ICON id=1 has valid header (reserved=0, type=1)' ($grpReserved -eq 0 -and $grpType -eq 1) "reserved=$grpReserved type=$grpType"
+Check 'RT_GROUP_ICON id=1 embeds all 7 sizes (16,24,32,48,64,128,256)' ($grpSizesSorted -eq '16,24,32,48,64,128,256') "got='$grpSizesSorted'"
+
+Add-Type -AssemblyName System.Drawing
+$extracted = [System.Drawing.Icon]::ExtractAssociatedIcon($Exe)
+try {
+  Check 'ExtractAssociatedIcon returns a non-null icon with positive dimensions' `
+    ($null -ne $extracted -and $extracted.Width -gt 0 -and $extracted.Height -gt 0) `
+    "icon=$($extracted.Width)x$($extracted.Height)"
+} finally {
+  if ($null -ne $extracted) { $extracted.Dispose() }
+}
 
 Complete-Tests

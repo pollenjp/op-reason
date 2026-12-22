@@ -1,6 +1,6 @@
 //! The portable part of the relay's icon in the notification area (design `2026-11-23-settings-design.md` §12): its
-//! tooltip and menu in English and Japanese, what each item runs, and the icon itself, drawn at run time (the exe has
-//! no icon resource).
+//! tooltip and menu in English and Japanese, and what each item runs. The icon image itself is loaded from the
+//! executable's embedded application icon resource (`assets/icon.ico`).
 
 use op_reason_core::lang::Lang;
 
@@ -101,70 +101,9 @@ pub fn line(lang: Lang, mode: &str, pid: u32, ours: bool) -> String {
     }
 }
 
-/// The icon's blue (the background of the key).
-const BLUE: [u8; 3] = [0x25, 0x63, 0xEB];
-const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
-/// Samples per pixel on each axis (anti-aliasing).
-const SAMPLES: u32 = 4;
-
-/// What covers the point (`x`, `y`) of a square of side 1: nothing, the blue rounded square, or the white key.
-fn paint_at(x: f32, y: f32) -> Option<[u8; 3]> {
-    let r = 0.22;
-    let (cx, cy) = (x.clamp(r, 1.0 - r), y.clamp(r, 1.0 - r));
-    if (x - cx).powi(2) + (y - cy).powi(2) > r * r {
-        return None;
-    }
-    // the key: a ring (its bow), a shaft to the right, and two teeth below it
-    let ring = (x - 0.34).powi(2) + (y - 0.5).powi(2);
-    let bow = ring <= 0.21f32.powi(2) && ring >= 0.09f32.powi(2);
-    let shaft = (0.5..=0.86).contains(&x) && (y - 0.5).abs() <= 0.065;
-    let teeth =
-        ((0.64..=0.72).contains(&x) || (0.78..=0.86).contains(&x)) && (0.5..=0.7).contains(&y);
-    Some(if bow || shaft || teeth { WHITE } else { BLUE })
-}
-
-/// The icon's pixels, `size` × `size`, top row first, as 0xAARRGGBB with straight (not premultiplied) alpha.
-pub fn icon_pixels(size: u32) -> Vec<u32> {
-    let n = size.max(1);
-    let step = 1.0 / (n * SAMPLES) as f32;
-    let mut out = Vec::with_capacity((n * n) as usize);
-    for py in 0..n {
-        for px in 0..n {
-            let (mut covered, mut sum) = (0u32, [0u32; 3]);
-            for sy in 0..SAMPLES {
-                for sx in 0..SAMPLES {
-                    let x = ((px * SAMPLES + sx) as f32 + 0.5) * step;
-                    let y = ((py * SAMPLES + sy) as f32 + 0.5) * step;
-                    if let Some(c) = paint_at(x, y) {
-                        covered += 1;
-                        for (s, v) in sum.iter_mut().zip(c) {
-                            *s += u32::from(v);
-                        }
-                    }
-                }
-            }
-            let pixel = if covered == 0 {
-                0
-            } else {
-                let alpha = covered * 255 / (SAMPLES * SAMPLES);
-                let [r, g, b] = sum.map(|s| s / covered);
-                alpha << 24 | r << 16 | g << 8 | b
-            };
-            out.push(pixel);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn at(pixels: &[u32], size: u32, x: f32, y: f32) -> u32 {
-        let px = ((x * size as f32) as u32).min(size - 1);
-        let py = ((y * size as f32) as u32).min(size - 1);
-        pixels[(py * size + px) as usize]
-    }
 
     #[test]
     fn the_tip_and_the_menu_in_both_languages() {
@@ -188,19 +127,5 @@ mod tests {
             Item::Hide.args(),
             ["--settings", "set", "relay.tray-icon", "off"]
         );
-    }
-
-    #[test]
-    fn the_icon_is_a_white_key_on_a_blue_rounded_square() {
-        for size in [16, 20, 24, 32, 48] {
-            let p = icon_pixels(size);
-            assert_eq!(p.len(), (size * size) as usize);
-            assert_eq!(p[0] >> 24, 0, "a corner is clear ({size})");
-            let blue = 0xFF00_0000 | 0x25 << 16 | 0x63 << 8 | 0xEB;
-            assert_eq!(at(&p, size, 0.5, 0.15), blue, "the background ({size})");
-            assert_eq!(at(&p, size, 0.34, 0.5), blue, "the bow's hole ({size})");
-            assert_eq!(at(&p, size, 0.6, 0.5), 0xFFFF_FFFF, "the shaft ({size})");
-        }
-        assert_eq!(icon_pixels(32), icon_pixels(32), "the same every time");
     }
 }
