@@ -1,7 +1,15 @@
-//! Application manifest XML and PE `VS_VERSION_INFO` metadata for `op-reason.exe`.
+//! Application manifest XML, PE `VS_VERSION_INFO` metadata, and application icon resource ID for `op-reason.exe`.
 //!
 //! Included both from `src/lib.rs` (for portable unit tests on Linux and Windows) and from `build.rs` (on Windows, to
 //! generate `$OUT_DIR/op-reason.exe.manifest` and populate `winresource`).
+
+/// Resource ID of the application icon (`RT_GROUP_ICON`) embedded in `op-reason.exe` via `winresource`.
+///
+/// ID `1` is the lowest integer ID, matching `winresource::WindowsResource::set_icon`, so Windows Explorer and
+/// shortcuts pick it as icon index 0.
+pub const APP_ICON_ID: u16 = 1;
+/// Relative path from `crates/op-reason-win` to the multi-size application `.ico` file.
+pub const APP_ICON_REL_PATH: &str = "assets/icon.ico";
 
 /// Product name embedded in `VS_VERSION_INFO` (`ProductName`) and the manifest's `assemblyIdentity`.
 pub const PRODUCT_NAME: &str = "op-reason";
@@ -157,5 +165,61 @@ mod tests {
     #[should_panic(expected = "does not fit a Windows version part")]
     fn parse_version_part_rejects_overflow() {
         let _ = parse_version_part("CARGO_PKG_VERSION_PATCH", "65536");
+    }
+
+    #[test]
+    fn app_icon_ico_has_all_expected_png_sizes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(APP_ICON_REL_PATH);
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        assert!(bytes.len() >= 6, "ICO header too short");
+        let reserved = u16::from_le_bytes([bytes[0], bytes[1]]);
+        let kind = u16::from_le_bytes([bytes[2], bytes[3]]);
+        let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+        assert_eq!(reserved, 0, "ICO reserved field must be 0");
+        assert_eq!(kind, 1, "ICO type must be 1 (icon)");
+        let mut sizes = Vec::with_capacity(count);
+        for i in 0..count {
+            let entry = 6 + i * 16;
+            assert!(
+                entry + 16 <= bytes.len(),
+                "truncated ICO directory entry {i}"
+            );
+            let w = if bytes[entry] == 0 {
+                256u32
+            } else {
+                u32::from(bytes[entry])
+            };
+            let h = if bytes[entry + 1] == 0 {
+                256u32
+            } else {
+                u32::from(bytes[entry + 1])
+            };
+            assert_eq!(w, h, "icon entry {i} must be square ({w}x{h})");
+            let img_len = u32::from_le_bytes([
+                bytes[entry + 8],
+                bytes[entry + 9],
+                bytes[entry + 10],
+                bytes[entry + 11],
+            ]) as usize;
+            let img_off = u32::from_le_bytes([
+                bytes[entry + 12],
+                bytes[entry + 13],
+                bytes[entry + 14],
+                bytes[entry + 15],
+            ]) as usize;
+            assert!(
+                img_len >= 8 && img_off + img_len <= bytes.len(),
+                "icon entry {i} payload out of bounds"
+            );
+            assert_eq!(
+                &bytes[img_off..img_off + 8],
+                b"\x89PNG\r\n\x1a\n",
+                "icon entry {i} ({w}x{h}) must be PNG-in-ICO"
+            );
+            sizes.push(w);
+        }
+        sizes.sort_unstable();
+        assert_eq!(sizes, vec![16, 24, 32, 48, 64, 128, 256]);
     }
 }

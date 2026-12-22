@@ -1,4 +1,4 @@
-# op-reason
+# <img src="docs/images/icon.svg" alt="" width="56" height="56" align="absmiddle"> op-reason
 
 English: [README.md](README.md)
 

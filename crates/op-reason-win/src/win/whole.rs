@@ -494,12 +494,15 @@ fn register_class() -> windows::core::Result<()> {
     }
     // SAFETY: registering a window class with a static name and a valid window procedure.
     unsafe {
-        let hinstance = GetModuleHandleW(None)?;
+        let hinstance = GetModuleHandleW(None)?.into();
+        let (h_icon, h_icon_sm) = super::icon::class_icons(hinstance);
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),
-            hInstance: hinstance.into(),
+            hInstance: hinstance,
+            hIcon: h_icon,
+            hIconSm: h_icon_sm,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             lpszClassName: CLASS_NAME,
             ..Default::default()

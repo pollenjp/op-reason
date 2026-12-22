@@ -62,8 +62,10 @@ $light = Join-Path $wix 'light.exe'
 
 $wxs = Join-Path $root 'installer/windows/op-reason.wxs'
 $licenseRtf = Join-Path $root 'installer/windows/LICENSE.rtf'
+$appIcon = Join-Path $root 'crates/op-reason-win/assets/icon.ico'
 if (-not (Test-Path -LiteralPath $wxs)) { throw "Missing WiX source: $wxs" }
 if (-not (Test-Path -LiteralPath $licenseRtf)) { throw "Missing license RTF: $licenseRtf" }
+if (-not (Test-Path -LiteralPath $appIcon)) { throw "Missing app icon: $appIcon" }
 if (-not (Test-Path -LiteralPath $Exe)) { throw "Missing executable: $Exe" }
 
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -95,6 +97,7 @@ try {
     "-dProductVersion=$productVersion" `
     "-dStageDir=$stage" `
     "-dLicenseRtf=$licenseRtf" `
+    "-dAppIcon=$appIcon" `
     -out $wixobj `
     $wxs
   if ($LASTEXITCODE -ne 0) { throw "candle.exe failed with exit code $LASTEXITCODE" }
@@ -157,9 +160,11 @@ public static class OpReasonMsiReader {
   $gotVersion = [OpReasonMsiReader]::GetProperty($msi, 'ProductVersion')
   $gotName = [OpReasonMsiReader]::GetProperty($msi, 'ProductName')
   $gotAllUsers = [OpReasonMsiReader]::GetProperty($msi, 'ALLUSERS')
+  $gotArpIcon = [OpReasonMsiReader]::GetProperty($msi, 'ARPPRODUCTICON')
   if ($gotVersion -ne $productVersion) { throw "MSI ProductVersion is '$gotVersion', expected '$productVersion'" }
   if ($gotName -ne 'op-reason') { throw "MSI ProductName is '$gotName', expected 'op-reason'" }
   if ($gotAllUsers) { throw "MSI defines ALLUSERS='$gotAllUsers'; must be strictly per-user" }
+  if ($gotArpIcon -ne 'OpReasonIcon.ico') { throw "MSI ARPPRODUCTICON is '$gotArpIcon', expected 'OpReasonIcon.ico'" }
 
   $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower()
   [IO.File]::WriteAllText("$msi.sha256", "$hash  $name.msi`n")

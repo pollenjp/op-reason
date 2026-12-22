@@ -10,6 +10,7 @@ $root = (Resolve-Path (Join-Path $here '..\..')).Path
 
 $wxsPath = Join-Path $root 'installer\windows\op-reason.wxs'
 $rtfPath = Join-Path $root 'installer\windows\LICENSE.rtf'
+$iconPath = Join-Path $root 'crates\op-reason-win\assets\icon.ico'
 $distPath = Join-Path $root '.github\scripts\windows-dist.ps1'
 $msiScriptPath = Join-Path $root '.github\scripts\windows-msi.ps1'
 $shortcutRsPath = Join-Path $root 'crates\op-reason-win\src\win\settings\shortcut.rs'
@@ -18,6 +19,7 @@ Write-Host '## WiX source (installer/windows/op-reason.wxs)'
 
 Check 'op-reason.wxs exists' (Test-Path -LiteralPath $wxsPath) $wxsPath
 Check 'LICENSE.rtf exists' (Test-Path -LiteralPath $rtfPath) $rtfPath
+Check 'app icon exists' (Test-Path -LiteralPath $iconPath) $iconPath
 Check 'windows-msi.ps1 exists' (Test-Path -LiteralPath $msiScriptPath) $msiScriptPath
 
 [xml]$xml = Get-Content -LiteralPath $wxsPath -Raw
@@ -47,6 +49,15 @@ Check 'MediaTemplate embeds cabinet' ($null -ne $mediaTemplate -and $mediaTempla
 
 $uiRef = $xml.SelectSingleNode('/w:Wix/w:Product/w:UIRef[@Id="WixUI_FeatureTree"]', $ns)
 Check 'uses WixUI_FeatureTree' ($null -ne $uiRef) 'missing WixUI_FeatureTree'
+
+$iconElem = $xml.SelectSingleNode('/w:Wix/w:Product/w:Icon[@Id="OpReasonIcon.ico"]', $ns)
+$arpIconProp = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="ARPPRODUCTICON"]', $ns)
+Check 'Icon OpReasonIcon.ico references $(var.AppIcon)' `
+  ($null -ne $iconElem -and $iconElem.SourceFile -eq '$(var.AppIcon)') `
+  "SourceFile=$($iconElem.SourceFile)"
+Check 'ARPPRODUCTICON points to OpReasonIcon.ico' `
+  ($null -ne $arpIconProp -and $arpIconProp.Value -eq 'OpReasonIcon.ico') `
+  "got '$($arpIconProp.Value)'"
 
 Write-Host '## Features, PATH, and shortcuts'
 
@@ -159,6 +170,7 @@ $msiEntry = Extract-QuotedList -Text $msiScriptText -VarName 'entry'
 
 Check 'windows-msi.ps1 $top matches windows-dist.ps1 $top' (($distTop -join ',') -eq ($msiTop -join ',')) "dist=$($distTop -join ',') msi=$($msiTop -join ',')"
 Check 'windows-msi.ps1 $entry matches windows-dist.ps1 $entry' (($distEntry -join ',') -eq ($msiEntry -join ',')) "dist=$($distEntry -join ',') msi=$($msiEntry -join ',')"
+Check 'windows-msi.ps1 passes -dAppIcon to candle.exe' ($msiScriptText -match '"-dAppIcon=\$appIcon"') 'missing -dAppIcon'
 
 $wantFiles = @(
   @('op-reason.exe') + ($distTop | ForEach-Object { Split-Path -Leaf $_ })

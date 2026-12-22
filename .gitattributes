@@ -2,5 +2,6 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.png binary
+*.ico binary
 # made by go tool make-readme-svgs: collapsed in diffs, left out of the language statistics
-docs/images/*.svg linguist-generated=true
+docs/images/readme-*.svg linguist-generated=true

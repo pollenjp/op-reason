@@ -1,6 +1,7 @@
 //! The relay's icon in the notification area (design `2026-11-23-settings-design.md` §12): a thread of its own with a
 //! hidden top-level window of the class `op-reason-ssh-relay-tray`, `Shell_NotifyIconW` with `NOTIFYICON_VERSION_4`,
-//! and an icon drawn at run time (the exe has no icon resource). The icon is added again when Explorer starts again
+//! and the executable's embedded application icon (`assets/icon.ico`, loaded at system small-icon DPI). The icon is
+//! added again when Explorer starts again
 //! (`TaskbarCreated`), and tried every two seconds until it is added (at logon the task may start the relay before
 //! Explorer has a taskbar). `relay.tray-icon` applies at once: a writer of `settings.json` posts
 //! `op-reason-settings-changed`, and the window reads the file again. The menu's actions run `op-reason.exe --settings
@@ -17,10 +18,6 @@ use std::thread;
 use op_reason_core::lang::{self, Lang};
 use op_reason_core::settings;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteObject,
-};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
@@ -29,25 +26,23 @@ use windows::Win32::System::Threading::{
     PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW,
     UpdateProcThreadAttribute,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
     NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, ChangeWindowMessageFilterEx,
-    CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DispatchMessageW, FindWindowW, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, HICON,
-    ICONINFO, KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW,
-    RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SM_MENUDROPALIGNMENT,
-    SetForegroundWindow, SetMenuDefaultItem, SetTimer, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu,
+    CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, FindWindowW, GetMessageW,
+    GetSystemMetrics, GetWindowThreadProcessId, HICON, KillTimer, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW, RegisterClassExW, RegisterWindowMessageW,
+    SM_MENUDROPALIGNMENT, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx,
     TranslateMessage, WINDOW_EX_STYLE, WM_COMMAND, WM_CONTEXTMENU, WM_NULL, WM_TIMER, WNDCLASSEXW,
     WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
-use super::app;
+use super::super::{app, icon};
 use crate::relay_opts::{SETTINGS_CHANGED, SETTINGS_FROM, TRAY_CALLBACK, TRAY_CLASS, TRAY_QUERY};
 use crate::tray_ui::{self, Item};
 
@@ -113,10 +108,13 @@ fn run(mode: String, ours: bool) {
         };
         let instance: HINSTANCE = module.into();
         let class_name = HSTRING::from(TRAY_CLASS);
+        let (h_icon, h_icon_sm) = icon::class_icons(instance);
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(tray_proc),
             hInstance: instance,
+            hIcon: h_icon,
+            hIconSm: h_icon_sm,
             lpszClassName: PCWSTR(class_name.as_ptr()),
             ..Default::default()
         };
@@ -141,12 +139,11 @@ fn run(mode: String, ours: bool) {
             return;
         };
         WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
-        let size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()).max(16) as u32;
         let tray = Tray {
             mode,
             ours,
             lang: Lang::En,
-            icon: make_icon(size).unwrap_or_default(),
+            icon: h_icon_sm,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             changed: RegisterWindowMessageW(&HSTRING::from(SETTINGS_CHANGED)),
             query: RegisterWindowMessageW(&HSTRING::from(TRAY_QUERY)),
@@ -168,51 +165,6 @@ fn run(mode: String, ours: bool) {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-    }
-}
-
-/// The icon drawn at `size` pixels (`tray_ui::icon_pixels`), with its alpha.
-fn make_icon(size: u32) -> Option<HICON> {
-    let pixels = tray_ui::icon_pixels(size);
-    let side = size as i32;
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: side,
-            // top row first
-            biHeight: -side,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    // SAFETY: the DIB section has room for size × size pixels of 32 bits; the mask's bits outlive its making; the
-    // bitmaps are deleted once the icon holds its own copies.
-    unsafe {
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let color = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        if bits.is_null() {
-            let _ = DeleteObject(color.into());
-            return None;
-        }
-        // 0xAARRGGBB in memory is B, G, R, A: what a 32-bit DIB holds
-        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
-        let row = size.div_ceil(16) as usize * 2;
-        let zeros = vec![0u8; row * size as usize];
-        let mask = CreateBitmap(side, side, 1, 1, Some(zeros.as_ptr() as *const c_void));
-        let icon = CreateIconIndirect(&ICONINFO {
-            fIcon: true.into(),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask,
-            hbmColor: color,
-        })
-        .ok();
-        let _ = DeleteObject(color.into());
-        let _ = DeleteObject(mask.into());
-        icon
     }
 }
 

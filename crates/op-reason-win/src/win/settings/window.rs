@@ -226,11 +226,14 @@ pub fn run(lang: Lang) -> i32 {
 fn register_class(instance: HINSTANCE) -> windows::core::Result<()> {
     // SAFETY: a class with a static name and a valid window procedure; the structure outlives the call.
     unsafe {
+        let (h_icon, h_icon_sm) = super::super::icon::class_icons(instance);
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
+            hIcon: h_icon,
+            hIconSm: h_icon_sm,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut c_void),
             lpszClassName: CLASS_NAME,
