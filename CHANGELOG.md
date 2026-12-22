@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **An item template piped from Windows PowerShell 5.1 loses its byte order mark.** `powershell.exe` puts a UTF-8
+  byte order mark (EF BB BF) in front of what it pipes to a program when the console's input code page is UTF-8,
+  whatever `$OutputEncoding` says (`[Console]::InputEncoding` adds it), and `$json | op-reason --reason … item create
+  … -` failed after the approval with op's `invalid JSON in piped input`. op-reason now takes a leading mark off the
+  template that `op item create` and `op item edit` read from stdin, before `op.exe` gets it: in `op-reason.exe`, in
+  `op-reason` on WSL, and in the PowerShell entry (`op-reason.ps1` sets the input encoding to UTF-8 without a mark while
+  it pipes to the launcher, and through `op-reason.cmd` it reads the template itself). A template that was only the
+  mark counts as empty, so `op.exe` gets `NUL`; other calls get their stdin as it is. The guide
+  (`op-reason --skill`) and the READMEs say where the mark comes from and, for op-reason 0.12.1 and earlier, to pass a
+  UTF-8 file without one with `--template` and stdin from `NUL`; through `op-reason.cmd`, op's last `-` is left out
+  (Windows PowerShell's `-File` cannot pass a bare `-`).
+- **On Windows the coding agents' hook refuses a direct call of the 1Password CLI.** There `op` is the 1Password CLI
+  itself, and an agent that ran it (`op …`, `op.exe …`, its full path) got 1Password's approval with no window and no
+  reason. `op-reason --hook claude|codex|agy` on Windows now denies such a command (also behind wrappers and inside
+  `bash -c` and `pwsh -Command`), with a message that tells the agent to run the same call as
+  `op-reason --reason "…" <op arguments>` and to read `op-reason --skill`. `op` alone, `op --version`, `op --help`,
+  `op help …` and `op <command> --help` run, as do `op-reason`, words that only mention op, `wsl.exe … op …` and the
+  command of a `forward` tool; on WSL and Linux, where `op` is op-reason, nothing changes. `"deny-op": false` in
+  `hook.json` turns it off.
+
 ## 0.12.1 — 2026-12-22
 
 - **Application icon across the Windows executable, windows, tray, MSI installer, and READMEs.** Added an original

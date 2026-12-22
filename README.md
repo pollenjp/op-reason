@@ -426,7 +426,8 @@ Agents that have not seen op-reason before should run `op-reason --skill` once: 
 reason and what to do when a call is denied or times out (do not retry; ask the user). To place it where Claude Code
 finds it by itself: `op-reason --settings set skill.windows on` on Windows, `set skill.wsl.<distribution> on` for a WSL
 distribution ([Settings](#settings)). For SSH keys, the hook `op-reason --hook claude|codex|agy` gives each SSH call of Claude Code,
-Codex CLI and Antigravity CLI a reason ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call)).
+Codex CLI and Antigravity CLI a reason ([Coding agents: a reason for each SSH call](#coding-agents-a-reason-for-each-ssh-call));
+on Windows the same hook also refuses a command that runs the 1Password CLI (`op`, `op.exe`) directly.
 
 ### Language
 
@@ -701,6 +702,14 @@ shell command, and it gives each call a reason
   shell reads as more than text, and `op-reason-ssh` and the relay on the other side decode it (op-reason of this
   version or later there). A reason given in the command goes on when it is a quoted string; one made of variables does
   not.
+- **On Windows, no direct call of the 1Password CLI.** There `op` is the 1Password CLI itself, and a call of it shows
+  1Password's approval with no window and no reason. A command that runs it (`op`, `op.exe` or its full path, also
+  behind the wrappers and inside `bash -c '…'` and `pwsh -Command …`) is denied, with a message that tells the agent to
+  run the same call as `op-reason --reason "…" <op arguments>` and to read `op-reason --skill`. `op` alone,
+  `op --version`, `op --help`, `op help …` and `op <command> --help` ask 1Password nothing and run; so do `op-reason …`,
+  words that only mention op (`grep 'op item get' docs`, `Get-Command op`), a program made of variables (`& $op …`),
+  `wsl.exe … op …` (in WSL `op` is op-reason) and the command of a tool of `forward` (it runs on another machine). On WSL
+  and Linux, where `op` is op-reason, nothing is denied. `"deny-op": false` in `hook.json` turns it off.
 
 Register the hook for Claude Code in its settings (`~/.claude/settings.json`), in exec form so that no shell reads the
 command:
@@ -772,6 +781,7 @@ on Windows, or the path in `OPREASON_HOOK_CONFIG`. op-reason reads it on each ca
 | --- | --- | --- |
 | `describe` | `true` | fill the reason from the description |
 | `require` | `true` | deny a command that visibly runs ssh without a reason |
+| `deny-op` | `true` | on Windows, deny a command that runs the 1Password CLI (`op`, `op.exe`) directly |
 | `ssh-commands` | `[]` | more programs that count as ssh (wrappers of ssh of your own) |
 | `forward` | `[]` | tools that run a command elsewhere. `command`: the words their commands start with (the program, then the words that follow it exactly); `env`: the arguments to add for each variable, with `{name}` and `{value}`, made of letters, digits and `_ = : . / + - %` only. The hook adds them right after the `command` words. The words after `--` are the command run elsewhere, which counts as a visible ssh as well |
 
@@ -990,6 +1000,15 @@ of their own and are recorded with `from: tray`.
   `op --reason "…" item edit <item ID> --vault <vault> 'notesPlain=…' </dev/null >/dev/null`. Up to 0.9.0 op got the
   pipe, and `op item edit` failed after the approval with `invalid JSON provided`
   ([design](docs/superpowers/specs/2026-12-04-op-stdin-design.md)).
+- **A byte order mark from Windows PowerShell 5.1.** `powershell.exe` puts a UTF-8 byte order mark (EF BB BF) in front
+  of what it pipes to a program when the console's input code page is UTF-8, whatever `$OutputEncoding` says
+  (`[Console]::InputEncoding` decides; PowerShell 7 adds none unless `$OutputEncoding` is `[Text.Encoding]::UTF8`), and
+  op takes a template with it for `invalid JSON in piped input`. op-reason takes the mark off the template of
+  `op item create` and `op item edit` (on Windows, from WSL and through the PowerShell entry), and a template that was
+  only the mark counts as empty (`NUL`); other calls get their stdin as it is. Up to 0.12.1 op got the mark: write the
+  template to a UTF-8 file without one and pass `--template <file>` with stdin from `NUL` instead. Through
+  `op-reason.cmd`, leave out op's last `-`: Windows PowerShell's `-File` cannot pass a bare `-` to the entry, and op
+  reads a piped template without it.
 - **Long-running `op run`.** The lock and the window stay until `op` exits. Avoid `op run` for servers; resolve the
   values and let `op` exit.
 - **A tool that kills the call.** If a tool stops `op-reason` while the prompt is open (for example a command
