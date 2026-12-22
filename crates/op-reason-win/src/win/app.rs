@@ -447,13 +447,16 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         stdin::reads_item_template(&op_text),
         console::stdin_caller(),
     );
-    let drained = ((template_on_stdin && console::stdin_is_readable())
-        || stdin_plan == stdin::Plan::Drain)
-        .then(|| {
-            let mut bytes = Vec::new();
-            let _ = std::io::stdin().lock().read_to_end(&mut bytes);
-            bytes
-        });
+    // The item template goes without the byte order mark that Windows PowerShell 5.1 puts in front of what it pipes
+    let drained = stdin::without_bom(
+        stdin_plan,
+        ((template_on_stdin && console::stdin_is_readable()) || stdin_plan == stdin::Plan::Drain)
+            .then(|| {
+                let mut bytes = Vec::new();
+                let _ = std::io::stdin().lock().read_to_end(&mut bytes);
+                bytes
+            }),
+    );
     let collected = (mode == Mode::Desktop).then(|| {
         let text = drained
             .as_deref()

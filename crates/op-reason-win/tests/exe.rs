@@ -1514,6 +1514,51 @@ fn the_entry_face_gives_op_item_edit_nul_for_an_empty_pipe_and_the_template_othe
 }
 
 #[test]
+fn the_entry_face_takes_the_byte_order_mark_off_an_item_template() {
+    // Windows PowerShell 5.1 puts EF BB BF in front of what it pipes to a native command
+    let _g = serial();
+    let create = [
+        s("--reason"),
+        s("create an item"),
+        s("item"),
+        s("create"),
+        s("-"),
+    ];
+    let sb = Sandbox::new("item-create-bom");
+    let template = "{\"title\":\"caf\u{e9}\"}\r\n".as_bytes();
+    let out = sb.run(&create, &[], &[b"\xEF\xBB\xBF", template].concat());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdin_of(&sb, 1), "pipe", "{}", sb.env_of(1));
+    assert_eq!(
+        out.stdout, template,
+        "op.exe got the template without the mark"
+    );
+
+    // only the mark: as empty as no template, so op.exe gets NUL
+    let sb = Sandbox::new("item-create-bom-only");
+    let out = sb.run(&create, &[], b"\xEF\xBB\xBF");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdin_of(&sb, 1), "char", "{}", sb.env_of(1));
+
+    // other calls keep the bytes as they are
+    let sb = Sandbox::new("document-create-bom");
+    let bytes = b"\xEF\xBB\xBFtext";
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("store a file"),
+            s("document"),
+            s("create"),
+            s("-"),
+        ],
+        &[],
+        bytes,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, bytes, "a document keeps its first bytes");
+}
+
+#[test]
 fn run_gives_op_nul_when_the_payload_says_stdin_null() {
     let _g = serial();
     let sb = Sandbox::new("run-stdin-null");

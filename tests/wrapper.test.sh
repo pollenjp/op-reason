@@ -79,8 +79,9 @@
 #   Log rotation at 1 MiB; nothing left under the state directory after a call (no run/ entries, no current.json, no
 #     temporary files); run/ entries older than an hour are removed, unless their call's process still runs
 #   stdin for op.exe (design 2026-12-04-op-stdin-design.md): op item create / edit with /dev/null, an empty stdin or a
-#     terminal → payload stdin "null"; with a template on stdin → "inherit" and op gets it; other calls: /dev/null →
-#     "null", a pipe, a file or a terminal → "inherit"
+#     terminal → payload stdin "null"; with a template on stdin → "inherit" and op gets it (without a UTF-8 byte order
+#     mark in front; only the mark → "null"); other calls: /dev/null → "null", a pipe, a file or a terminal → "inherit"
+#     (a mark stays)
 #   Non-UTF-8 argument bytes reach op unchanged; a removed current directory still runs; a closed stdout does not panic
 #   The language (design 2026-11-15-language-toggle-design.md §2 and §5)
 #     - LANG / LC_ALL alone no longer choose Japanese
@@ -1276,6 +1277,23 @@ if [[ ${edit_null} == null && -z ${edit_null_out} && ${edit_empty} == null && ${
   ok "op item edit / create: /dev/null and an empty stdin give op.exe NUL (service mode too); a template on stdin reaches op"
 else
   ng "op item edit / create: /dev/null and an empty stdin give op.exe NUL (service mode too); a template on stdin reaches op" "${detail}"
+fi
+reset
+# A UTF-8 byte order mark in front of the template (Windows PowerShell 5.1 pipes one): op gets the template without it,
+# and only the mark counts as empty
+printf '\357\273\277' >"${work}/bom.in"
+cat "${work}/bom.in" "${work}/item.json" >"${work}/item-bom.json"
+stdin_file=${work}/item-bom.json run_op createbom --reason "項目を作る" item create --vault v -
+create_bom=$(payload_stdin)
+stdin_file=${work}/bom.in run_op editbom --reason "メモを足す" item edit x 'notesPlain=a'
+edit_bom=$(payload_stdin 2)
+stdin_file=${work}/item-bom.json run_op getbom --reason "読む" item get -
+detail="create=${create_bom} edit=${edit_bom} out=$(od -An -tx1 "${work}/createbom.out" | head -1)"
+if [[ ${create_bom} == inherit && ${edit_bom} == null ]] && cmp -s "${work}/item.json" "${work}/createbom.out" \
+  && cmp -s "${work}/item-bom.json" "${work}/getbom.out"; then
+  ok "op item create / edit: the template loses its UTF-8 byte order mark (only the mark gives NUL); other calls keep it"
+else
+  ng "op item create / edit: the template loses its UTF-8 byte order mark (only the mark gives NUL); other calls keep it" "${detail}"
 fi
 reset
 run_op getnull --reason "読む" item get x

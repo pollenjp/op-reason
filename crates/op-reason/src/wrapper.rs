@@ -521,10 +521,15 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         stdin::reads_item_template(&op_text),
         signals::stdin_caller(),
     );
-    let mut drained = ((template_on_stdin && !std::io::stdin().is_terminal())
-        || stdin_plan == stdin::Plan::Drain
-        || procfs::op_upstream())
-    .then(lock::drain_stdin);
+    // The item template goes without a UTF-8 byte order mark in front (Windows PowerShell 5.1 puts one before what it
+    // pipes; a file written with one has it too)
+    let mut drained = stdin::without_bom(
+        stdin_plan,
+        ((template_on_stdin && !std::io::stdin().is_terminal())
+            || stdin_plan == stdin::Plan::Drain
+            || procfs::op_upstream())
+        .then(lock::drain_stdin),
+    );
 
     // Lock
     let wait = lock_wait();
