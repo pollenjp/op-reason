@@ -2,7 +2,7 @@
 # Makes the Windows MSI release asset, op-reason-windows.msi, and its SHA-256 file (the format of sha256sum, with a LF
 # line end), using WiX Toolset v3 (preinstalled on GitHub's windows-2025 runners).
 #
-# Embeds the exact same 11 files as op-reason-windows.zip (.github/scripts/windows-dist.ps1) in a per-user x64 MSI
+# Embeds the exact same 11 files as op-reason-windows.zip (go tool windows-dist) in a per-user x64 MSI
 # (design docs/superpowers/specs/2026-12-07-windows-installer-design.md).
 #
 #   pwsh -File .github/scripts/windows-msi.ps1 -Exe crates\op-reason-win\target\release\op-reason.exe -Out dist

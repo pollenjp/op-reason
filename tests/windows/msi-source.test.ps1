@@ -11,7 +11,7 @@ $root = (Resolve-Path (Join-Path $here '..\..')).Path
 $wxsPath = Join-Path $root 'installer\windows\op-reason.wxs'
 $rtfPath = Join-Path $root 'installer\windows\LICENSE.rtf'
 $iconPath = Join-Path $root 'crates\op-reason-win\assets\icon.ico'
-$distPath = Join-Path $root '.github\scripts\windows-dist.ps1'
+$distPath = Join-Path $root 'internal\windist\dist.go'
 $msiScriptPath = Join-Path $root '.github\scripts\windows-msi.ps1'
 $shortcutRsPath = Join-Path $root 'crates\op-reason-win\src\win\settings\shortcut.rs'
 
@@ -151,7 +151,7 @@ Check 'RemoveFolder cleans up INSTALLFOLDER, POWERSHELLENTRYDIR, and ProgramsFol
   (($removeDirs -join ',') -eq 'INSTALLFOLDER,POWERSHELLENTRYDIR,ProgramsFolder') `
   "got '$($removeDirs -join ',')'"
 
-Write-Host '## 1:1 file parity with windows-dist.ps1'
+Write-Host '## 1:1 file parity with internal/windist/dist.go (go tool windows-dist)'
 
 $distText = Get-Content -LiteralPath $distPath -Raw
 $msiScriptText = Get-Content -LiteralPath $msiScriptPath -Raw
@@ -163,13 +163,20 @@ function Extract-QuotedList([string]$Text, [string]$VarName) {
   @([regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
 }
 
-$distTop = Extract-QuotedList -Text $distText -VarName 'top'
-$distEntry = Extract-QuotedList -Text $distText -VarName 'entry'
+function Extract-GoStringSlice([string]$Text, [string]$VarName) {
+  if ($Text -notmatch ("(?ms)^var\s+" + [regex]::Escape($VarName) + "\s*=\s*\[\]string\{([^}]+)\}")) {
+    throw "Could not find var $VarName in Go source"
+  }
+  @([regex]::Matches($Matches[1], '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+}
+
+$distTop = Extract-GoStringSlice -Text $distText -VarName 'TopFiles'
+$distEntry = Extract-GoStringSlice -Text $distText -VarName 'EntryFiles'
 $msiTop = Extract-QuotedList -Text $msiScriptText -VarName 'top'
 $msiEntry = Extract-QuotedList -Text $msiScriptText -VarName 'entry'
 
-Check 'windows-msi.ps1 $top matches windows-dist.ps1 $top' (($distTop -join ',') -eq ($msiTop -join ',')) "dist=$($distTop -join ',') msi=$($msiTop -join ',')"
-Check 'windows-msi.ps1 $entry matches windows-dist.ps1 $entry' (($distEntry -join ',') -eq ($msiEntry -join ',')) "dist=$($distEntry -join ',') msi=$($msiEntry -join ',')"
+Check 'windows-msi.ps1 $top matches windist.TopFiles' (($distTop -join ',') -eq ($msiTop -join ',')) "dist=$($distTop -join ',') msi=$($msiTop -join ',')"
+Check 'windows-msi.ps1 $entry matches windist.EntryFiles' (($distEntry -join ',') -eq ($msiEntry -join ',')) "dist=$($distEntry -join ',') msi=$($msiEntry -join ',')"
 Check 'windows-msi.ps1 passes -dAppIcon to candle.exe' ($msiScriptText -match '"-dAppIcon=\$appIcon"') 'missing -dAppIcon'
 
 $wantFiles = @(
