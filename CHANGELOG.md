@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.1 — 2026-12-22
+
+- **Application icon across the Windows executable, windows, tray, MSI installer, and READMEs.** Added an original
+  application icon (`docs/images/icon.svg` and a multi-size PNG-in-ICO `crates/op-reason-win/assets/icon.ico` with
+  16–256 px frames). `op-reason.exe` now embeds it as `RT_GROUP_ICON` resource ID `1`, applies it as the window icon
+  (`hIcon` / `hIconSm`) on all approval, full-text, settings, pass-through, and tray-hint windows, and loads the SSH
+  relay's notification-area tray icon from the embedded resource instead of procedural pixel drawing. The Windows MSI
+  installer (`op-reason-windows.msi`) sets `ARPPRODUCTICON` so the icon appears in Windows Installed Apps (and Start
+  Menu / Desktop shortcuts pick up the embedded exe icon), and `README.md` / `README.ja.md` display it next to the top
+  heading.
+- **Maintenance and CI.** Replaced the Python README SVG generator with a pure Go standard-library tool
+  (`go tool make-readme-svgs`), removing `python3` from the Nix devShell, and simplified Windows CI to keep test
+  screenshots as workflow artifacts instead of pushing screenshot branches and posting PR comments.
+
 ## 0.12.0 — 2026-12-16
 
 - **Collapsible approval windows, app-branded header, fine-grained color settings, and test-window mode.**
