@@ -1020,6 +1020,8 @@ nix develop path:./nix                       # Rust, pwsh, fish, jq, shellcheck,
 cargo test --workspace                       # unit tests and the call table
 cargo build && bash tests/run-all.sh         # black-box tests with fake op-reason.exe, powershell.exe and op.exe
 go tool make-readme-svgs                     # the animations of the READMEs (docs/images/*.svg, Go via mise.toml)
+go tool release-notes                        # release notes from CHANGELOG.md and version agreement checks
+go test ./...                                # unit tests for the Go tools (README SVGs, release notes, Windows zip)
 # op-reason.exe is a Cargo workspace of its own: in crates/op-reason-win, `cargo build -p fake-op -p fake-ssh` and then
 # `cargo test --workspace` on Windows (on Linux, the portable parts only)
 # On Windows (Windows PowerShell 5.1): tests\windows\launcher.test.ps1, entry.test.ps1, entry-plan.test.ps1

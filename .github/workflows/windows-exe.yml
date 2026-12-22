@@ -50,6 +50,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          minimum_release_age: 7d
+          install_args: --locked go
       - name: Toolchain (crates/op-reason-win/rust-toolchain.toml)
         run: rustup toolchain install
       - name: Clippy (the Windows-only code compiles only here)
@@ -73,9 +77,9 @@ jobs:
           $imports = & $dumpbin.FullName /nologo /dependents target/release/op-reason.exe
           $imports
           if ($imports -match 'vcruntime|msvcp|api-ms-win-crt') { throw 'op-reason.exe imports the Visual C++ runtime' }
-      - name: The Windows zip (the script that release.yml runs; it checks the zip's entries)
+      - name: The Windows zip (the Go tool that release.yml runs; it checks the zip's entries)
         shell: pwsh
-        run: ../../.github/scripts/windows-dist.ps1 -Exe target/release/op-reason.exe -Out dist
+        run: go tool windows-dist --exe target/release/op-reason.exe --out dist
       - name: Static checks for the Windows MSI source
         shell: pwsh
         run: ../../tests/windows/msi-source.test.ps1

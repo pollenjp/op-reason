@@ -972,6 +972,8 @@ nix develop path:./nix                       # Rust・pwsh・fish・jq・shellch
 cargo test --workspace                       # 単体テストと呼び出しの表
 cargo build && bash tests/run-all.sh         # 偽の op-reason.exe・powershell.exe・op.exe での黒箱のテスト
 go tool make-readme-svgs                     # README の動く図 (docs/images/*.svg、Go は mise.toml で版を固定)
+go tool release-notes                        # CHANGELOG.md からのリリースノート生成と各ファイル間の版一致チェック
+go test ./...                                # Go ツール群の単体テスト (README SVG・リリースノート・Windows zip)
 # op-reason.exe は別の Cargo workspace: crates/op-reason-win で、Windows なら `cargo build -p fake-op -p fake-ssh` のあと
 # `cargo test --workspace` (Linux では Windows に依らない部分だけ)
 ```

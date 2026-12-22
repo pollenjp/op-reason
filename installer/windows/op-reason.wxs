@@ -130,7 +130,7 @@
   </Product>
 
   <Fragment>
-    <!-- Exact 1:1 file parity with op-reason-windows.zip (.github/scripts/windows-dist.ps1). -->
+    <!-- Exact 1:1 file parity with op-reason-windows.zip (go tool windows-dist). -->
     <ComponentGroup Id="CoreComponents">
       <ComponentRef Id="CoreExeComp" />
       <ComponentRef Id="CoreTopFilesComp" />

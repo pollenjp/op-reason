@@ -1,4 +1,4 @@
-# Go tooling (`go tool make-readme-svgs`) and Go static analysis tools.
+# Go tooling (`go tool make-readme-svgs`, `go tool release-notes`, `go tool windows-dist`) and Go static analysis tools.
 # Pin full versions. Update via `mise upgrade --bump <tool>` (7-day release age enforced below).
 [tools]
 go = "1.27.5"
