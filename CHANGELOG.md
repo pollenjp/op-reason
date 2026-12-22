@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 — 2026-12-22
 
 - **An item template piped from Windows PowerShell 5.1 loses its byte order mark.** `powershell.exe` puts a UTF-8
   byte order mark (EF BB BF) in front of what it pipes to a program when the console's input code page is UTF-8,
@@ -21,6 +21,8 @@
   `op help …` and `op <command> --help` run, as do `op-reason`, words that only mention op, `wsl.exe … op …` and the
   command of a `forward` tool; on WSL and Linux, where `op` is op-reason, nothing changes. `"deny-op": false` in
   `hook.json` turns it off.
+- **Maintenance.** The release notes and the Windows zip of a release are made by pure Go standard-library tools
+  (`go tool release-notes`, `go tool windows-dist`) in place of the shell and PowerShell scripts.
 
 ## 0.12.1 — 2026-12-22
 
