@@ -104,7 +104,7 @@ try {
 
   # ICE91 warns that per-user profile directories (LocalAppDataFolder) do not vary with ALLUSERS;
   # expected for a strictly per-user installer (InstallScope="perUser"). All other ICEs stay fatal (-wx).
-  & $light -nologo -wx -ext WixUIExtension -sice:ICE91 -pdbout $wixpdb -out $msi $wixobj
+  & $light -nologo -wx -ext WixUIExtension -ext WixUtilExtension -sice:ICE91 -pdbout $wixpdb -out $msi $wixobj
   if ($LASTEXITCODE -ne 0) { throw "light.exe failed with exit code $LASTEXITCODE" }
 
   # Verify the built MSI's ProductVersion, ProductName, UpgradeCode, and per-user scope via msi.dll.

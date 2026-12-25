@@ -5,8 +5,10 @@ This page describes op-reason as it is now. Why it is built this way is in the d
 [2026-11-15-windows-exe-design.md](../superpowers/specs/2026-11-15-windows-exe-design.md),
 [2026-11-15-wsl-through-exe-design.md](../superpowers/specs/2026-11-15-wsl-through-exe-design.md), for the SSH relay,
 [2026-11-17-ssh-relay-design.md](../superpowers/specs/2026-11-17-ssh-relay-design.md), for the Claude Code hook,
-[2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md) and, for a batch of
-calls, [2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-batch-approval-design.md)).
+[2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md), for a batch of
+calls, [2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-batch-approval-design.md), and for the
+companion cloud extension integration,
+[2026-12-26-cloud-extension-integration-design.md](../superpowers/specs/2026-12-26-cloud-extension-integration-design.md)).
 
 ![op-reason components](plantuml/out/01_overview.svg)
 
@@ -19,7 +21,7 @@ calls, [2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-bat
 | Windows executable | `crates/op-reason-win/` | `op-reason.exe`, three faces: the Windows entry (the whole call in one process: Direct2D window, WinRT toast, `op.exe`, sign-out, log, `--log`), the runner of calls from WSL (`--run`) and the SSH relay (`--ssh-agent`). A Cargo workspace of its own, on the core |
 | Launcher | `launcher/launcher.ps1` | Windows PowerShell 5.1 script, the fallback runner: started fresh for a call from WSL when `op-reason.exe` cannot run, and for every call through the PowerShell entry: window, toast, `op.exe`, sign-out, status |
 | PowerShell entry | `windows/` | `op-reason.ps1` and `op-reason.cmd` (a shim for cmd.exe and other programs): the fallback where Smart App Control blocks `op-reason.exe` |
-| Windows installer | `installer/windows/` | WiX v3 per-user MSI (`op-reason.wxs`, `LICENSE.rtf`), built by `.github/scripts/windows-msi.ps1` with the same 11 files as `op-reason-windows.zip` |
+| Windows installer | `installer/windows/` | WiX v3 per-user MSI (`op-reason.wxs`, `LICENSE.rtf`), built by `.github/scripts/windows-msi.ps1` with the same 11 files as `op-reason-windows.zip`, plus an opt-in `ExitDialog` `WixShellExec` checkbox to open the `op-reason-cloud` install guide |
 | Fish completion | `completions/op.fish` | template printed by `op-reason --completion fish` |
 | Skill | `skill/SKILL.md` | printed by `op-reason --skill` |
 | Call table | `tests/cases/calls.json` | invocations and their expected plan, shared by the Rust tests and the Windows entry's tests |
@@ -435,6 +437,11 @@ It reads the call (JSON, at most 4 MiB) on stdin and `hook.json` (`OPREASON_HOOK
    assigns (in front of the tool, or earlier), written as `pct:` and percent-encoded UTF-8: only characters that no
    shell reads as more than text go into the command, so that a place the lexer misjudged gets text, never code. A
    reason that is not a literal is not passed on.
+4. for detected cloud commands (`detect::find_cloud`: `aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`,
+   `op-reason-cloud`, plus `cloud-commands` in `hook.json`, through the same wrappers, `-c` strings and `forward`
+   tools), when `cloud-reason` is enabled (default `true`), `OPREASON_CLOUD_REASON` is not already mentioned, and a
+   description or summary is available, it also prepends `OPREASON_CLOUD_REASON` (`pct:` percent-encoded UTF-8) and
+   `OPREASON_CLOUD_REASON_SOURCE` (and forwards them through `forward` tools). Cloud injection never denies a command.
 
 A command that the lexer cannot follow is not denied and gets no `forward` arguments; the reason in front still
 applies. The hook exits 0, or 1 for a wrong option (never 2). The relay shows `reason_source` in the label above the
@@ -465,8 +472,9 @@ changes op-reason's settings through one layer:
 - `op_reason_core::settings` holds the list of settings, their values, `settings.json` (edited with other fields kept),
   op-reason's task (its XML and the shape a task read back must have), the skill's mark, local places and the shell
   script for WSL distributions, the command line's words, texts and JSON, the `settings` record, and the decisions
-  (`engine`: `list`, `get`, `check`, `set`, the relay's words) over a `System` trait. Tests run the engine on a fake
-  system.
+  (`engine`: `list`, `get`, `check`, `set`, the relay's words) and companion cloud extension discovery (`extension`:
+  `extension.cloud`, looking up `op-reason-cloud` in absolute `PATH` entries or Windows' default install directory)
+  over a `System` trait. Tests run the engine on a fake system.
 - `op-reason.exe` implements `System` (`crates/op-reason-win/src/win/settings/`): Task Scheduler's COM API for
   `\op-reason-ssh-relay-<SID>`, the relay's pipe, `relay.json` and its stop event `Local\op-reason-ssh-relay-stop-<pid>`,
   op-reason's lock `Local\op-reason` for stops and restarts, `wsl.exe` for the distributions, and `Local\op-reason-settings`
@@ -480,7 +488,8 @@ changes op-reason's settings through one layer:
   and shows the window of class `op-reason-settings` (`win/settings/window.rs`, its standard controls in `controls.rs`):
   a worker thread runs the engine for every control (`from: window`) and reads every setting again after each job; its
   texts and lines are portable (`settings_ui.rs`). The mode and the times go through `engine::write`, which leaves the
-  relay alone; Apply restarts it.
+  relay alone; Apply restarts it. An **Extensions** section shows the `op-reason-cloud` status and opens its install
+  guide via `win::shell::open_https`.
 - The relay shows an icon in the notification area (`win/relay/tray.rs`, loading the embedded application icon from
   `assets/icon.ico` via `win/icon.rs`; its texts and menu in `tray_ui.rs`): a hidden window of class `op-reason-ssh-relay-tray` that writers of `settings.json` tell with the
   registered message `op-reason-settings-changed`; its menu runs `op-reason.exe --settings …` with

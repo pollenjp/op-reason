@@ -47,8 +47,41 @@ Check 'MajorUpgrade is present' ($null -ne $majorUpgrade) 'missing MajorUpgrade'
 $mediaTemplate = $xml.SelectSingleNode('/w:Wix/w:Product/w:MediaTemplate', $ns)
 Check 'MediaTemplate embeds cabinet' ($null -ne $mediaTemplate -and $mediaTemplate.EmbedCab -eq 'yes') "EmbedCab=$($mediaTemplate.EmbedCab)"
 
-$uiRef = $xml.SelectSingleNode('/w:Wix/w:Product/w:UIRef[@Id="WixUI_FeatureTree"]', $ns)
+$uiRef = $xml.SelectSingleNode('/w:Wix/w:Product/w:UI/w:UIRef[@Id="WixUI_FeatureTree"]', $ns)
 Check 'uses WixUI_FeatureTree' ($null -ne $uiRef) 'missing WixUI_FeatureTree'
+
+Write-Host '## ExitDialog cloud extension prompt'
+
+$exitText = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WIXUI_EXITDIALOGOPTIONALTEXT"]', $ns)
+$exitCbText = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT"]', $ns)
+$exitCbDefault = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX"]', $ns)
+$shellExecTarget = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WixShellExecTarget"]', $ns)
+$cloudAction = $xml.SelectSingleNode('/w:Wix/w:Product/w:CustomAction[@Id="OpenCloudExtensionGuide"]', $ns)
+$cloudPublish = $xml.SelectSingleNode('/w:Wix/w:Product/w:UI/w:Publish[@Dialog="ExitDialog" and @Control="Finish" and @Event="DoAction" and @Value="OpenCloudExtensionGuide"]', $ns)
+$cloudInExec = $xml.SelectSingleNode('//w:InstallExecuteSequence/w:Custom[@Action="OpenCloudExtensionGuide"]', $ns)
+$cloudInUi = $xml.SelectSingleNode('//w:InstallUISequence/w:Custom[@Action="OpenCloudExtensionGuide"]', $ns)
+
+Check 'ExitDialog optional guidance text mentions op-reason-cloud' `
+  ($null -ne $exitText -and $exitText.Value -match 'op-reason-cloud') `
+  "Value=$($exitText.Value)"
+Check 'ExitDialog optional checkbox text mentions op-reason-cloud' `
+  ($null -ne $exitCbText -and $exitCbText.Value -match 'op-reason-cloud') `
+  "Value=$($exitCbText.Value)"
+Check 'ExitDialog checkbox is OFF by default (WIXUI_EXITDIALOGOPTIONALCHECKBOX unset)' `
+  ($null -eq $exitCbDefault) `
+  "found Value=$($exitCbDefault.Value)"
+Check 'WixShellExecTarget points to op-reason-cloud README' `
+  ($null -ne $shellExecTarget -and $shellExecTarget.Value -eq 'https://github.com/pollenjp/op-reason-cloud#readme') `
+  "Value=$($shellExecTarget.Value)"
+Check 'OpenCloudExtensionGuide uses WixShellExec (WixCA, Impersonate=yes, Return=ignore)' `
+  ($null -ne $cloudAction -and $cloudAction.BinaryKey -eq 'WixCA' -and $cloudAction.DllEntry -eq 'WixShellExec' -and $cloudAction.Impersonate -eq 'yes' -and $cloudAction.Return -eq 'ignore') `
+  "BinaryKey=$($cloudAction.BinaryKey) DllEntry=$($cloudAction.DllEntry) Impersonate=$($cloudAction.Impersonate) Return=$($cloudAction.Return)"
+Check 'ExitDialog Finish triggers OpenCloudExtensionGuide only when checked and NOT Installed' `
+  ($null -ne $cloudPublish -and $cloudPublish.InnerText.Trim() -eq 'WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed') `
+  "cond='$($cloudPublish.InnerText.Trim())'"
+Check 'OpenCloudExtensionGuide is absent from InstallExecuteSequence and InstallUISequence (silent /qn never opens browser)' `
+  ($null -eq $cloudInExec -and $null -eq $cloudInUi) `
+  "inExec=$($null -ne $cloudInExec) inUi=$($null -ne $cloudInUi)"
 
 $iconElem = $xml.SelectSingleNode('/w:Wix/w:Product/w:Icon[@Id="OpReasonIcon.ico"]', $ns)
 $arpIconProp = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="ARPPRODUCTICON"]', $ns)
@@ -178,6 +211,7 @@ $msiEntry = Extract-QuotedList -Text $msiScriptText -VarName 'entry'
 Check 'windows-msi.ps1 $top matches windist.TopFiles' (($distTop -join ',') -eq ($msiTop -join ',')) "dist=$($distTop -join ',') msi=$($msiTop -join ',')"
 Check 'windows-msi.ps1 $entry matches windist.EntryFiles' (($distEntry -join ',') -eq ($msiEntry -join ',')) "dist=$($distEntry -join ',') msi=$($msiEntry -join ',')"
 Check 'windows-msi.ps1 passes -dAppIcon to candle.exe' ($msiScriptText -match '"-dAppIcon=\$appIcon"') 'missing -dAppIcon'
+Check 'windows-msi.ps1 passes -ext WixUtilExtension to light.exe' ($msiScriptText -match '-ext\s+WixUtilExtension') 'missing -ext WixUtilExtension'
 
 $wantFiles = @(
   @('op-reason.exe') + ($distTop | ForEach-Object { Split-Path -Leaf $_ })

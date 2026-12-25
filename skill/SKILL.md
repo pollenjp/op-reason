@@ -232,12 +232,26 @@ allow it in op-reason's window, which shows you as the caller, the command, the 
 - Never point ssh at the 1Password agent directly (`\\.\pipe\openssh-ssh-agent`) or change `IdentityAgent` or
   `SSH_AUTH_SOCK` to get around the relay.
 
+## Cloud credentials (`op-reason-cloud`)
+
+When the companion [`op-reason-cloud`](https://github.com/pollenjp/op-reason-cloud) extension is used for short-lived
+AWS or Google Cloud credentials, op-reason's `PreToolUse` hook automatically injects `OPREASON_CLOUD_REASON`
+(`pct:`-prefixed percent-encoded UTF-8) and `OPREASON_CLOUD_REASON_SOURCE` from the tool call's description or summary
+for commands that run `aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`, or `op-reason-cloud` (plus any
+`cloud-commands` configured in `hook.json`).
+
+- The hook **never denies** cloud commands: environments without `op-reason-cloud` or agents without descriptions
+  (Codex) run unmodified.
+- If you write `OPREASON_CLOUD_REASON` explicitly in the command, the hook leaves it alone; do not set
+  `OPREASON_CLOUD_REASON_SOURCE` manually.
+- Check whether `op-reason-cloud` is installed with `op-reason --settings check extension.cloud=installed` (read-only).
+
 ## op-reason's settings
 
 `op-reason --settings` (`list`, `get`, `set`, `check`, `relay start|stop|restart`, `answers`) reads and changes
 op-reason's own settings: the relay's mode and times, its scheduled task, the language, the notification sound, window
 colors (normal and test presets plus per-role `#RRGGBB` overrides), where
-this guide is placed, and the answers the relay remembers.
+this guide is placed, the read-only `extension.cloud` status, and the answers the relay remembers.
 
 - Reading is fine: `op-reason --settings list`, `get`, `check`, `answers`. `op-reason --settings` without a word opens the settings
   window on the user's desktop; for its words, `op-reason --settings help`.
