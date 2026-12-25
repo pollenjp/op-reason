@@ -23,6 +23,10 @@ pub struct Config {
     pub forward: Vec<Forward>,
     /// On Windows, deny commands that run the 1Password CLI itself (`op`, `op.exe`) rather than through op-reason.
     pub deny_op: bool,
+    /// Inject `OPREASON_CLOUD_REASON` / `OPREASON_CLOUD_REASON_SOURCE` for detected cloud commands (never denies).
+    pub cloud_reason: bool,
+    /// Extra cloud command names (file names, lower case, without `.exe`/`.cmd`/`.bat`).
+    pub cloud_commands: Vec<String>,
 }
 
 impl Default for Config {
@@ -33,6 +37,8 @@ impl Default for Config {
             ssh_commands: Vec::new(),
             forward: Vec::new(),
             deny_op: true,
+            cloud_reason: true,
+            cloud_commands: Vec::new(),
         }
     }
 }
@@ -53,6 +59,19 @@ pub fn program_name(word: &str) -> String {
     match lower.strip_suffix(".exe") {
         Some(stem) => stem.to_owned(),
         None => lower,
+    }
+}
+
+/// A cloud command's name: like [`program_name`], also stripping `.cmd` and `.bat` (for Windows `gcloud.cmd`, etc.).
+pub fn cloud_program_name(word: &str) -> String {
+    let base = program_name(word);
+    if let Some(stem) = base
+        .strip_suffix(".cmd")
+        .or_else(|| base.strip_suffix(".bat"))
+    {
+        stem.to_owned()
+    } else {
+        base
     }
 }
 
@@ -114,6 +133,16 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
             "deny-op" => match value.as_bool() {
                 Some(b) => cfg.deny_op = b,
                 None => problems.push("deny-op is not true or false".to_owned()),
+            },
+            "cloud-reason" => match value.as_bool() {
+                Some(b) => cfg.cloud_reason = b,
+                None => problems.push("cloud-reason is not true or false".to_owned()),
+            },
+            "cloud-commands" => match strings(value) {
+                Some(list) => {
+                    cfg.cloud_commands = list.iter().map(|s| cloud_program_name(s)).collect();
+                }
+                None => problems.push("cloud-commands is not a list of names".to_owned()),
             },
             "ssh-commands" => match strings(value) {
                 Some(list) => cfg.ssh_commands = list.iter().map(|s| program_name(s)).collect(),
@@ -186,7 +215,14 @@ mod tests {
     fn defaults_without_a_file() {
         let (cfg, warning) = load(Some(Path::new("/nonexistent/op-reason/hook.json")));
         assert_eq!(cfg, Config::default());
-        assert!(cfg.describe && cfg.require && cfg.deny_op && cfg.forward.is_empty());
+        assert!(
+            cfg.describe
+                && cfg.require
+                && cfg.deny_op
+                && cfg.cloud_reason
+                && cfg.cloud_commands.is_empty()
+                && cfg.forward.is_empty()
+        );
         assert_eq!(warning, None);
         assert_eq!(load(None), (Config::default(), None));
     }
@@ -194,11 +230,14 @@ mod tests {
     #[test]
     fn reads_every_key() {
         let (cfg, problems) = parse(
-            r#"{"describe": false, "require": true, "deny-op": false, "ssh-commands": ["deploy-ssh", "C:\\bin\\My-SSH.exe"],
+            r#"{"describe": false, "require": true, "deny-op": false, "cloud-reason": false,
+                "cloud-commands": ["my-aws", "C:\\bin\\GCloud-Wrap.CMD"],
+                "ssh-commands": ["deploy-ssh", "C:\\bin\\My-SSH.exe"],
                 "forward": [{"command": ["HC.exe", "exec"], "env": ["--env", "{name}={value}"]}]}"#,
         );
         assert!(problems.is_empty(), "{problems:?}");
-        assert!(!cfg.describe && !cfg.deny_op);
+        assert!(!cfg.describe && !cfg.deny_op && !cfg.cloud_reason);
+        assert_eq!(cfg.cloud_commands, vec!["my-aws", "gcloud-wrap"]);
         assert_eq!(cfg.ssh_commands, vec!["deploy-ssh", "my-ssh"]);
         assert_eq!(
             cfg.forward,
@@ -212,17 +251,18 @@ mod tests {
     #[test]
     fn bad_parts_are_skipped_and_named() {
         let (cfg, problems) = parse(
-            r#"{"describe": "yes", "deny-op": 0, "forward": [{"command": [], "env": ["{name}={value}"]},
+            r#"{"describe": "yes", "deny-op": 0, "cloud-reason": "no", "cloud-commands": 42,
+                "forward": [{"command": [], "env": ["{name}={value}"]},
                 {"command": ["hc"], "env": ["--env"]}, {"command": ["hc", "run"], "env": ["-e", "{name}={value}"]}],
                 "other": 1}"#,
         );
         assert!(
-            cfg.describe && cfg.deny_op,
+            cfg.describe && cfg.deny_op && cfg.cloud_reason && cfg.cloud_commands.is_empty(),
             "a wrong value keeps the default"
         );
         assert_eq!(cfg.forward.len(), 1);
         assert_eq!(cfg.forward[0].command, vec!["hc", "run"]);
-        assert_eq!(problems.len(), 5, "{problems:?}");
+        assert_eq!(problems.len(), 7, "{problems:?}");
         let (cfg, problems) = parse("not json");
         assert_eq!(cfg, Config::default());
         assert_eq!(problems.len(), 1);

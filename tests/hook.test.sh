@@ -58,9 +58,22 @@ EOF
 fake "${work}/bin/show-reason" <<'EOF'
 printf '%s|%s' "${OPREASON_SSH_REASON-unset}" "${OPREASON_SSH_REASON_SOURCE-unset}" >seen
 EOF
+# Fake cloud command (aws) that records OPREASON_CLOUD_REASON and OPREASON_CLOUD_REASON_SOURCE in ./cloud-seen
+fake "${work}/bin/aws" <<'EOF'
+printf '%s|%s' "${OPREASON_CLOUD_REASON-unset}" "${OPREASON_CLOUD_REASON_SOURCE-unset}" >cloud-seen
+EOF
 
 cat >"${work}/hook.json" <<'EOF'
 {"forward": [{"command": ["hc", "exec"], "env": ["--env", "{name}={value}"]}]}
+EOF
+cat >"${work}/hook-no-cloud.json" <<'EOF'
+{"cloud-reason": false}
+EOF
+cat >"${work}/hook-cloud-only.json" <<'EOF'
+{"describe": false, "cloud-commands": ["my-cloud"]}
+EOF
+fake "${work}/bin/my-cloud" <<'EOF'
+printf '%s|%s' "${OPREASON_CLOUD_REASON-unset}" "${OPREASON_CLOUD_REASON_SOURCE-unset}" >cloud-seen
 EOF
 
 # The agent of the hook (--hook <agent>)
@@ -106,20 +119,26 @@ new_command() {
 # run_bash: runs the new command in bash in ${work}/run, with the fake hc first in PATH
 run_bash() {
   new_command >"${work}/cmd.sh"
-  (cd "${work}/run" && env -u OPREASON_SSH_REASON -u OPREASON_SSH_REASON_SOURCE PATH="${work}/bin:${PATH}" \
+  (cd "${work}/run" && env -u OPREASON_SSH_REASON -u OPREASON_SSH_REASON_SOURCE \
+    -u OPREASON_CLOUD_REASON -u OPREASON_CLOUD_REASON_SOURCE PATH="${work}/bin:${PATH}" \
     FAKE_HC_OUT="${work}/hc.args" bash "${work}/cmd.sh")
 }
 
 # run_pwsh: the same in pwsh
 run_pwsh() {
   new_command >"${work}/cmd.ps1"
-  (cd "${work}/run" && env -u OPREASON_SSH_REASON -u OPREASON_SSH_REASON_SOURCE PATH="${work}/bin:${PATH}" \
+  (cd "${work}/run" && env -u OPREASON_SSH_REASON -u OPREASON_SSH_REASON_SOURCE \
+    -u OPREASON_CLOUD_REASON -u OPREASON_CLOUD_REASON_SOURCE PATH="${work}/bin:${PATH}" \
     FAKE_HC_OUT="${work}/hc.args" pwsh -NoProfile -NonInteractive -File "${work}/cmd.ps1")
 }
 
 # seen: what the command saw, "<reason>|<source>"
 seen() {
   cat "${work}/run/seen"
+}
+
+cloud_seen() {
+  cat "${work}/run/cloud-seen"
 }
 
 # hc_got <argument>...: the fake hc got exactly these arguments
@@ -323,6 +342,39 @@ for input in "$(agy_call make "" && cat "${work}/in")" "$(agy_call make x && sed
   check "every other answer is a plain allow: ${input:0:40}" test "$(cat "${work}/out")" = '{"decision":"allow"}'
 done
 agent=claude
+
+echo "== cloud commands get percent-encoded OPREASON_CLOUD_REASON (never denied)"
+answer Bash "aws s3 ls" "List staging buckets"
+run_bash
+detail="$(new_command) → $(cloud_seen)"
+check "bash sees pct-encoded OPREASON_CLOUD_REASON and bash-description" \
+  test "$(cloud_seen)" = "pct:List%20staging%20buckets|bash-description"
+answer PowerShell "aws s3 ls" "List staging buckets"
+run_pwsh
+detail="$(new_command) → $(cloud_seen)"
+check "pwsh sees pct-encoded OPREASON_CLOUD_REASON and powershell-description" \
+  test "$(cloud_seen)" = "pct:List%20staging%20buckets|powershell-description"
+answer Bash "aws s3 ls" ""
+check "cloud command without description is left alone (never denied)" nothing
+answer Bash "aws s3 ls" "List buckets" "${work}/hook-no-cloud.json"
+run_bash
+detail="$(new_command) → $(cloud_seen)"
+check "cloud-reason: false skips cloud injection" test "$(cloud_seen)" = "unset|unset"
+answer Bash "my-cloud status" "Check status" "${work}/hook-cloud-only.json"
+run_bash
+detail="$(new_command) → $(cloud_seen)"
+check "cloud-commands injects even with describe: false" \
+  test "$(cloud_seen)" = "pct:Check%20status|bash-description"
+answer Bash "OPREASON_CLOUD_REASON='pct:custom' aws s3 ls" "Other" "${work}/hook-cloud-only.json"
+check "already mentioning OPREASON_CLOUD_REASON is left alone" nothing
+answer Bash "hc exec --on m -- aws s3 ls" "List buckets" "${work}/hook.json"
+run_bash
+detail="$(new_command) → $(hc_args)"
+check "hc exec forwards both SSH and cloud reasons for cloud commands" \
+  hc_got exec --env OPREASON_SSH_REASON=pct:List%20buckets --env OPREASON_SSH_REASON_SOURCE=bash-description \
+  --env OPREASON_CLOUD_REASON=pct:List%20buckets --env OPREASON_CLOUD_REASON_SOURCE=bash-description \
+  --on m -- aws s3 ls
+unset detail
 
 echo "== options"
 "${bin}" --hook </dev/null >"${work}/out" 2>"${work}/err"
