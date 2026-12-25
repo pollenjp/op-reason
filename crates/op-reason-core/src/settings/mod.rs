@@ -5,6 +5,7 @@ pub mod answers;
 pub mod catalog;
 pub mod cli;
 pub mod engine;
+pub mod extension;
 #[cfg(test)]
 pub(crate) mod fake;
 pub mod file;

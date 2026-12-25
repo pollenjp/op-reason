@@ -1125,6 +1125,8 @@ fn the_window_changes_the_settings_with_its_controls() {
         ids::REMOVE,
         ids::CHECK,
         ids::ADD_FOLDER,
+        ids::CLOUD_EXT_STATUS,
+        ids::CLOUD_EXT_OPEN,
         ids::START_MENU,
         ids::RECORDS,
         ids::OPEN_RECORDS,

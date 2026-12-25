@@ -7,6 +7,7 @@ use std::io;
 use crate::settings::engine::{
     Change, Ctx, OtherTask, Place, ShortcutAct, ShortcutNow, ShortcutState, System,
 };
+use crate::settings::extension::CloudExtNow;
 use crate::settings::relayinfo::RelayInfo;
 use crate::settings::skill::{SkillAct, SkillNow, SkillState};
 use crate::settings::task::{self, TaskNow, TaskWant};
@@ -50,6 +51,8 @@ pub(crate) struct Fake {
     pub(crate) ctl_lines: RefCell<Vec<String>>,
     /// Simulated WAV file states for custom `sound` paths (missing from map → `Ok`).
     pub(crate) sound_files: RefCell<HashMap<String, WavFileState>>,
+    /// Simulated `op-reason-cloud` extension state.
+    pub(crate) cloud_ext: RefCell<CloudExtNow>,
 }
 
 impl Fake {
@@ -92,6 +95,7 @@ impl Fake {
             book: RefCell::new(None),
             ctl_lines: RefCell::new(Vec::new()),
             sound_files: RefCell::new(HashMap::new()),
+            cloud_ext: RefCell::new(CloudExtNow::not_installed()),
         }
     }
 
@@ -368,5 +372,8 @@ impl System for Fake {
             .get(path)
             .cloned()
             .unwrap_or(WavFileState::Ok)
+    }
+    fn cloud_extension(&self) -> CloudExtNow {
+        self.cloud_ext.borrow().clone()
     }
 }

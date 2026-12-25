@@ -9,6 +9,7 @@ use crate::logview::display_width;
 use crate::settings::answers::{self, Act};
 use crate::settings::catalog::{self, Name, Usage, Want};
 use crate::settings::engine::{self, Change, Ctx, Done, Item, ShortcutState, State};
+use crate::settings::extension::{self, CloudExtState};
 use crate::settings::skill::SkillState;
 use crate::settings::text;
 use crate::sound::WavFileState;
@@ -425,6 +426,13 @@ fn item_json(item: &Item, version: &str) -> Value {
             WavFileState::Missing => ("sound-file-missing", json!({})),
             WavFileState::NotWav => ("sound-file-not-wav", json!({})),
             WavFileState::Unreadable(e) => ("sound-file-unreadable", json!({"error": e})),
+        },
+        State::CloudExt(ext) => match ext {
+            CloudExtState::Installed { version } => (
+                "installed",
+                json!({"version": version, "url": extension::CLOUD_URL}),
+            ),
+            CloudExtState::NotInstalled => ("not-installed", json!({"url": extension::CLOUD_URL})),
         },
         State::Unreadable(e) => ("unreadable", json!({"error": e})),
     };
@@ -937,5 +945,104 @@ mod run_tests {
             out.contains(r#""error":"old-relay""#) && out.contains(r#""pid":100"#),
             "{out}"
         );
+    }
+
+    #[test]
+    fn cloud_extension_appears_in_list_check_get_and_set() {
+        use crate::settings::extension::{CLOUD_URL, CloudExtNow, CloudExtState};
+        let f = Fake::new();
+        // Not installed: list shows not-installed and URL guide
+        let (code, out, _) = run_with(&f, Command::List { json: false }, Lang::En);
+        assert_eq!(code, 0);
+        assert!(
+            out.contains("extension.cloud")
+                && out.contains("not-installed")
+                && out.contains(CLOUD_URL),
+            "{out}"
+        );
+        // Check wanted installed -> exit 1 with URL guide
+        let (code, out, _) = run_with(
+            &f,
+            Command::Check {
+                wants: vec![(Name::ExtensionCloud, Want::Installed(true))],
+                json: false,
+            },
+            Lang::Ja,
+        );
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("extension.cloud: 違う")
+                && out.contains("未導入")
+                && out.contains(CLOUD_URL),
+            "{out}"
+        );
+        // Check JSON when not installed
+        let (code, out, _) = run_with(
+            &f,
+            Command::Check {
+                wants: vec![(Name::ExtensionCloud, Want::Installed(true))],
+                json: true,
+            },
+            Lang::En,
+        );
+        assert_eq!(code, 1);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["same"], false);
+        assert_eq!(v["settings"][0]["name"], "extension.cloud");
+        assert_eq!(v["settings"][0]["state"], "not-installed");
+        assert_eq!(v["settings"][0]["detail"]["url"], CLOUD_URL);
+
+        // Installed: list, get, check all report installed + version
+        *f.cloud_ext.borrow_mut() = CloudExtNow {
+            state: CloudExtState::Installed {
+                version: Some("op-reason-cloud 0.1.0".into()),
+            },
+            path: r"C:\Users\me\AppData\Local\Programs\op-reason-cloud\op-reason-cloud.exe".into(),
+        };
+        let (code, out, _) = run_with(&f, Command::List { json: false }, Lang::En);
+        assert_eq!(code, 0);
+        assert!(
+            out.contains("extension.cloud")
+                && out.contains("installed")
+                && out.contains("op-reason-cloud 0.1.0"),
+            "{out}"
+        );
+        let (code, out, _) = run_with(
+            &f,
+            Command::Check {
+                wants: vec![(Name::ExtensionCloud, Want::Installed(true))],
+                json: false,
+            },
+            Lang::En,
+        );
+        assert_eq!(code, 0);
+        assert!(
+            out.contains("extension.cloud: same (installed): op-reason-cloud 0.1.0"),
+            "{out}"
+        );
+        let (code, out, _) = run_with(
+            &f,
+            Command::Get {
+                name: Name::ExtensionCloud,
+                json: true,
+            },
+            Lang::En,
+        );
+        assert_eq!(code, 0);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["settings"][0]["value"], "installed");
+        assert_eq!(v["settings"][0]["state"], "installed");
+        assert_eq!(
+            v["settings"][0]["detail"]["version"],
+            "op-reason-cloud 0.1.0"
+        );
+        // set refuses with exit 1 and URL
+        let (code, out, _) = run_with(
+            &f,
+            Command::Set(vec![(Name::ExtensionCloud, Want::Installed(true))]),
+            Lang::En,
+        );
+        assert_eq!(code, 1);
+        assert!(out.contains(CLOUD_URL), "{out}");
     }
 }

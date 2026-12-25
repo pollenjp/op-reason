@@ -13,9 +13,11 @@ mod wslexe;
 
 use std::cell::OnceCell;
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use op_reason_core::contract;
 use op_reason_core::lang::Lang;
@@ -23,12 +25,14 @@ use op_reason_core::settings::cli;
 use op_reason_core::settings::engine::{
     Change, Ctx, OtherTask, Place, ShortcutAct, ShortcutNow, System,
 };
+use op_reason_core::settings::extension::{self, CloudExtNow, CloudExtState};
 use op_reason_core::settings::relayinfo::RelayInfo;
 use op_reason_core::settings::skill::{self, SkillAct, SkillNow};
 use op_reason_core::settings::task::{self, TaskNow, TaskWant};
 use op_reason_core::settings::wsl::Distro;
 use op_reason_core::{log, messages, settings, time};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::{app, mutex};
 use crate::account;
@@ -382,4 +386,60 @@ impl System for WinSystem {
         );
         log::append(dir, &line);
     }
+
+    fn cloud_extension(&self) -> CloudExtNow {
+        let Some(path) = extension::find_cloud_binary(
+            std::env::var_os("PATH").as_deref(),
+            std::env::var_os("LOCALAPPDATA").as_deref(),
+            true,
+        ) else {
+            return CloudExtNow::not_installed();
+        };
+        let version = probe_version(&path);
+        CloudExtNow {
+            state: CloudExtState::Installed { version },
+            path: path.display().to_string(),
+        }
+    }
+}
+
+/// Runs `<exe> --version` quietly with a short timeout and bounded stdout so a stuck binary cannot hang settings.
+fn probe_version(exe: &Path) -> Option<String> {
+    let mut child = Command::new(exe)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()?;
+    let out = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(o) = out {
+            let mut limited = o.take(4096);
+            let _ = limited.read_to_end(&mut buf);
+            let _ = std::io::copy(limited.get_mut(), &mut std::io::sink());
+        }
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let bytes = reader.join().unwrap_or_default();
+    if !status.success() {
+        return None;
+    }
+    extension::parse_version(&String::from_utf8_lossy(&bytes))
 }
