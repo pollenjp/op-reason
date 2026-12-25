@@ -44,6 +44,19 @@ pub const QUIET_MODES: [&str; 2] = ["plan", "dontAsk"];
 pub const ENV_REASON: &str = crate::ssh::call::ENV_REASON;
 /// Where the reason came from: unset (given as such), [`SOURCE_BASH`] or [`SOURCE_POWERSHELL`].
 pub const ENV_SOURCE: &str = crate::ssh::call::ENV_REASON_SOURCE;
+/// The variable of the cloud reason (read by `op-reason-cloud`, percent-encoded with `pct:` prefix).
+pub const ENV_CLOUD_REASON: &str = "OPREASON_CLOUD_REASON";
+/// Where the cloud reason came from: unset (given as such), [`SOURCE_BASH`], [`SOURCE_POWERSHELL`] or [`SOURCE_AGY`].
+pub const ENV_CLOUD_SOURCE: &str = "OPREASON_CLOUD_REASON_SOURCE";
+/// Built-in cloud commands that receive `OPREASON_CLOUD_REASON` when a description or summary is available.
+pub const DEFAULT_CLOUD_COMMANDS: [&str; 6] = [
+    "aws",
+    "gcloud",
+    "terraform",
+    "tofu",
+    "terragrunt",
+    "op-reason-cloud",
+];
 /// The description of a call of Claude Code's Bash tool.
 pub const SOURCE_BASH: &str = crate::ssh::call::SOURCE_BASH;
 /// The description of a call of Claude Code's PowerShell tool.
@@ -350,13 +363,13 @@ pub fn usage(lang: Lang) -> String {
     match lang {
         Lang::En => "Usage: op-reason --hook claude|codex|agy\n  A hook that runs before each shell command of a coding \
                      agent (claude: Claude Code, codex: Codex CLI,\n  agy: Antigravity CLI): it reads the call on stdin \
-                     and gives the reason of SSH calls (OPREASON_SSH_REASON).\n  See the README (Coding agents: a reason \
-                     for each SSH call).\n"
+                     and gives the reason of SSH calls (OPREASON_SSH_REASON)\n  and cloud commands \
+                     (OPREASON_CLOUD_REASON).\n  See the README (Coding agents: a reason for each SSH call).\n"
             .to_owned(),
         Lang::Ja => "使い方: op-reason --hook claude|codex|agy\n  コーディングエージェント (claude: Claude Code、codex: \
                      Codex CLI、agy: Antigravity CLI) がシェルのコマンドを\n  打つ前の hook です。呼び出しを stdin から読み、\
-                     SSH の呼び出しの理由 (OPREASON_SSH_REASON) を渡します。\n  README の「コーディングエージェント: SSH の\
-                     呼び出しごとの理由」を見てください。\n"
+                     SSH の呼び出しの理由 (OPREASON_SSH_REASON) と\n  クラウドコマンドの理由 (OPREASON_CLOUD_REASON) を渡します。\n  \
+                     README の「コーディングエージェント: SSH の呼び出しごとの理由」を見てください。\n"
             .to_owned(),
     }
 }
@@ -941,6 +954,92 @@ mod tests {
                 .unwrap()
             )["decision"],
             "allow"
+        );
+    }
+
+    #[test]
+    fn cloud_commands_across_agents() {
+        let cfg = config::Config::default();
+        // Claude Code Bash
+        let a = answer(&call("Bash", "aws s3 ls", "List buckets"), &cfg, Lang::En).unwrap();
+        let out = &parsed(&a)["hookSpecificOutput"];
+        assert!(out.get("permissionDecision").is_none(), "{a}");
+        assert_eq!(
+            out["updatedInput"]["command"],
+            "export OPREASON_SSH_REASON='List buckets' OPREASON_SSH_REASON_SOURCE=bash-description; \
+             export OPREASON_CLOUD_REASON='pct:List%20buckets' OPREASON_CLOUD_REASON_SOURCE=bash-description; \
+             aws s3 ls"
+        );
+        // Claude Code PowerShell
+        let a = answer(
+            &call("PowerShell", "terraform plan", "Plan infra"),
+            &cfg,
+            Lang::En,
+        )
+        .unwrap();
+        let out = &parsed(&a)["hookSpecificOutput"];
+        assert!(out.get("permissionDecision").is_none(), "{a}");
+        assert_eq!(
+            out["updatedInput"]["command"],
+            "$env:OPREASON_SSH_REASON = 'Plan infra'; $env:OPREASON_SSH_REASON_SOURCE = 'powershell-description'; \
+             $env:OPREASON_CLOUD_REASON = 'pct:Plan%20infra'; $env:OPREASON_CLOUD_REASON_SOURCE = 'powershell-description'; \
+             terraform plan"
+        );
+        // Codex (no description): never denies, leaves as is
+        assert_eq!(
+            super::answer(
+                Agent::Codex,
+                &codex_call("aws s3 ls"),
+                &cfg,
+                Lang::En,
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            super::answer(
+                Agent::Codex,
+                &codex_call("terraform apply"),
+                &cfg,
+                Lang::En,
+                true
+            ),
+            None
+        );
+        // agy (Linux bash and Windows PowerShell)
+        let agy_sh = parsed(
+            &super::answer(
+                Agent::Agy,
+                &agy_call("gcloud projects list", "List GCP projects"),
+                &cfg,
+                Lang::En,
+                false,
+            )
+            .unwrap(),
+        );
+        assert_eq!(agy_sh["decision"], "allow");
+        assert_eq!(
+            agy_sh["overwrite"]["CommandLine"],
+            "export OPREASON_SSH_REASON='List GCP projects' OPREASON_SSH_REASON_SOURCE=agy-summary; \
+             export OPREASON_CLOUD_REASON='pct:List%20GCP%20projects' OPREASON_CLOUD_REASON_SOURCE=agy-summary; \
+             gcloud projects list"
+        );
+        let agy_ps = parsed(
+            &super::answer(
+                Agent::Agy,
+                &agy_call("op-reason-cloud aws", "Get AWS creds"),
+                &cfg,
+                Lang::En,
+                true,
+            )
+            .unwrap(),
+        );
+        assert_eq!(agy_ps["decision"], "allow");
+        assert_eq!(
+            agy_ps["overwrite"]["CommandLine"],
+            "$env:OPREASON_SSH_REASON = 'Get AWS creds'; $env:OPREASON_SSH_REASON_SOURCE = 'agy-summary'; \
+             $env:OPREASON_CLOUD_REASON = 'pct:Get%20AWS%20creds'; $env:OPREASON_CLOUD_REASON_SOURCE = 'agy-summary'; \
+             op-reason-cloud aws"
         );
     }
 }

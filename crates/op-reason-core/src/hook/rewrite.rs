@@ -3,7 +3,9 @@
 
 use super::config::{self, Config};
 use super::ps::SINGLE_QUOTES;
-use super::{Dialect, ENV_REASON, ENV_SOURCE, Simple, Word, detect, git};
+use super::{
+    Dialect, ENV_CLOUD_REASON, ENV_CLOUD_SOURCE, ENV_REASON, ENV_SOURCE, Simple, Word, detect, git,
+};
 use crate::args;
 use crate::ssh::call::{self, REASON_MAX};
 
@@ -33,6 +35,7 @@ pub fn rewrite(
         return Outcome::Pass;
     }
     let given = mentions_reason(command, dialect);
+    let given_cloud = mentions_cloud_reason(command, dialect);
     let simples = dialect.parse(command);
     if cfg.require
         && !given
@@ -42,28 +45,45 @@ pub fn rewrite(
         return Outcome::Deny { seen };
     }
     let reason = reason_of(description);
-    let fill = cfg.describe
-        && !given
-        && !reason.is_empty()
-        && !(dialect == Dialect::Ps && must_lead(command));
+    let can_lead = !(dialect == Dialect::Ps && must_lead(command));
+    let fill = cfg.describe && !given && !reason.is_empty() && can_lead;
+    let has_cloud = simples
+        .as_ref()
+        .is_some_and(|s| detect::find_cloud(s, cfg).is_some());
+    let fill_cloud =
+        cfg.cloud_reason && !given_cloud && !reason.is_empty() && can_lead && has_cloud;
     let mut inserts: Vec<(usize, String)> = Vec::new();
-    if (fill || given)
+    if (fill || given || fill_cloud || given_cloud)
         && !cfg.forward.is_empty()
         && let Some(simples) = &simples
     {
-        // what the command has set the reason to so far, in the order the lexer ended its commands
-        let mut known = Known::Unset;
+        // what the command has set the reasons to so far, in the order the lexer ended its commands
+        let mut known_ssh = Known::Unset;
+        let mut known_cloud = Known::Unset;
         for s in simples {
-            if let Some(k) = sets_reason(dialect, s) {
-                known = k;
+            if let Some(k) = sets_var(dialect, s, ENV_REASON) {
+                known_ssh = k;
             }
-            let filled = fill.then_some(reason.as_str());
-            if let Some(insert) = forward_insert(dialect, s, cfg, filled, source, &known) {
+            if let Some(k) = sets_var(dialect, s, ENV_CLOUD_REASON) {
+                known_cloud = k;
+            }
+            let filled_ssh = fill.then_some(reason.as_str());
+            let filled_cloud = fill_cloud.then_some(reason.as_str());
+            if let Some(insert) = forward_insert(
+                dialect,
+                s,
+                cfg,
+                filled_ssh,
+                filled_cloud,
+                source,
+                &known_ssh,
+                &known_cloud,
+            ) {
                 inserts.push(insert);
             }
         }
     }
-    if !fill && inserts.is_empty() {
+    if !fill && !fill_cloud && inserts.is_empty() {
         return Outcome::Pass;
     }
     let mut out = command.to_owned();
@@ -74,8 +94,19 @@ pub fn rewrite(
             out.insert_str(at, &text);
         }
     }
+    let mut head = String::new();
     if fill {
-        out.insert_str(0, &prefix(dialect, &reason, source));
+        head.push_str(&prefix(dialect, &reason, source));
+    }
+    if fill_cloud {
+        head.push_str(&cloud_prefix(
+            dialect,
+            &call::encode_reason(&reason),
+            source,
+        ));
+    }
+    if !head.is_empty() {
+        out.insert_str(0, &head);
     }
     Outcome::Rewrite(out)
 }
@@ -115,18 +146,32 @@ pub fn reason_of(text: &str) -> String {
 /// The command mentions `OPREASON_SSH_REASON` as a whole word (any case in PowerShell): the agent gave a reason, or
 /// does something with the variable.
 pub fn mentions_reason(command: &str, dialect: Dialect) -> bool {
+    mentions_var(command, dialect, ENV_REASON)
+}
+
+/// The command mentions `OPREASON_CLOUD_REASON` as a whole word (any case in PowerShell).
+pub fn mentions_cloud_reason(command: &str, dialect: Dialect) -> bool {
+    mentions_var(command, dialect, ENV_CLOUD_REASON)
+}
+
+fn mentions_var(command: &str, dialect: Dialect, var: &str) -> bool {
     let (hay, needle) = match dialect {
-        Dialect::Sh => (command.to_owned(), ENV_REASON.to_owned()),
-        Dialect::Ps => (
-            command.to_ascii_lowercase(),
-            ENV_REASON.to_ascii_lowercase(),
-        ),
+        Dialect::Sh => (command.to_owned(), var.to_owned()),
+        Dialect::Ps => (command.to_ascii_lowercase(), var.to_ascii_lowercase()),
     };
     let mut from = 0;
     while let Some(at) = hay.get(from..).and_then(|h| h.find(&needle)) {
-        let end = from + at + needle.len();
+        let start = from + at;
+        let end = start + needle.len();
+        let prev = if start > 0 {
+            hay.as_bytes()[start - 1]
+        } else {
+            b' '
+        };
         let next = hay.as_bytes().get(end).copied().unwrap_or(b' ');
-        if !(next.is_ascii_alphanumeric() || next == b'_') {
+        if !(prev.is_ascii_alphanumeric() || prev == b'_')
+            && !(next.is_ascii_alphanumeric() || next == b'_')
+        {
             return true;
         }
         from = end;
@@ -180,6 +225,23 @@ fn prefix(dialect: Dialect, reason: &str, source: &str) -> String {
     }
 }
 
+/// The words put in front of a cloud command: `OPREASON_CLOUD_REASON` is already `pct:`-encoded UTF-8.
+fn cloud_prefix(dialect: Dialect, encoded_reason: &str, source: &str) -> String {
+    debug_assert!(
+        source.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
+        "{source}"
+    );
+    debug_assert!(config::inert_word(encoded_reason), "{encoded_reason}");
+    match dialect {
+        Dialect::Sh => {
+            format!("export {ENV_CLOUD_REASON}='{encoded_reason}' {ENV_CLOUD_SOURCE}={source}; ")
+        }
+        Dialect::Ps => format!(
+            "$env:{ENV_CLOUD_REASON} = '{encoded_reason}'; $env:{ENV_CLOUD_SOURCE} = '{source}'; "
+        ),
+    }
+}
+
 /// `s` in single quotes for a POSIX shell (bash, zsh): every `'` becomes `'\''`.
 pub fn sh_single(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -211,15 +273,15 @@ enum Known {
     Unknown,
 }
 
-/// A Bash word that assigns the reason (`OPREASON_SSH_REASON=…`): its value when it is literal.
-fn assigns_reason(w: &Word) -> Option<Known> {
+/// A Bash word that assigns `var` (`VAR=…`): its value when it is literal.
+fn assigns_var(w: &Word, var: &str) -> Option<Known> {
     let n = w.assign?;
     let head = w.raw.get(..n)?;
     let (name, append) = match head.strip_suffix("+=") {
         Some(name) => (name, true),
         None => (head.strip_suffix('=')?, false),
     };
-    if name != ENV_REASON {
+    if name != var {
         return None;
     }
     if append || !w.literal {
@@ -230,22 +292,24 @@ fn assigns_reason(w: &Word) -> Option<Known> {
     ))
 }
 
-/// What a simple command leaves the reason at for the commands after it: an assignment without a command, `export`
-/// and its kin, `unset` (Bash); `$env:OPREASON_SSH_REASON = '…'` (PowerShell). `None`: it does not touch it (a prefix
+/// What a simple command leaves `var` at for the commands after it: an assignment without a command, `export`
+/// and its kin, `unset` (Bash); `$env:<VAR> = '…'` (PowerShell). `None`: it does not touch it (a prefix
 /// assignment applies to its own command only).
-fn sets_reason(dialect: Dialect, s: &Simple) -> Option<Known> {
+fn sets_var(dialect: Dialect, s: &Simple, var: &str) -> Option<Known> {
     let words = &s.words;
     match dialect {
         Dialect::Sh => {
             let program = words.iter().position(|w| w.assign.is_none());
             match program.map(|p| (p, words[p].value.as_str())) {
-                None => words.iter().rev().find_map(assigns_reason),
-                Some((p, "export" | "declare" | "typeset" | "readonly" | "local")) => {
-                    words[p + 1..].iter().rev().find_map(assigns_reason)
-                }
+                None => words.iter().rev().find_map(|w| assigns_var(w, var)),
+                Some((p, "export" | "declare" | "typeset" | "readonly" | "local")) => words
+                    [p + 1..]
+                    .iter()
+                    .rev()
+                    .find_map(|w| assigns_var(w, var)),
                 Some((p, "unset")) => words[p + 1..]
                     .iter()
-                    .any(|w| w.value == ENV_REASON)
+                    .any(|w| w.value == var)
                     .then_some(Known::Unset),
                 Some(_) => None,
             }
@@ -254,7 +318,7 @@ fn sets_reason(dialect: Dialect, s: &Simple) -> Option<Known> {
             let name = words.first()?.raw.get(5..)?;
             let marker = words.first()?.raw.to_ascii_lowercase().starts_with("$env:")
                 && words.get(1).is_some_and(|w| w.raw == "=");
-            if !marker || !name.eq_ignore_ascii_case(ENV_REASON) {
+            if !marker || !name.eq_ignore_ascii_case(var) {
                 return None;
             }
             Some(match words.get(2) {
@@ -269,13 +333,16 @@ fn sets_reason(dialect: Dialect, s: &Simple) -> Option<Known> {
 /// every character of what is written means nothing to a shell: `--env OPREASON_SSH_REASON=pct:Deploy%20it`; the
 /// source, filled by part 1, as its plain value. Nothing when the hook cannot read the reason as a literal, or when
 /// the tool's own words already pass it.
+#[allow(clippy::too_many_arguments)]
 fn forward_insert(
     dialect: Dialect,
     s: &Simple,
     cfg: &Config,
-    filled: Option<&str>,
+    filled_ssh: Option<&str>,
+    filled_cloud: Option<&str>,
     source: &str,
-    known: &Known,
+    known_ssh: &Known,
+    known_cloud: &Known,
 ) -> Option<(usize, String)> {
     let words = &s.words;
     let detect::Resolved::At(i) = detect::resolve(words, 0, cfg) else {
@@ -284,33 +351,63 @@ fn forward_insert(
     let f = detect::forwarder(words, i, cfg)?;
     let last = words.get(i + f.command.len() - 1)?;
     let (_, at) = last.span?;
-    let own = words[i..]
-        .iter()
-        .take_while(|w| !(w.literal && w.value == "--"))
-        .any(|w| mentions_reason(&w.raw, dialect));
-    if own {
-        return None;
-    }
-    let (reason, source) = match filled {
-        Some(description) => (description.to_owned(), Some(source)),
-        None => {
-            // a prefix assignment of this very command (`OPREASON_SSH_REASON='…' hc exec …`) comes first
-            let prefixed = match dialect {
-                Dialect::Sh => words[..i].iter().rev().find_map(assigns_reason),
-                Dialect::Ps => None,
-            };
-            match prefixed.unwrap_or_else(|| known.clone()) {
-                Known::Literal(v) => (reason_of(&v), None),
-                Known::Unset | Known::Unknown => return None,
+    let mut vars: Vec<(&str, String)> = Vec::new();
+    let collect = |var: &'static str,
+                   source_var: &'static str,
+                   filled: Option<&str>,
+                   known: &Known,
+                   decode_first: bool,
+                   vars: &mut Vec<(&str, String)>| {
+        let own = words[i..]
+            .iter()
+            .take_while(|w| !(w.literal && w.value == "--"))
+            .any(|w| mentions_var(&w.raw, dialect, var));
+        if own {
+            return;
+        }
+        let resolved = match filled {
+            Some(description) => Some((description.to_owned(), Some(source))),
+            None => {
+                // a prefix assignment of this very command (`VAR='…' hc exec …`) comes first
+                let prefixed = match dialect {
+                    Dialect::Sh => words[..i].iter().rev().find_map(|w| assigns_var(w, var)),
+                    Dialect::Ps => None,
+                };
+                match prefixed.unwrap_or_else(|| known.clone()) {
+                    Known::Literal(v) => {
+                        let plain = if decode_first {
+                            call::decode_reason(&v)
+                        } else {
+                            v
+                        };
+                        Some((reason_of(&plain), None))
+                    }
+                    Known::Unset | Known::Unknown => None,
+                }
+            }
+        };
+        if let Some((reason, src)) = resolved
+            && !reason.is_empty()
+        {
+            vars.push((var, call::encode_reason(&reason)));
+            if let Some(src) = src {
+                vars.push((source_var, src.to_owned()));
             }
         }
     };
-    if reason.is_empty() {
+    collect(
+        ENV_REASON, ENV_SOURCE, filled_ssh, known_ssh, false, &mut vars,
+    );
+    collect(
+        ENV_CLOUD_REASON,
+        ENV_CLOUD_SOURCE,
+        filled_cloud,
+        known_cloud,
+        true,
+        &mut vars,
+    );
+    if vars.is_empty() {
         return None;
-    }
-    let mut vars = vec![(ENV_REASON, call::encode_reason(&reason))];
-    if let Some(source) = source {
-        vars.push((ENV_SOURCE, source.to_owned()));
     }
     let mut out = String::new();
     for (name, value) in vars {
@@ -710,6 +807,192 @@ mod tests {
             "a OPREASON_SSH_REASON_X OPREASON_SSH_REASON",
             Dialect::Sh
         ));
+        assert!(mentions_cloud_reason(
+            "OPREASON_CLOUD_REASON='pct:a' aws s3 ls",
+            Dialect::Sh
+        ));
+        assert!(!mentions_cloud_reason(
+            "OPREASON_CLOUD_REASON_SOURCE=x aws s3 ls",
+            Dialect::Sh
+        ));
+        assert!(mentions_cloud_reason(
+            "$Env:OpReason_Cloud_Reason = 'pct:x'",
+            Dialect::Ps
+        ));
+    }
+
+    #[test]
+    fn cloud_commands_get_percent_encoded_cloud_reason_and_never_deny() {
+        let cfg = Config::default();
+        assert_eq!(
+            rewrite(Dialect::Sh, "aws s3 ls", "List staging buckets", &cfg),
+            Outcome::Rewrite(
+                "export OPREASON_SSH_REASON='List staging buckets' OPREASON_SSH_REASON_SOURCE=bash-description; \
+                 export OPREASON_CLOUD_REASON='pct:List%20staging%20buckets' OPREASON_CLOUD_REASON_SOURCE=bash-description; \
+                 aws s3 ls"
+                    .into()
+            )
+        );
+        assert_eq!(
+            rewrite(Dialect::Ps, "gcloud auth list", "Check GCP auth", &cfg),
+            Outcome::Rewrite(
+                "$env:OPREASON_SSH_REASON = 'Check GCP auth'; $env:OPREASON_SSH_REASON_SOURCE = 'powershell-description'; \
+                 $env:OPREASON_CLOUD_REASON = 'pct:Check%20GCP%20auth'; $env:OPREASON_CLOUD_REASON_SOURCE = 'powershell-description'; \
+                 gcloud auth list"
+                    .into()
+            )
+        );
+        // Japanese / special characters are percent-encoded cleanly
+        let Outcome::Rewrite(ja) = rewrite(Dialect::Sh, "terraform plan", "本番の差分を確認", &cfg)
+        else {
+            panic!()
+        };
+        let want_pct = call::encode_reason("本番の差分を確認");
+        assert!(
+            ja.contains(&format!(
+                "export OPREASON_CLOUD_REASON='{want_pct}' OPREASON_CLOUD_REASON_SOURCE=bash-description; terraform plan"
+            )),
+            "{ja}"
+        );
+        // No description: Pass, never Deny
+        assert_eq!(rewrite(Dialect::Sh, "aws s3 ls", "", &cfg), Outcome::Pass);
+        assert_eq!(
+            rewrite(Dialect::Ps, "terraform apply", "", &cfg),
+            Outcome::Pass
+        );
+        // describe: false still injects cloud reason for cloud commands, and leaves non-cloud alone
+        let cloud_only = Config {
+            describe: false,
+            ..Config::default()
+        };
+        assert_eq!(
+            rewrite(Dialect::Sh, "tofu plan", "Check plan", &cloud_only),
+            Outcome::Rewrite(
+                "export OPREASON_CLOUD_REASON='pct:Check%20plan' OPREASON_CLOUD_REASON_SOURCE=bash-description; tofu plan"
+                    .into()
+            )
+        );
+        assert_eq!(
+            rewrite(Dialect::Sh, "ls -la", "List files", &cloud_only),
+            Outcome::Pass
+        );
+        // cloud-reason: false disables cloud injection while keeping SSH description injection
+        let no_cloud = Config {
+            cloud_reason: false,
+            ..Config::default()
+        };
+        assert_eq!(
+            rewrite(Dialect::Sh, "aws s3 ls", "List buckets", &no_cloud),
+            Outcome::Rewrite(
+                "export OPREASON_SSH_REASON='List buckets' OPREASON_SSH_REASON_SOURCE=bash-description; aws s3 ls"
+                    .into()
+            )
+        );
+        // Already mentions OPREASON_CLOUD_REASON: do not overwrite it
+        assert_eq!(
+            rewrite(
+                Dialect::Sh,
+                "OPREASON_CLOUD_REASON='pct:custom' aws s3 ls",
+                "List buckets",
+                &cloud_only
+            ),
+            Outcome::Pass
+        );
+        assert_eq!(
+            rewrite(
+                Dialect::Ps,
+                "$env:opreason_cloud_reason = 'pct:custom'; aws s3 ls",
+                "List buckets",
+                &cloud_only
+            ),
+            Outcome::Pass
+        );
+        // Extra cloud-commands
+        let custom = Config {
+            describe: false,
+            cloud_commands: vec!["my-cloud".into()],
+            ..Config::default()
+        };
+        assert_eq!(
+            rewrite(Dialect::Sh, "my-cloud deploy", "Deploy app", &custom),
+            Outcome::Rewrite(
+                "export OPREASON_CLOUD_REASON='pct:Deploy%20app' OPREASON_CLOUD_REASON_SOURCE=bash-description; my-cloud deploy"
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn mixed_ssh_and_cloud_commands_and_forwarding() {
+        let cfg = Config::default();
+        // Visible SSH without OPREASON_SSH_REASON still denies even when cloud command is present
+        assert_eq!(
+            rewrite(
+                Dialect::Sh,
+                "git push && terraform apply",
+                "Push and apply",
+                &cfg
+            ),
+            Outcome::Deny {
+                seen: "git push".into()
+            }
+        );
+        // With OPREASON_SSH_REASON given, SSH passes and cloud reason is still injected
+        assert_eq!(
+            rewrite(
+                Dialect::Sh,
+                "export OPREASON_SSH_REASON='push repo'; git push && terraform apply",
+                "Push and apply",
+                &cfg
+            ),
+            Outcome::Rewrite(
+                "export OPREASON_CLOUD_REASON='pct:Push%20and%20apply' OPREASON_CLOUD_REASON_SOURCE=bash-description; \
+                 export OPREASON_SSH_REASON='push repo'; git push && terraform apply"
+                    .into()
+            )
+        );
+        // With both OPREASON_SSH_REASON and OPREASON_CLOUD_REASON given, Pass
+        assert_eq!(
+            rewrite(
+                Dialect::Sh,
+                "export OPREASON_SSH_REASON='push'; export OPREASON_CLOUD_REASON='pct:apply'; git push && terraform apply",
+                "Push and apply",
+                &cfg
+            ),
+            Outcome::Pass
+        );
+        // forward tool with cloud command gets both SSH and cloud env args
+        let fwd = hc();
+        let Outcome::Rewrite(r) = rewrite(
+            Dialect::Sh,
+            "hc exec --on m -- aws s3 ls",
+            "List buckets",
+            &fwd,
+        ) else {
+            panic!()
+        };
+        assert!(
+            r.contains(
+                "hc exec --env OPREASON_SSH_REASON=pct:List%20buckets --env OPREASON_SSH_REASON_SOURCE=bash-description \
+                 --env OPREASON_CLOUD_REASON=pct:List%20buckets --env OPREASON_CLOUD_REASON_SOURCE=bash-description --on m -- aws s3 ls"
+            ),
+            "{r}"
+        );
+        // explicit pct:-encoded cloud reason is forwarded without double-encoding
+        let Outcome::Rewrite(r) = rewrite(
+            Dialect::Sh,
+            "OPREASON_SSH_REASON='s' OPREASON_CLOUD_REASON='pct:Check%20S3' hc exec --on m -- aws s3 ls",
+            "List",
+            &fwd,
+        ) else {
+            panic!()
+        };
+        assert!(
+            r.contains(
+                "hc exec --env OPREASON_SSH_REASON=pct:s --env OPREASON_CLOUD_REASON=pct:Check%20S3 --on m"
+            ),
+            "{r}"
+        );
     }
 
     #[test]
