@@ -885,6 +885,10 @@ impl App {
                 }
             }
             (ids::ADD_FOLDER, BN_CLICKED) => self.add_folder(),
+            (ids::CLOUD_EXT_OPEN, BN_CLICKED) => {
+                let _ =
+                    crate::win::shell::open_https(op_reason_core::settings::extension::CLOUD_URL);
+            }
             (ids::START_MENU, BN_CLICKED) => self.run(Job::Set(vec![(
                 Name::StartMenu,
                 checked(self.ui.start_menu),
@@ -1310,6 +1314,10 @@ impl App {
         controls::set_checked(
             self.ui.start_menu,
             settings_ui::is_on(&items, &Name::StartMenu),
+        );
+        controls::set_text(
+            self.ui.ext_cloud_status,
+            &settings_ui::cloud_extension_line(lang, &items),
         );
         controls::set_text(self.ui.records, &records);
         controls::set_text(self.ui.accounts, &settings_ui::accounts(lang, accounts));

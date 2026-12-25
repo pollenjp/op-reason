@@ -38,6 +38,7 @@ pub fn why_code(w: &Why) -> String {
         Why::NoAnswer => "no-answer".into(),
         Why::Foreign(_) => "foreign".into(),
         Why::Link(_) => "link".into(),
+        Why::ExternalExtension => "external-extension".into(),
         Why::Failed(e) => format!("failed: {}", crate::args::clip(e, 200, "…")),
     }
 }

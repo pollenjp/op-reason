@@ -16,8 +16,22 @@ pub const ITEM_URL_PREFIX: &str = "onepassword://view-item?";
 /// shell. Called while the window handles the click: this process received the last input, so it may let the app
 /// that the shell starts or wakes come to the front. Anything but an item URL is refused.
 pub fn open_item(url: &str) -> Option<JoinHandle<()>> {
-    if !url.starts_with(ITEM_URL_PREFIX) || url.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
+    if !url.starts_with(ITEM_URL_PREFIX) {
+        return None;
+    }
+    open_url(url)
+}
+
+/// Opens an `https://` URL in the user's default browser on a background thread. Anything else is refused.
+pub fn open_https(url: &str) -> Option<JoinHandle<()>> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    open_url(url)
+}
+
+fn open_url(url: &str) -> Option<JoinHandle<()>> {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
     // SAFETY: a plain Win32 call without pointers.

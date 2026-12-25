@@ -206,6 +206,9 @@ pub struct Controls {
     pub remove: HWND,
     pub check: HWND,
     pub add_folder: HWND,
+    pub ext_group: HWND,
+    pub ext_cloud_status: HWND,
+    pub ext_cloud_open: HWND,
     pub other_group: HWND,
     pub start_menu: HWND,
     pub records_label: HWND,
@@ -303,6 +306,9 @@ impl Controls {
             remove: make(WC_BUTTONW, button, none, ids::REMOVE)?,
             check: make(WC_BUTTONW, button, none, ids::CHECK)?,
             add_folder: make(WC_BUTTONW, button, none, ids::ADD_FOLDER)?,
+            ext_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
+            ext_cloud_status: make(WC_STATICW, line, none, ids::CLOUD_EXT_STATUS)?,
+            ext_cloud_open: make(WC_BUTTONW, button, none, ids::CLOUD_EXT_OPEN)?,
             other_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
             start_menu: make(WC_BUTTONW, check, none, ids::START_MENU)?,
             records_label: make(WC_STATICW, label, none, ID_STATIC)?,
@@ -373,6 +379,8 @@ impl Controls {
             (self.remove, t.remove),
             (self.check, t.check),
             (self.add_folder, t.add_folder),
+            (self.ext_group, t.extensions_group),
+            (self.ext_cloud_open, t.cloud_ext_open),
             (self.other_group, t.start_menu_group),
             (self.start_menu, t.start_menu),
             (self.records_label, t.records),
@@ -407,7 +415,7 @@ impl Controls {
         choose(self.color_preset, idx);
     }
 
-    fn all(&self) -> [HWND; 58] {
+    fn all(&self) -> [HWND; 61] {
         [
             self.lang_group,
             self.lang_label,
@@ -457,6 +465,9 @@ impl Controls {
             self.remove,
             self.check,
             self.add_folder,
+            self.ext_group,
+            self.ext_cloud_status,
+            self.ext_cloud_open,
             self.other_group,
             self.start_menu,
             self.records_label,
@@ -471,7 +482,7 @@ impl Controls {
     }
 
     /// The controls that act (all but Close, which always may).
-    pub fn inputs(&self) -> [HWND; 35] {
+    pub fn inputs(&self) -> [HWND; 36] {
         [
             self.lang,
             self.sound,
@@ -504,6 +515,7 @@ impl Controls {
             self.remove,
             self.check,
             self.add_folder,
+            self.ext_cloud_open,
             self.start_menu,
             self.open,
             self.forget,
@@ -545,7 +557,7 @@ impl Controls {
     /// The height of the skill list with its header and `rows` rows.
     fn list_rows(&self, m: &Metrics, rows: i32) -> i32 {
         let s = |v| scale(v, m.dpi);
-        m.char_height + s(12) + (m.char_height + s(10)) * rows + s(4)
+        m.char_height + s(10) + (m.char_height + s(8)) * rows + s(4)
     }
 
     /// The width a button needs for its text.
@@ -566,9 +578,9 @@ impl Controls {
                 place(hwnd, r);
             }
         };
-        let margin = s(8);
-        let gap = s(5);
-        let pad = s(6);
+        let margin = s(6);
+        let gap = s(4);
+        let pad = s(5);
         let line = (m.char_height + s(4)).max(s(18));
         let button = (m.char_height + s(10)).max(s(24));
         let caption = m.char_height + s(4);
@@ -858,6 +870,16 @@ impl Controls {
         }
         y += button + pad;
         put(self.skill_group, rect(x, top, w, y - top));
+        y += gap;
+
+        // Extensions (companion op-reason-cloud)
+        let top = y;
+        y += caption;
+        let ew = self.button_width(self.ext_cloud_open, m);
+        put(self.ext_cloud_status, rect(ix, y, iw - ew - gap, button));
+        put(self.ext_cloud_open, rect(ix + iw - ew, y, ew, button));
+        y += button + pad;
+        put(self.ext_group, rect(x, top, w, y - top));
         y += gap;
 
         // Start menu and records
