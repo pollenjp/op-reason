@@ -5,7 +5,7 @@
 
   Built by .github/scripts/windows-msi.ps1 with:
     candle.exe -arch x64 -dProductVersion=<X.Y.Z> -dStageDir=<stage> -dLicenseRtf=<rtf> -dAppIcon=<ico> installer\windows\op-reason.wxs
-    light.exe -ext WixUIExtension -sice:ICE91 -out <out>\op-reason-windows.msi op-reason.wixobj
+    light.exe -ext WixUIExtension -ext WixUtilExtension -sice:ICE91 -out <out>\op-reason-windows.msi op-reason.wixobj
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*"
@@ -125,7 +125,32 @@
       </Feature>
     </Feature>
 
-    <UIRef Id="WixUI_FeatureTree" />
+    <!--
+      Companion cloud credential broker (op-reason-cloud) prompt on the interactive ExitDialog.
+      WIXUI_EXITDIALOGOPTIONALCHECKBOX is intentionally unset so the checkbox defaults to OFF,
+      and the custom action is only bound to ExitDialog's Finish button (never InstallExecuteSequence),
+      so silent installs (/qn) and upgrades/uninstalls never launch a browser.
+    -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT"
+              Value="Need AWS or GCP short-lived credential approval? Install the companion op-reason-cloud extension." />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT"
+              Value="Open the op-reason-cloud install guide in your browser" />
+    <Property Id="WixShellExecTarget"
+              Value="https://github.com/pollenjp/op-reason-cloud#readme" />
+    <CustomAction Id="OpenCloudExtensionGuide"
+                  BinaryKey="WixCA"
+                  DllEntry="WixShellExec"
+                  Return="ignore"
+                  Impersonate="yes" />
+
+    <UI>
+      <UIRef Id="WixUI_FeatureTree" />
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="OpenCloudExtensionGuide"
+               Order="1">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
+    </UI>
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
   </Product>
 

@@ -140,6 +140,10 @@ Custom Setup のツリーで入れる項目を選べます (入れたあとも *
 - **Start Menu shortcut** (既定でオン): スタートメニューに `op-reason.lnk` (`op-reason.exe --settings`) を置きます
   (`op-reason --settings set start-menu on` と同じ形です)。
 - **Desktop shortcut** (既定でオフ): デスクトップに `op-reason.lnk` (`op-reason.exe --settings`) を置きます。
+- **クラウド拡張の導入案内**: 対話インストールの完了画面 (`ExitDialog`) に、任意のチェックボックス (既定でオフ) が出ます。
+  チェックを入れて **Finish** を押したときだけ、[`op-reason-cloud`](https://github.com/pollenjp/op-reason-cloud#readme)
+  (AWS・GCP 向けの短命トークンブローカー拡張) の導入ガイドを既定ブラウザで開きます。サイレント導入 (`/qn`) や版上げ・
+  アンインストールではブラウザを開きません。
 
 サイレント導入 (`msiexec /qn`) の例:
 
@@ -670,6 +674,13 @@ op-reason.exe --ssh-agent --status             # パイプで中継が答えれ�
   (`pct:Deploy%20the%20site`) で、どの shell にも文字としか読まれない字だけで渡し、向こうの `op-reason-ssh` と中継が戻します
   (向こうにもこの版以降の op-reason が要ります)。コマンドの中で渡した理由は、引用符で囲んだ文字列なら先へ渡り、変数で作った
   理由は渡りません。
+- **クラウドコマンドへの理由自動注入 (`op-reason-cloud`)。** `aws`・`gcloud`・`terraform`・`tofu`・`terragrunt`・
+  `op-reason-cloud` (および `hook.json` の `cloud-commands` に足したプログラム。包み・`-c` 文字列・`forward` の道具の
+  奥も) を動かすコマンドに `OPREASON_CLOUD_REASON` が無く、tool の呼び出しに説明や要約があるとき (Claude Code・agy)、
+  コマンドの頭に `export OPREASON_CLOUD_REASON='pct:<パーセント符号化>' OPREASON_CLOUD_REASON_SOURCE=<出どころ>;`
+  (PowerShell なら `$env:OPREASON_CLOUD_REASON = 'pct:<パーセント符号化>'; $env:OPREASON_CLOUD_REASON_SOURCE = '<出どころ>';`)
+  を足し、`forward` の道具にも同じ値を渡します。**クラウドコマンドを止める (deny) ことはありません** (`op-reason-cloud`
+  未導入の環境や、説明を持たない Codex でも既存コマンドを壊しません)。`hook.json` の `"cloud-reason": false` で切れます。
 - **Windows では 1Password CLI を直に起こさせない。** Windows の `op` は 1Password CLI そのもので、直に起こすと、
   ウィンドウも理由も無い 1Password の承認だけが出ます。それを起こすコマンド (`op`・`op.exe`・そのフルパス。包みの奥・
   `bash -c '…'`・`pwsh -Command …` の中も) は止め、同じ呼び出しを `op-reason --reason "…" <op の引数>` で打つことと
@@ -749,6 +760,8 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 | `describe` | `true` | 説明から理由を埋める |
 | `require` | `true` | 見える ssh に理由が無ければ止める |
 | `deny-op` | `true` | Windows で、1Password CLI (`op`・`op.exe`) を直に起こすコマンドを止める |
+| `cloud-reason` | `true` | クラウドコマンドに `OPREASON_CLOUD_REASON` (`pct:` パーセント符号化) と `OPREASON_CLOUD_REASON_SOURCE` を自動注入する (deny はしない) |
+| `cloud-commands` | `[]` | クラウドコマンドとして扱うプログラムを足す (`aws`・`gcloud`・`terraform`・`tofu`・`terragrunt`・`op-reason-cloud` に追加) |
 | `ssh-commands` | `[]` | ssh として数えるプログラムを足す (自作の ssh の包みなど) |
 | `forward` | `[]` | 別のマシンでコマンドを打つ道具。`command`: そのコマンドの始まりの語 (プログラム、続けてそのまま続く語)。`env`: 環境変数 1 つごとに足す引数 (`{name}` と `{value}` を置き換える。字は英数字と `_ = : . / + - %` だけ)。hook は `command` の語の直後に足します。`--` より後ろの語は向こうで打つコマンドで、見える ssh かどうかもそこで見ます |
 
@@ -837,6 +850,7 @@ Codex と agy はコマンドを文字列で読みます。Windows で op-reason
 | `relay.running` | `on`・`off` | `\\.\pipe\op-reason-ssh-agent` で答える中継 |
 | `relay.tray-icon` | `on`・`off` (`on`) | `settings.json`。通知領域の中継のアイコンがすぐに従います |
 | `start-menu` | `on`・`off` (`off`) | スタートメニューのプログラムのフォルダ (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) の `op-reason.lnk` |
+| `extension.cloud` | `installed`・`not-installed` (読み取り専用) | クラウド拡張 [`op-reason-cloud`](https://github.com/pollenjp/op-reason-cloud#readme) の導入状態 (`PATH` または `%LOCALAPPDATA%\Programs\op-reason-cloud\op-reason-cloud.exe`。導入済みなら `--version`、未導入なら導入 URL を案内) |
 | `skill.windows` | `on`・`off` (`off`) | `%USERPROFILE%\.claude\skills\op-reason\SKILL.md` (Windows の Claude Code) |
 | `skill.wsl.<distro>` | `on`・`off` (`off`) | その WSL の distro の `~/.claude/skills/op-reason/SKILL.md` |
 | `skill.folder.<フォルダ>` | `on`・`off` (`off`) | `<フォルダ>\op-reason\SKILL.md` (ほかのエージェントやプロジェクト向け) |
@@ -849,6 +863,7 @@ op-reason --settings set colors.normal.preset=teal colors.normal.dark.accent=#4e
 op-reason --settings set relay.autostart on        # op-reason のタスクを作って中継を起こす
 op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
+op-reason --settings check extension.cloud=installed
 op-reason --settings relay stop                    # relay start まで止まったまま (ログオンし直しても)
 op-reason --settings set skill.windows on          # Claude Code が見つける所へ手引きを置く
 op-reason --settings answers                       # SSH の中継が今覚えている答え
@@ -925,6 +940,8 @@ op-reason --settings answers forget --all [--json]     # すべて忘れる
   続けてほかの答えが新しい順)、**忘れる** (選んだ行) と **すべて忘れる** (問いの後)。
 - **AI エージェント向けの skill**: 置き場とその状態です。**置く・更新する**・**消す**・**確かめる**・**フォルダを足す…**。
   動いていない WSL の distro はウィンドウを開いたときには見に行きません。その行で操作すると、それで起こします。
+- **拡張機能**: クラウド拡張 [`op-reason-cloud`](https://github.com/pollenjp/op-reason-cloud#readme) の導入状態 (導入済み
+  バージョンまたは未導入) を表示し、**導入ガイド…** ボタンで既定ブラウザに導入手順を開きます。
 - **スタートメニューと記録**: `start-menu`・記録のフォルダ (**開く**)・リンクのために覚えたアカウント (**忘れる**)。
 - どの操作もコマンドラインと同じ層を通り (`set`。`settings.json` に置く値は、中継を起こし直さずに書きます)、ウィンドウとは別の
   thread で動き、`from: window` として記録に残ります。
