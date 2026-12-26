@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.14.0 — 2026-12-26
+
+- **The coding agents' hook injects `OPREASON_CLOUD_REASON` for cloud commands.** `op-reason --hook claude|codex|agy`
+  now detects built-in cloud commands (`aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`, `op-reason-cloud`, also with
+  `.exe`, `.cmd` or `.bat` suffixes, behind wrappers, inside `-c` strings and across `forward` tools) and injects
+  `OPREASON_CLOUD_REASON` (percent-encoded with a `pct:` prefix) and `OPREASON_CLOUD_REASON_SOURCE`
+  (`bash-description`, `powershell-description`, `agy-summary`) from the tool call's description or summary when
+  `OPREASON_CLOUD_REASON` is not already mentioned. Cloud commands are never denied, keeping environments without
+  `op-reason-cloud` and agents without descriptions working as before; `"cloud-reason": false` and
+  `"cloud-commands": [...]` in `hook.json` configure this behavior, and `forward` tools pass the cloud reason along.
+- **`op-reason --settings` and the Windows settings window detect the companion `op-reason-cloud` extension.** A new
+  read-only `extension.cloud` setting (`installed` or `not-installed`) appears in `list`, `get`, `check` and `--json`:
+  it searches absolute `PATH` entries for `op-reason-cloud` (`op-reason-cloud.exe` on Windows, with a fallback to
+  `%LOCALAPPDATA%\Programs\op-reason-cloud\op-reason-cloud.exe`), probes `--version` quietly on Windows with a 3-second
+  timeout, and refuses `set` with a pointer to the install guide. The Windows settings window adds an **Extensions**
+  (「拡張機能」) group showing the detected status and version alongside an **Install guide…** (「導入ガイド…」) button
+  that opens the companion guide in the default browser.
+- **The Windows MSI installer offers an opt-in guide link for `op-reason-cloud`, and the docs cover the integration.**
+  The interactive `ExitDialog` of `op-reason-windows.msi` adds short guidance text and an unchecked-by-default checkbox
+  that opens `https://github.com/pollenjp/op-reason-cloud#readme` when checked on a fresh install; silent installs
+  (`/qn`), upgrades, repairs and uninstalls never open a browser. `README.md`, `README.ja.md`,
+  `docs/architecture/README.md` and the agent guide (`op-reason --skill`) document all three cloud extension
+  integration points.
+
 ## 0.13.0 — 2026-12-22
 
 - **An item template piped from Windows PowerShell 5.1 loses its byte order mark.** `powershell.exe` puts a UTF-8
