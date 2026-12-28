@@ -25,7 +25,7 @@ use op_reason_core::settings::cli;
 use op_reason_core::settings::engine::{
     Change, Ctx, OtherTask, Place, ShortcutAct, ShortcutNow, System,
 };
-use op_reason_core::settings::extension::{self, CloudExtNow, CloudExtState};
+use op_reason_core::settings::extension::{self, CredExtNow, CredExtState};
 use op_reason_core::settings::relayinfo::RelayInfo;
 use op_reason_core::settings::skill::{self, SkillAct, SkillNow};
 use op_reason_core::settings::task::{self, TaskNow, TaskWant};
@@ -387,17 +387,17 @@ impl System for WinSystem {
         log::append(dir, &line);
     }
 
-    fn cloud_extension(&self) -> CloudExtNow {
-        let Some(path) = extension::find_cloud_binary(
+    fn cred_extension(&self) -> CredExtNow {
+        let Some(path) = extension::find_cred_binary(
             std::env::var_os("PATH").as_deref(),
             std::env::var_os("LOCALAPPDATA").as_deref(),
             true,
         ) else {
-            return CloudExtNow::not_installed();
+            return CredExtNow::not_installed();
         };
         let version = probe_version(&path);
-        CloudExtNow {
-            state: CloudExtState::Installed { version },
+        CredExtNow {
+            state: CredExtState::Installed { version },
             path: path.display().to_string(),
         }
     }

@@ -31,8 +31,8 @@ pub enum Name {
     RelayTrayIcon,
     /// `start-menu`: the shortcut to the settings window in the Start menu.
     StartMenu,
-    /// `extension.cloud`: the companion `op-reason-cloud` extension (read-only status).
-    ExtensionCloud,
+    /// `extension.cred`: the companion `op-reason-cred` extension (read-only status).
+    ExtensionCred,
     /// `skill.windows`: Claude Code's skills folder on Windows.
     SkillWindows,
     /// `skill.wsl.<distribution>`.
@@ -56,7 +56,7 @@ pub fn fixed() -> Vec<Name> {
         Name::RelayRunning,
         Name::SkillWindows,
         Name::StartMenu,
-        Name::ExtensionCloud,
+        Name::ExtensionCred,
     ]
 }
 
@@ -77,7 +77,7 @@ impl Name {
             "relay.running" => Name::RelayRunning,
             "relay.tray-icon" => Name::RelayTrayIcon,
             "start-menu" => Name::StartMenu,
-            "extension.cloud" => Name::ExtensionCloud,
+            "extension.cred" => Name::ExtensionCred,
             "skill.windows" => Name::SkillWindows,
             _ => {
                 if let Some(rest) = text.strip_prefix(COLORS_PREFIX) {
@@ -141,7 +141,7 @@ impl Name {
             Name::RelayRunning => "relay.running".into(),
             Name::RelayTrayIcon => "relay.tray-icon".into(),
             Name::StartMenu => "start-menu".into(),
-            Name::ExtensionCloud => "extension.cloud".into(),
+            Name::ExtensionCred => "extension.cred".into(),
             Name::SkillWindows => "skill.windows".into(),
             Name::SkillWsl(d) => format!("{WSL_PREFIX}{d}"),
             Name::SkillFolder(f) => format!("{FOLDER_PREFIX}{f}"),
@@ -172,7 +172,7 @@ impl Name {
             Name::RelayMode => Some(RelayMode::default().as_str()),
             Name::RelayTimeLimit => Some("60m"),
             Name::RelayAnswerWait => Some("60s"),
-            Name::RelayRunning | Name::ExtensionCloud => None,
+            Name::RelayRunning | Name::ExtensionCred => None,
             Name::RelayTrayIcon => Some("on"),
             _ => Some("off"),
         }
@@ -233,7 +233,7 @@ pub enum Want {
     Secs(u64),
     /// `on` or `off`.
     On(bool),
-    /// `extension.cloud`: `installed` or `not-installed`.
+    /// `extension.cred`: `installed` or `not-installed`.
     Installed(bool),
 }
 
@@ -299,7 +299,7 @@ pub fn want(name: &Name, text: &str) -> Result<Want, Usage> {
         Name::RelayMode => RelayMode::parse(text).map(Want::Mode).ok_or_else(bad),
         Name::RelayTimeLimit => values::time_limit(text).map(Want::Secs).ok_or_else(bad),
         Name::RelayAnswerWait => values::answer_wait(text).map(Want::Secs).ok_or_else(bad),
-        Name::ExtensionCloud => match text {
+        Name::ExtensionCred => match text {
             "installed" => Ok(Want::Installed(true)),
             "not-installed" => Ok(Want::Installed(false)),
             _ => Err(bad()),
@@ -355,7 +355,7 @@ mod tests {
             "relay.running",
             "relay.tray-icon",
             "start-menu",
-            "extension.cloud",
+            "extension.cred",
             "skill.windows",
             "skill.wsl.Ubuntu-24.04",
             r"skill.folder.D:\agents\skills",
@@ -436,8 +436,8 @@ mod tests {
         assert_eq!(Name::SkillWsl("U".into()).default_text(), Some("off"));
         assert_eq!(Name::RelayRunning.default_text(), None);
         assert!(Name::RelayTrayIcon.is_file() && !Name::StartMenu.is_file());
-        assert!(!Name::ExtensionCloud.is_file());
-        assert_eq!(Name::ExtensionCloud.default_text(), None);
+        assert!(!Name::ExtensionCred.is_file());
+        assert_eq!(Name::ExtensionCred.default_text(), None);
         assert_eq!(Name::RelayTrayIcon.default_text(), Some("on"));
         assert_eq!(Name::StartMenu.default_text(), Some("off"));
         assert_eq!(fixed().len(), 13);
@@ -447,7 +447,7 @@ mod tests {
                 && fixed().contains(&Name::ColorPreset(ColorMode::Test))
                 && fixed().contains(&Name::RelayTrayIcon)
                 && fixed().contains(&Name::StartMenu)
-                && fixed().contains(&Name::ExtensionCloud)
+                && fixed().contains(&Name::ExtensionCred)
         );
     }
 
@@ -498,21 +498,21 @@ mod tests {
         assert_eq!(want(&Name::RelayTrayIcon, "default"), Ok(Want::Default));
         assert_eq!(want(&Name::StartMenu, "on"), Ok(Want::On(true)));
         assert_eq!(
-            want(&Name::ExtensionCloud, "installed"),
+            want(&Name::ExtensionCred, "installed"),
             Ok(Want::Installed(true))
         );
         assert_eq!(
-            want(&Name::ExtensionCloud, "not-installed"),
+            want(&Name::ExtensionCred, "not-installed"),
             Ok(Want::Installed(false))
         );
-        assert!(want(&Name::ExtensionCloud, "on").is_err());
-        assert!(want(&Name::ExtensionCloud, "default").is_err());
+        assert!(want(&Name::ExtensionCred, "on").is_err());
+        assert!(want(&Name::ExtensionCred, "default").is_err());
         assert_eq!(
-            want_text(&Name::ExtensionCloud, &Want::Installed(true)),
+            want_text(&Name::ExtensionCred, &Want::Installed(true)),
             "installed"
         );
         assert_eq!(
-            want_text(&Name::ExtensionCloud, &Want::Installed(false)),
+            want_text(&Name::ExtensionCred, &Want::Installed(false)),
             "not-installed"
         );
         assert!(want(&Name::RelayRunning, "yes").is_err());

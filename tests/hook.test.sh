@@ -58,22 +58,22 @@ EOF
 fake "${work}/bin/show-reason" <<'EOF'
 printf '%s|%s' "${OPREASON_SSH_REASON-unset}" "${OPREASON_SSH_REASON_SOURCE-unset}" >seen
 EOF
-# Fake cloud command (aws) that records OPREASON_CLOUD_REASON and OPREASON_CLOUD_REASON_SOURCE in ./cloud-seen
+# Fake credential command (aws) that records OPREASON_CRED_REASON and OPREASON_CRED_REASON_SOURCE in ./cred-seen
 fake "${work}/bin/aws" <<'EOF'
-printf '%s|%s' "${OPREASON_CLOUD_REASON-unset}" "${OPREASON_CLOUD_REASON_SOURCE-unset}" >cloud-seen
+printf '%s|%s' "${OPREASON_CRED_REASON-unset}" "${OPREASON_CRED_REASON_SOURCE-unset}" >cred-seen
 EOF
 
 cat >"${work}/hook.json" <<'EOF'
 {"forward": [{"command": ["hc", "exec"], "env": ["--env", "{name}={value}"]}]}
 EOF
-cat >"${work}/hook-no-cloud.json" <<'EOF'
-{"cloud-reason": false}
+cat >"${work}/hook-no-cred.json" <<'EOF'
+{"cred-reason": false}
 EOF
-cat >"${work}/hook-cloud-only.json" <<'EOF'
-{"describe": false, "cloud-commands": ["my-cloud"]}
+cat >"${work}/hook-cred-only.json" <<'EOF'
+{"describe": false, "cred-commands": ["my-cred"]}
 EOF
-fake "${work}/bin/my-cloud" <<'EOF'
-printf '%s|%s' "${OPREASON_CLOUD_REASON-unset}" "${OPREASON_CLOUD_REASON_SOURCE-unset}" >cloud-seen
+fake "${work}/bin/my-cred" <<'EOF'
+printf '%s|%s' "${OPREASON_CRED_REASON-unset}" "${OPREASON_CRED_REASON_SOURCE-unset}" >cred-seen
 EOF
 
 # The agent of the hook (--hook <agent>)
@@ -120,7 +120,7 @@ new_command() {
 run_bash() {
   new_command >"${work}/cmd.sh"
   (cd "${work}/run" && env -u OPREASON_SSH_REASON -u OPREASON_SSH_REASON_SOURCE \
-    -u OPREASON_CLOUD_REASON -u OPREASON_CLOUD_REASON_SOURCE PATH="${work}/bin:${PATH}" \
+    -u OPREASON_CRED_REASON -u OPREASON_CRED_REASON_SOURCE PATH="${work}/bin:${PATH}" \
     FAKE_HC_OUT="${work}/hc.args" bash "${work}/cmd.sh")
 }
 
@@ -128,7 +128,7 @@ run_bash() {
 run_pwsh() {
   new_command >"${work}/cmd.ps1"
   (cd "${work}/run" && env -u OPREASON_SSH_REASON -u OPREASON_SSH_REASON_SOURCE \
-    -u OPREASON_CLOUD_REASON -u OPREASON_CLOUD_REASON_SOURCE PATH="${work}/bin:${PATH}" \
+    -u OPREASON_CRED_REASON -u OPREASON_CRED_REASON_SOURCE PATH="${work}/bin:${PATH}" \
     FAKE_HC_OUT="${work}/hc.args" pwsh -NoProfile -NonInteractive -File "${work}/cmd.ps1")
 }
 
@@ -137,8 +137,8 @@ seen() {
   cat "${work}/run/seen"
 }
 
-cloud_seen() {
-  cat "${work}/run/cloud-seen"
+cred_seen() {
+  cat "${work}/run/cred-seen"
 }
 
 # hc_got <argument>...: the fake hc got exactly these arguments
@@ -343,36 +343,36 @@ for input in "$(agy_call make "" && cat "${work}/in")" "$(agy_call make x && sed
 done
 agent=claude
 
-echo "== cloud commands get percent-encoded OPREASON_CLOUD_REASON (never denied)"
+echo "== credential commands get percent-encoded OPREASON_CRED_REASON (never denied)"
 answer Bash "aws s3 ls" "List staging buckets"
 run_bash
-detail="$(new_command) → $(cloud_seen)"
-check "bash sees pct-encoded OPREASON_CLOUD_REASON and bash-description" \
-  test "$(cloud_seen)" = "pct:List%20staging%20buckets|bash-description"
+detail="$(new_command) → $(cred_seen)"
+check "bash sees pct-encoded OPREASON_CRED_REASON and bash-description" \
+  test "$(cred_seen)" = "pct:List%20staging%20buckets|bash-description"
 answer PowerShell "aws s3 ls" "List staging buckets"
 run_pwsh
-detail="$(new_command) → $(cloud_seen)"
-check "pwsh sees pct-encoded OPREASON_CLOUD_REASON and powershell-description" \
-  test "$(cloud_seen)" = "pct:List%20staging%20buckets|powershell-description"
+detail="$(new_command) → $(cred_seen)"
+check "pwsh sees pct-encoded OPREASON_CRED_REASON and powershell-description" \
+  test "$(cred_seen)" = "pct:List%20staging%20buckets|powershell-description"
 answer Bash "aws s3 ls" ""
-check "cloud command without description is left alone (never denied)" nothing
-answer Bash "aws s3 ls" "List buckets" "${work}/hook-no-cloud.json"
+check "credential command without description is left alone (never denied)" nothing
+answer Bash "aws s3 ls" "List buckets" "${work}/hook-no-cred.json"
 run_bash
-detail="$(new_command) → $(cloud_seen)"
-check "cloud-reason: false skips cloud injection" test "$(cloud_seen)" = "unset|unset"
-answer Bash "my-cloud status" "Check status" "${work}/hook-cloud-only.json"
+detail="$(new_command) → $(cred_seen)"
+check "cred-reason: false skips cred injection" test "$(cred_seen)" = "unset|unset"
+answer Bash "my-cred status" "Check status" "${work}/hook-cred-only.json"
 run_bash
-detail="$(new_command) → $(cloud_seen)"
-check "cloud-commands injects even with describe: false" \
-  test "$(cloud_seen)" = "pct:Check%20status|bash-description"
-answer Bash "OPREASON_CLOUD_REASON='pct:custom' aws s3 ls" "Other" "${work}/hook-cloud-only.json"
-check "already mentioning OPREASON_CLOUD_REASON is left alone" nothing
+detail="$(new_command) → $(cred_seen)"
+check "cred-commands injects even with describe: false" \
+  test "$(cred_seen)" = "pct:Check%20status|bash-description"
+answer Bash "OPREASON_CRED_REASON='pct:custom' aws s3 ls" "Other" "${work}/hook-cred-only.json"
+check "already mentioning OPREASON_CRED_REASON is left alone" nothing
 answer Bash "hc exec --on m -- aws s3 ls" "List buckets" "${work}/hook.json"
 run_bash
 detail="$(new_command) → $(hc_args)"
-check "hc exec forwards both SSH and cloud reasons for cloud commands" \
+check "hc exec forwards both SSH and cred reasons for credential commands" \
   hc_got exec --env OPREASON_SSH_REASON=pct:List%20buckets --env OPREASON_SSH_REASON_SOURCE=bash-description \
-  --env OPREASON_CLOUD_REASON=pct:List%20buckets --env OPREASON_CLOUD_REASON_SOURCE=bash-description \
+  --env OPREASON_CRED_REASON=pct:List%20buckets --env OPREASON_CRED_REASON_SOURCE=bash-description \
   --on m -- aws s3 ls
 unset detail
 

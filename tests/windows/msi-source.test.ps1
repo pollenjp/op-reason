@@ -50,38 +50,38 @@ Check 'MediaTemplate embeds cabinet' ($null -ne $mediaTemplate -and $mediaTempla
 $uiRef = $xml.SelectSingleNode('/w:Wix/w:Product/w:UI/w:UIRef[@Id="WixUI_FeatureTree"]', $ns)
 Check 'uses WixUI_FeatureTree' ($null -ne $uiRef) 'missing WixUI_FeatureTree'
 
-Write-Host '## ExitDialog cloud extension prompt'
+Write-Host '## ExitDialog credential extension prompt'
 
 $exitText = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WIXUI_EXITDIALOGOPTIONALTEXT"]', $ns)
 $exitCbText = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT"]', $ns)
 $exitCbDefault = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX"]', $ns)
 $shellExecTarget = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="WixShellExecTarget"]', $ns)
-$cloudAction = $xml.SelectSingleNode('/w:Wix/w:Product/w:CustomAction[@Id="OpenCloudExtensionGuide"]', $ns)
-$cloudPublish = $xml.SelectSingleNode('/w:Wix/w:Product/w:UI/w:Publish[@Dialog="ExitDialog" and @Control="Finish" and @Event="DoAction" and @Value="OpenCloudExtensionGuide"]', $ns)
-$cloudInExec = $xml.SelectSingleNode('//w:InstallExecuteSequence/w:Custom[@Action="OpenCloudExtensionGuide"]', $ns)
-$cloudInUi = $xml.SelectSingleNode('//w:InstallUISequence/w:Custom[@Action="OpenCloudExtensionGuide"]', $ns)
+$credAction = $xml.SelectSingleNode('/w:Wix/w:Product/w:CustomAction[@Id="OpenCredExtensionGuide"]', $ns)
+$credPublish = $xml.SelectSingleNode('/w:Wix/w:Product/w:UI/w:Publish[@Dialog="ExitDialog" and @Control="Finish" and @Event="DoAction" and @Value="OpenCredExtensionGuide"]', $ns)
+$credInExec = $xml.SelectSingleNode('//w:InstallExecuteSequence/w:Custom[@Action="OpenCredExtensionGuide"]', $ns)
+$credInUi = $xml.SelectSingleNode('//w:InstallUISequence/w:Custom[@Action="OpenCredExtensionGuide"]', $ns)
 
-Check 'ExitDialog optional guidance text mentions op-reason-cloud' `
-  ($null -ne $exitText -and $exitText.Value -match 'op-reason-cloud') `
+Check 'ExitDialog optional guidance text mentions op-reason-cred' `
+  ($null -ne $exitText -and $exitText.Value -match 'op-reason-cred') `
   "Value=$($exitText.Value)"
-Check 'ExitDialog optional checkbox text mentions op-reason-cloud' `
-  ($null -ne $exitCbText -and $exitCbText.Value -match 'op-reason-cloud') `
+Check 'ExitDialog optional checkbox text mentions op-reason-cred' `
+  ($null -ne $exitCbText -and $exitCbText.Value -match 'op-reason-cred') `
   "Value=$($exitCbText.Value)"
 Check 'ExitDialog checkbox is OFF by default (WIXUI_EXITDIALOGOPTIONALCHECKBOX unset)' `
   ($null -eq $exitCbDefault) `
   "found Value=$($exitCbDefault.Value)"
-Check 'WixShellExecTarget points to op-reason-cloud README' `
-  ($null -ne $shellExecTarget -and $shellExecTarget.Value -eq 'https://github.com/pollenjp/op-reason-cloud#readme') `
+Check 'WixShellExecTarget points to op-reason-cred README' `
+  ($null -ne $shellExecTarget -and $shellExecTarget.Value -eq 'https://github.com/pollenjp/op-reason-cred#readme') `
   "Value=$($shellExecTarget.Value)"
-Check 'OpenCloudExtensionGuide uses WixShellExec (WixCA, Impersonate=yes, Return=ignore)' `
-  ($null -ne $cloudAction -and $cloudAction.BinaryKey -eq 'WixCA' -and $cloudAction.DllEntry -eq 'WixShellExec' -and $cloudAction.Impersonate -eq 'yes' -and $cloudAction.Return -eq 'ignore') `
-  "BinaryKey=$($cloudAction.BinaryKey) DllEntry=$($cloudAction.DllEntry) Impersonate=$($cloudAction.Impersonate) Return=$($cloudAction.Return)"
-Check 'ExitDialog Finish triggers OpenCloudExtensionGuide only when checked and NOT Installed' `
-  ($null -ne $cloudPublish -and $cloudPublish.InnerText.Trim() -eq 'WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed') `
-  "cond='$($cloudPublish.InnerText.Trim())'"
-Check 'OpenCloudExtensionGuide is absent from InstallExecuteSequence and InstallUISequence (silent /qn never opens browser)' `
-  ($null -eq $cloudInExec -and $null -eq $cloudInUi) `
-  "inExec=$($null -ne $cloudInExec) inUi=$($null -ne $cloudInUi)"
+Check 'OpenCredExtensionGuide uses WixShellExec (WixCA, Impersonate=yes, Return=ignore)' `
+  ($null -ne $credAction -and $credAction.BinaryKey -eq 'WixCA' -and $credAction.DllEntry -eq 'WixShellExec' -and $credAction.Impersonate -eq 'yes' -and $credAction.Return -eq 'ignore') `
+  "BinaryKey=$($credAction.BinaryKey) DllEntry=$($credAction.DllEntry) Impersonate=$($credAction.Impersonate) Return=$($credAction.Return)"
+Check 'ExitDialog Finish triggers OpenCredExtensionGuide only when checked and NOT Installed' `
+  ($null -ne $credPublish -and $credPublish.InnerText.Trim() -eq 'WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed') `
+  "cond='$($credPublish.InnerText.Trim())'"
+Check 'OpenCredExtensionGuide is absent from InstallExecuteSequence and InstallUISequence (silent /qn never opens browser)' `
+  ($null -eq $credInExec -and $null -eq $credInUi) `
+  "inExec=$($null -ne $credInExec) inUi=$($null -ne $credInUi)"
 
 $iconElem = $xml.SelectSingleNode('/w:Wix/w:Product/w:Icon[@Id="OpReasonIcon.ico"]', $ns)
 $arpIconProp = $xml.SelectSingleNode('/w:Wix/w:Product/w:Property[@Id="ARPPRODUCTICON"]', $ns)

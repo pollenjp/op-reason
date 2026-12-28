@@ -4,7 +4,7 @@
 use super::config::{self, Config};
 use super::ps::SINGLE_QUOTES;
 use super::{
-    Dialect, ENV_CLOUD_REASON, ENV_CLOUD_SOURCE, ENV_REASON, ENV_SOURCE, Simple, Word, detect, git,
+    Dialect, ENV_CRED_REASON, ENV_CRED_SOURCE, ENV_REASON, ENV_SOURCE, Simple, Word, detect, git,
 };
 use crate::args;
 use crate::ssh::call::{self, REASON_MAX};
@@ -35,7 +35,7 @@ pub fn rewrite(
         return Outcome::Pass;
     }
     let given = mentions_reason(command, dialect);
-    let given_cloud = mentions_cloud_reason(command, dialect);
+    let given_cred = mentions_cred_reason(command, dialect);
     let simples = dialect.parse(command);
     if cfg.require
         && !given
@@ -47,43 +47,42 @@ pub fn rewrite(
     let reason = reason_of(description);
     let can_lead = !(dialect == Dialect::Ps && must_lead(command));
     let fill = cfg.describe && !given && !reason.is_empty() && can_lead;
-    let has_cloud = simples
+    let has_cred = simples
         .as_ref()
-        .is_some_and(|s| detect::find_cloud(s, cfg).is_some());
-    let fill_cloud =
-        cfg.cloud_reason && !given_cloud && !reason.is_empty() && can_lead && has_cloud;
+        .is_some_and(|s| detect::find_cred(s, cfg).is_some());
+    let fill_cred = cfg.cred_reason && !given_cred && !reason.is_empty() && can_lead && has_cred;
     let mut inserts: Vec<(usize, String)> = Vec::new();
-    if (fill || given || fill_cloud || given_cloud)
+    if (fill || given || fill_cred || given_cred)
         && !cfg.forward.is_empty()
         && let Some(simples) = &simples
     {
         // what the command has set the reasons to so far, in the order the lexer ended its commands
         let mut known_ssh = Known::Unset;
-        let mut known_cloud = Known::Unset;
+        let mut known_cred = Known::Unset;
         for s in simples {
             if let Some(k) = sets_var(dialect, s, ENV_REASON) {
                 known_ssh = k;
             }
-            if let Some(k) = sets_var(dialect, s, ENV_CLOUD_REASON) {
-                known_cloud = k;
+            if let Some(k) = sets_var(dialect, s, ENV_CRED_REASON) {
+                known_cred = k;
             }
             let filled_ssh = fill.then_some(reason.as_str());
-            let filled_cloud = fill_cloud.then_some(reason.as_str());
+            let filled_cred = fill_cred.then_some(reason.as_str());
             if let Some(insert) = forward_insert(
                 dialect,
                 s,
                 cfg,
                 filled_ssh,
-                filled_cloud,
+                filled_cred,
                 source,
                 &known_ssh,
-                &known_cloud,
+                &known_cred,
             ) {
                 inserts.push(insert);
             }
         }
     }
-    if !fill && !fill_cloud && inserts.is_empty() {
+    if !fill && !fill_cred && inserts.is_empty() {
         return Outcome::Pass;
     }
     let mut out = command.to_owned();
@@ -98,12 +97,8 @@ pub fn rewrite(
     if fill {
         head.push_str(&prefix(dialect, &reason, source));
     }
-    if fill_cloud {
-        head.push_str(&cloud_prefix(
-            dialect,
-            &call::encode_reason(&reason),
-            source,
-        ));
+    if fill_cred {
+        head.push_str(&cred_prefix(dialect, &call::encode_reason(&reason), source));
     }
     if !head.is_empty() {
         out.insert_str(0, &head);
@@ -149,9 +144,9 @@ pub fn mentions_reason(command: &str, dialect: Dialect) -> bool {
     mentions_var(command, dialect, ENV_REASON)
 }
 
-/// The command mentions `OPREASON_CLOUD_REASON` as a whole word (any case in PowerShell).
-pub fn mentions_cloud_reason(command: &str, dialect: Dialect) -> bool {
-    mentions_var(command, dialect, ENV_CLOUD_REASON)
+/// The command mentions `OPREASON_CRED_REASON` as a whole word (any case in PowerShell).
+pub fn mentions_cred_reason(command: &str, dialect: Dialect) -> bool {
+    mentions_var(command, dialect, ENV_CRED_REASON)
 }
 
 fn mentions_var(command: &str, dialect: Dialect, var: &str) -> bool {
@@ -225,8 +220,8 @@ fn prefix(dialect: Dialect, reason: &str, source: &str) -> String {
     }
 }
 
-/// The words put in front of a cloud command: `OPREASON_CLOUD_REASON` is already `pct:`-encoded UTF-8.
-fn cloud_prefix(dialect: Dialect, encoded_reason: &str, source: &str) -> String {
+/// The words put in front of a credential command: `OPREASON_CRED_REASON` is already `pct:`-encoded UTF-8.
+fn cred_prefix(dialect: Dialect, encoded_reason: &str, source: &str) -> String {
     debug_assert!(
         source.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
         "{source}"
@@ -234,10 +229,10 @@ fn cloud_prefix(dialect: Dialect, encoded_reason: &str, source: &str) -> String 
     debug_assert!(config::inert_word(encoded_reason), "{encoded_reason}");
     match dialect {
         Dialect::Sh => {
-            format!("export {ENV_CLOUD_REASON}='{encoded_reason}' {ENV_CLOUD_SOURCE}={source}; ")
+            format!("export {ENV_CRED_REASON}='{encoded_reason}' {ENV_CRED_SOURCE}={source}; ")
         }
         Dialect::Ps => format!(
-            "$env:{ENV_CLOUD_REASON} = '{encoded_reason}'; $env:{ENV_CLOUD_SOURCE} = '{source}'; "
+            "$env:{ENV_CRED_REASON} = '{encoded_reason}'; $env:{ENV_CRED_SOURCE} = '{source}'; "
         ),
     }
 }
@@ -339,10 +334,10 @@ fn forward_insert(
     s: &Simple,
     cfg: &Config,
     filled_ssh: Option<&str>,
-    filled_cloud: Option<&str>,
+    filled_cred: Option<&str>,
     source: &str,
     known_ssh: &Known,
-    known_cloud: &Known,
+    known_cred: &Known,
 ) -> Option<(usize, String)> {
     let words = &s.words;
     let detect::Resolved::At(i) = detect::resolve(words, 0, cfg) else {
@@ -399,10 +394,10 @@ fn forward_insert(
         ENV_REASON, ENV_SOURCE, filled_ssh, known_ssh, false, &mut vars,
     );
     collect(
-        ENV_CLOUD_REASON,
-        ENV_CLOUD_SOURCE,
-        filled_cloud,
-        known_cloud,
+        ENV_CRED_REASON,
+        ENV_CRED_SOURCE,
+        filled_cred,
+        known_cred,
         true,
         &mut vars,
     );
@@ -807,28 +802,28 @@ mod tests {
             "a OPREASON_SSH_REASON_X OPREASON_SSH_REASON",
             Dialect::Sh
         ));
-        assert!(mentions_cloud_reason(
-            "OPREASON_CLOUD_REASON='pct:a' aws s3 ls",
+        assert!(mentions_cred_reason(
+            "OPREASON_CRED_REASON='pct:a' aws s3 ls",
             Dialect::Sh
         ));
-        assert!(!mentions_cloud_reason(
-            "OPREASON_CLOUD_REASON_SOURCE=x aws s3 ls",
+        assert!(!mentions_cred_reason(
+            "OPREASON_CRED_REASON_SOURCE=x aws s3 ls",
             Dialect::Sh
         ));
-        assert!(mentions_cloud_reason(
-            "$Env:OpReason_Cloud_Reason = 'pct:x'",
+        assert!(mentions_cred_reason(
+            "$Env:OpReason_Cred_Reason = 'pct:x'",
             Dialect::Ps
         ));
     }
 
     #[test]
-    fn cloud_commands_get_percent_encoded_cloud_reason_and_never_deny() {
+    fn cred_commands_get_percent_encoded_cred_reason_and_never_deny() {
         let cfg = Config::default();
         assert_eq!(
             rewrite(Dialect::Sh, "aws s3 ls", "List staging buckets", &cfg),
             Outcome::Rewrite(
                 "export OPREASON_SSH_REASON='List staging buckets' OPREASON_SSH_REASON_SOURCE=bash-description; \
-                 export OPREASON_CLOUD_REASON='pct:List%20staging%20buckets' OPREASON_CLOUD_REASON_SOURCE=bash-description; \
+                 export OPREASON_CRED_REASON='pct:List%20staging%20buckets' OPREASON_CRED_REASON_SOURCE=bash-description; \
                  aws s3 ls"
                     .into()
             )
@@ -837,7 +832,7 @@ mod tests {
             rewrite(Dialect::Ps, "gcloud auth list", "Check GCP auth", &cfg),
             Outcome::Rewrite(
                 "$env:OPREASON_SSH_REASON = 'Check GCP auth'; $env:OPREASON_SSH_REASON_SOURCE = 'powershell-description'; \
-                 $env:OPREASON_CLOUD_REASON = 'pct:Check%20GCP%20auth'; $env:OPREASON_CLOUD_REASON_SOURCE = 'powershell-description'; \
+                 $env:OPREASON_CRED_REASON = 'pct:Check%20GCP%20auth'; $env:OPREASON_CRED_REASON_SOURCE = 'powershell-description'; \
                  gcloud auth list"
                     .into()
             )
@@ -850,7 +845,7 @@ mod tests {
         let want_pct = call::encode_reason("本番の差分を確認");
         assert!(
             ja.contains(&format!(
-                "export OPREASON_CLOUD_REASON='{want_pct}' OPREASON_CLOUD_REASON_SOURCE=bash-description; terraform plan"
+                "export OPREASON_CRED_REASON='{want_pct}' OPREASON_CRED_REASON_SOURCE=bash-description; terraform plan"
             )),
             "{ja}"
         );
@@ -860,72 +855,72 @@ mod tests {
             rewrite(Dialect::Ps, "terraform apply", "", &cfg),
             Outcome::Pass
         );
-        // describe: false still injects cloud reason for cloud commands, and leaves non-cloud alone
-        let cloud_only = Config {
+        // describe: false still injects cred reason for credential commands, and leaves non-cred alone
+        let cred_only = Config {
             describe: false,
             ..Config::default()
         };
         assert_eq!(
-            rewrite(Dialect::Sh, "tofu plan", "Check plan", &cloud_only),
+            rewrite(Dialect::Sh, "tofu plan", "Check plan", &cred_only),
             Outcome::Rewrite(
-                "export OPREASON_CLOUD_REASON='pct:Check%20plan' OPREASON_CLOUD_REASON_SOURCE=bash-description; tofu plan"
+                "export OPREASON_CRED_REASON='pct:Check%20plan' OPREASON_CRED_REASON_SOURCE=bash-description; tofu plan"
                     .into()
             )
         );
         assert_eq!(
-            rewrite(Dialect::Sh, "ls -la", "List files", &cloud_only),
+            rewrite(Dialect::Sh, "ls -la", "List files", &cred_only),
             Outcome::Pass
         );
-        // cloud-reason: false disables cloud injection while keeping SSH description injection
-        let no_cloud = Config {
-            cloud_reason: false,
+        // cred-reason: false disables cred injection while keeping SSH description injection
+        let no_cred = Config {
+            cred_reason: false,
             ..Config::default()
         };
         assert_eq!(
-            rewrite(Dialect::Sh, "aws s3 ls", "List buckets", &no_cloud),
+            rewrite(Dialect::Sh, "aws s3 ls", "List buckets", &no_cred),
             Outcome::Rewrite(
                 "export OPREASON_SSH_REASON='List buckets' OPREASON_SSH_REASON_SOURCE=bash-description; aws s3 ls"
                     .into()
             )
         );
-        // Already mentions OPREASON_CLOUD_REASON: do not overwrite it
+        // Already mentions OPREASON_CRED_REASON: do not overwrite it
         assert_eq!(
             rewrite(
                 Dialect::Sh,
-                "OPREASON_CLOUD_REASON='pct:custom' aws s3 ls",
+                "OPREASON_CRED_REASON='pct:custom' aws s3 ls",
                 "List buckets",
-                &cloud_only
+                &cred_only
             ),
             Outcome::Pass
         );
         assert_eq!(
             rewrite(
                 Dialect::Ps,
-                "$env:opreason_cloud_reason = 'pct:custom'; aws s3 ls",
+                "$env:opreason_cred_reason = 'pct:custom'; aws s3 ls",
                 "List buckets",
-                &cloud_only
+                &cred_only
             ),
             Outcome::Pass
         );
-        // Extra cloud-commands
+        // Extra cred-commands
         let custom = Config {
             describe: false,
-            cloud_commands: vec!["my-cloud".into()],
+            cred_commands: vec!["my-cred".into()],
             ..Config::default()
         };
         assert_eq!(
-            rewrite(Dialect::Sh, "my-cloud deploy", "Deploy app", &custom),
+            rewrite(Dialect::Sh, "my-cred deploy", "Deploy app", &custom),
             Outcome::Rewrite(
-                "export OPREASON_CLOUD_REASON='pct:Deploy%20app' OPREASON_CLOUD_REASON_SOURCE=bash-description; my-cloud deploy"
+                "export OPREASON_CRED_REASON='pct:Deploy%20app' OPREASON_CRED_REASON_SOURCE=bash-description; my-cred deploy"
                     .into()
             )
         );
     }
 
     #[test]
-    fn mixed_ssh_and_cloud_commands_and_forwarding() {
+    fn mixed_ssh_and_cred_commands_and_forwarding() {
         let cfg = Config::default();
-        // Visible SSH without OPREASON_SSH_REASON still denies even when cloud command is present
+        // Visible SSH without OPREASON_SSH_REASON still denies even when credential command is present
         assert_eq!(
             rewrite(
                 Dialect::Sh,
@@ -937,7 +932,7 @@ mod tests {
                 seen: "git push".into()
             }
         );
-        // With OPREASON_SSH_REASON given, SSH passes and cloud reason is still injected
+        // With OPREASON_SSH_REASON given, SSH passes and cred reason is still injected
         assert_eq!(
             rewrite(
                 Dialect::Sh,
@@ -946,22 +941,22 @@ mod tests {
                 &cfg
             ),
             Outcome::Rewrite(
-                "export OPREASON_CLOUD_REASON='pct:Push%20and%20apply' OPREASON_CLOUD_REASON_SOURCE=bash-description; \
+                "export OPREASON_CRED_REASON='pct:Push%20and%20apply' OPREASON_CRED_REASON_SOURCE=bash-description; \
                  export OPREASON_SSH_REASON='push repo'; git push && terraform apply"
                     .into()
             )
         );
-        // With both OPREASON_SSH_REASON and OPREASON_CLOUD_REASON given, Pass
+        // With both OPREASON_SSH_REASON and OPREASON_CRED_REASON given, Pass
         assert_eq!(
             rewrite(
                 Dialect::Sh,
-                "export OPREASON_SSH_REASON='push'; export OPREASON_CLOUD_REASON='pct:apply'; git push && terraform apply",
+                "export OPREASON_SSH_REASON='push'; export OPREASON_CRED_REASON='pct:apply'; git push && terraform apply",
                 "Push and apply",
                 &cfg
             ),
             Outcome::Pass
         );
-        // forward tool with cloud command gets both SSH and cloud env args
+        // forward tool with credential command gets both SSH and cred env args
         let fwd = hc();
         let Outcome::Rewrite(r) = rewrite(
             Dialect::Sh,
@@ -974,14 +969,14 @@ mod tests {
         assert!(
             r.contains(
                 "hc exec --env OPREASON_SSH_REASON=pct:List%20buckets --env OPREASON_SSH_REASON_SOURCE=bash-description \
-                 --env OPREASON_CLOUD_REASON=pct:List%20buckets --env OPREASON_CLOUD_REASON_SOURCE=bash-description --on m -- aws s3 ls"
+                 --env OPREASON_CRED_REASON=pct:List%20buckets --env OPREASON_CRED_REASON_SOURCE=bash-description --on m -- aws s3 ls"
             ),
             "{r}"
         );
-        // explicit pct:-encoded cloud reason is forwarded without double-encoding
+        // explicit pct:-encoded cred reason is forwarded without double-encoding
         let Outcome::Rewrite(r) = rewrite(
             Dialect::Sh,
-            "OPREASON_SSH_REASON='s' OPREASON_CLOUD_REASON='pct:Check%20S3' hc exec --on m -- aws s3 ls",
+            "OPREASON_SSH_REASON='s' OPREASON_CRED_REASON='pct:Check%20S3' hc exec --on m -- aws s3 ls",
             "List",
             &fwd,
         ) else {
@@ -989,7 +984,7 @@ mod tests {
         };
         assert!(
             r.contains(
-                "hc exec --env OPREASON_SSH_REASON=pct:s --env OPREASON_CLOUD_REASON=pct:Check%20S3 --on m"
+                "hc exec --env OPREASON_SSH_REASON=pct:s --env OPREASON_CRED_REASON=pct:Check%20S3 --on m"
             ),
             "{r}"
         );

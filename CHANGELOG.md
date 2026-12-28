@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Follow the companion extension rename (`op-reason-cloud` → `op-reason-cred`, without legacy aliases).**
+  The coding agents' hook now injects `OPREASON_CRED_REASON` / `OPREASON_CRED_REASON_SOURCE` (replacing
+  `OPREASON_CLOUD_REASON` / `OPREASON_CLOUD_REASON_SOURCE`), detects `op-reason-cred` in its built-in command list,
+  and reads `"cred-reason"` / `"cred-commands"` in `hook.json` (replacing `"cloud-reason"` / `"cloud-commands"`).
+  `op-reason --settings` and the Windows settings window now expose the read-only `extension.cred` setting (replacing
+  `extension.cloud`), look up `op-reason-cred` (`%LOCALAPPDATA%\Programs\op-reason-cred\op-reason-cred.exe` on
+  Windows), and link to `https://github.com/pollenjp/op-reason-cred#readme`, matching the updated Windows MSI
+  `ExitDialog` prompt.
+
 ## 0.14.0 — 2026-12-26
 
 - **The coding agents' hook injects `OPREASON_CLOUD_REASON` for cloud commands.** `op-reason --hook claude|codex|agy`

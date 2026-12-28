@@ -1,5 +1,7 @@
 # op-reason: companion cloud extension (`op-reason-cloud`) integration — design
 
+> Note (2026-12-28): The companion extension was renamed to `op-reason-cred` (updating env vars, `hook.json` keys, and `extension.cred` without legacy aliases); this document is kept as the historical design record.
+
 - Date: 2026-12-26
 - Status: approved (the user requested integrating the companion cloud credential broker `op-reason-cloud` across the
   Windows MSI installer, `op-reason --settings` CLI and Windows settings window, and the coding agents' `PreToolUse`

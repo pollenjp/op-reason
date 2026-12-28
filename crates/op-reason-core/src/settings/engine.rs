@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::colors::{Appearance, ColorMode};
 use crate::settings::catalog::{self, Name, Want};
 use crate::settings::cli::RelayAct;
-use crate::settings::extension::{CloudExtNow, CloudExtState};
+use crate::settings::extension::{CredExtNow, CredExtState};
 use crate::settings::file::{self, Values};
 use crate::settings::relayinfo::RelayInfo;
 use crate::settings::skill::{self, SkillAct, SkillNow, SkillState};
@@ -143,9 +143,9 @@ pub trait System {
     fn sound_file(&self, path: &str) -> WavFileState {
         crate::sound::check_wav_file(std::path::Path::new(path))
     }
-    /// Checks whether the companion `op-reason-cloud` extension is installed.
-    fn cloud_extension(&self) -> CloudExtNow {
-        CloudExtNow::not_installed()
+    /// Checks whether the companion `op-reason-cred` extension is installed.
+    fn cred_extension(&self) -> CredExtNow {
+        CredExtNow::not_installed()
     }
 }
 
@@ -213,8 +213,8 @@ pub enum State {
     NotRunning,
     /// A custom notification sound `.wav` file is missing, invalid, or unreadable.
     SoundFile(WavFileState),
-    /// Companion `op-reason-cloud` extension status.
-    CloudExt(CloudExtState),
+    /// Companion `op-reason-cred` extension status.
+    CredExt(CredExtState),
     /// The value could not be read.
     Unreadable(String),
 }
@@ -271,7 +271,7 @@ pub enum Why {
     Foreign(String),
     /// A junction or a symbolic link on the way.
     Link(String),
-    /// A separate companion extension (`op-reason-cloud`) that op-reason does not install itself.
+    /// A separate companion extension (`op-reason-cred`) that op-reason does not install itself.
     ExternalExtension,
     /// The system said no.
     Failed(String),
@@ -492,14 +492,14 @@ impl<'a> Now<'a> {
                 }
                 Err(e) => item.state = State::Unreadable(e),
             },
-            Name::ExtensionCloud => {
-                let ext = sys.cloud_extension();
+            Name::ExtensionCred => {
+                let ext = sys.cred_extension();
                 item.value = Some(match &ext.state {
-                    CloudExtState::Installed { .. } => "installed".into(),
-                    CloudExtState::NotInstalled => "not-installed".into(),
+                    CredExtState::Installed { .. } => "installed".into(),
+                    CredExtState::NotInstalled => "not-installed".into(),
                 });
                 item.where_ = ext.path;
-                item.state = State::CloudExt(ext.state);
+                item.state = State::CredExt(ext.state);
             }
             _ => {
                 let place = place_of(name).expect("a skill place");
@@ -743,11 +743,8 @@ fn same(now: &Now, name: &Name, want: &Want, item: &Item) -> bool {
         (Name::RelayRunning, Want::On(false)) => {
             value == Some("off") && item.state != State::TaskStarting
         }
-        (Name::ExtensionCloud, Want::Installed(want)) => {
-            matches!(
-                &item.state,
-                State::CloudExt(CloudExtState::Installed { .. })
-            ) == *want
+        (Name::ExtensionCred, Want::Installed(want)) => {
+            matches!(&item.state, State::CredExt(CredExtState::Installed { .. })) == *want
         }
         (_, Want::On(on)) => match &item.state {
             State::Skill { state, .. } => {
@@ -794,16 +791,16 @@ pub fn set(ctx: &Ctx, wants: &[(Name, Want)]) -> Vec<Change> {
     if let Some(on) = on_of(wants, &Name::StartMenu) {
         out.push(start_menu(ctx, on));
     }
-    if let Some((_, want)) = wants.iter().find(|(n, _)| *n == Name::ExtensionCloud) {
-        let now = ctx.sys.cloud_extension();
+    if let Some((_, want)) = wants.iter().find(|(n, _)| *n == Name::ExtensionCred) {
+        let now = ctx.sys.cred_extension();
         let from = match now.state {
-            CloudExtState::Installed { .. } => "installed",
-            CloudExtState::NotInstalled => "not-installed",
+            CredExtState::Installed { .. } => "installed",
+            CredExtState::NotInstalled => "not-installed",
         };
         out.push(Change::new(
-            &Name::ExtensionCloud.text(),
+            &Name::ExtensionCred.text(),
             Some(from),
-            &catalog::want_text(&Name::ExtensionCloud, want),
+            &catalog::want_text(&Name::ExtensionCred, want),
             Done::Failed(Why::ExternalExtension),
         ));
     }
@@ -2026,7 +2023,7 @@ mod tests {
                 "relay.running",
                 "skill.windows",
                 "start-menu",
-                "extension.cloud",
+                "extension.cred",
                 "skill.wsl.Ubuntu",
                 "skill.wsl.Debian",
                 r"skill.folder.D:\a",
@@ -2281,39 +2278,39 @@ mod tests {
     }
 
     #[test]
-    fn cloud_extension_status_check_and_read_only_set() {
-        use crate::settings::extension::{CloudExtNow, CloudExtState};
+    fn cred_extension_status_check_and_read_only_set() {
+        use crate::settings::extension::{CredExtNow, CredExtState};
         let f = Fake::new();
         // Not installed by default
-        let item = get(&f.ctx(), &Name::ExtensionCloud);
+        let item = get(&f.ctx(), &Name::ExtensionCred);
         assert_eq!(item.value.as_deref(), Some("not-installed"));
         assert_eq!(item.default, None);
-        assert_eq!(item.state, State::CloudExt(CloudExtState::NotInstalled));
+        assert_eq!(item.state, State::CredExt(CredExtState::NotInstalled));
         assert!(item.where_.is_empty());
-        assert!(!check(&f.ctx(), &[(Name::ExtensionCloud, Want::Installed(true))])[0].same);
-        assert!(check(&f.ctx(), &[(Name::ExtensionCloud, Want::Installed(false))])[0].same);
+        assert!(!check(&f.ctx(), &[(Name::ExtensionCred, Want::Installed(true))])[0].same);
+        assert!(check(&f.ctx(), &[(Name::ExtensionCred, Want::Installed(false))])[0].same);
         // Installed with version
-        *f.cloud_ext.borrow_mut() = CloudExtNow {
-            state: CloudExtState::Installed {
-                version: Some("op-reason-cloud 0.1.0".into()),
+        *f.cred_ext.borrow_mut() = CredExtNow {
+            state: CredExtState::Installed {
+                version: Some("op-reason-cred 0.1.0".into()),
             },
-            path: r"C:\Users\me\AppData\Local\Programs\op-reason-cloud\op-reason-cloud.exe".into(),
+            path: r"C:\Users\me\AppData\Local\Programs\op-reason-cred\op-reason-cred.exe".into(),
         };
-        let item = get(&f.ctx(), &Name::ExtensionCloud);
+        let item = get(&f.ctx(), &Name::ExtensionCred);
         assert_eq!(item.value.as_deref(), Some("installed"));
         assert_eq!(
             item.state,
-            State::CloudExt(CloudExtState::Installed {
-                version: Some("op-reason-cloud 0.1.0".into()),
+            State::CredExt(CredExtState::Installed {
+                version: Some("op-reason-cred 0.1.0".into()),
             })
         );
-        assert!(item.where_.ends_with("op-reason-cloud.exe"));
-        assert!(check(&f.ctx(), &[(Name::ExtensionCloud, Want::Installed(true))])[0].same);
-        assert!(!check(&f.ctx(), &[(Name::ExtensionCloud, Want::Installed(false))])[0].same);
+        assert!(item.where_.ends_with("op-reason-cred.exe"));
+        assert!(check(&f.ctx(), &[(Name::ExtensionCred, Want::Installed(true))])[0].same);
+        assert!(!check(&f.ctx(), &[(Name::ExtensionCred, Want::Installed(false))])[0].same);
         // set refuses cleanly with Why::ExternalExtension
-        let c = set(&f, &[(Name::ExtensionCloud, Want::Installed(true))]);
+        let c = set(&f, &[(Name::ExtensionCred, Want::Installed(true))]);
         assert_eq!(c.len(), 1);
-        assert_eq!(c[0].name, "extension.cloud");
+        assert_eq!(c[0].name, "extension.cred");
         assert_eq!(c[0].done, Done::Failed(Why::ExternalExtension));
     }
 }

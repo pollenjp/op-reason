@@ -207,8 +207,8 @@ pub struct Controls {
     pub check: HWND,
     pub add_folder: HWND,
     pub ext_group: HWND,
-    pub ext_cloud_status: HWND,
-    pub ext_cloud_open: HWND,
+    pub ext_cred_status: HWND,
+    pub ext_cred_open: HWND,
     pub other_group: HWND,
     pub start_menu: HWND,
     pub records_label: HWND,
@@ -307,8 +307,8 @@ impl Controls {
             check: make(WC_BUTTONW, button, none, ids::CHECK)?,
             add_folder: make(WC_BUTTONW, button, none, ids::ADD_FOLDER)?,
             ext_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
-            ext_cloud_status: make(WC_STATICW, line, none, ids::CLOUD_EXT_STATUS)?,
-            ext_cloud_open: make(WC_BUTTONW, button, none, ids::CLOUD_EXT_OPEN)?,
+            ext_cred_status: make(WC_STATICW, line, none, ids::CRED_EXT_STATUS)?,
+            ext_cred_open: make(WC_BUTTONW, button, none, ids::CRED_EXT_OPEN)?,
             other_group: make(WC_BUTTONW, group, none, ID_STATIC)?,
             start_menu: make(WC_BUTTONW, check, none, ids::START_MENU)?,
             records_label: make(WC_STATICW, label, none, ID_STATIC)?,
@@ -380,7 +380,7 @@ impl Controls {
             (self.check, t.check),
             (self.add_folder, t.add_folder),
             (self.ext_group, t.extensions_group),
-            (self.ext_cloud_open, t.cloud_ext_open),
+            (self.ext_cred_open, t.cred_ext_open),
             (self.other_group, t.start_menu_group),
             (self.start_menu, t.start_menu),
             (self.records_label, t.records),
@@ -466,8 +466,8 @@ impl Controls {
             self.check,
             self.add_folder,
             self.ext_group,
-            self.ext_cloud_status,
-            self.ext_cloud_open,
+            self.ext_cred_status,
+            self.ext_cred_open,
             self.other_group,
             self.start_menu,
             self.records_label,
@@ -515,7 +515,7 @@ impl Controls {
             self.remove,
             self.check,
             self.add_folder,
-            self.ext_cloud_open,
+            self.ext_cred_open,
             self.start_menu,
             self.open,
             self.forget,
@@ -872,12 +872,12 @@ impl Controls {
         put(self.skill_group, rect(x, top, w, y - top));
         y += gap;
 
-        // Extensions (companion op-reason-cloud)
+        // Extensions (companion op-reason-cred)
         let top = y;
         y += caption;
-        let ew = self.button_width(self.ext_cloud_open, m);
-        put(self.ext_cloud_status, rect(ix, y, iw - ew - gap, button));
-        put(self.ext_cloud_open, rect(ix + iw - ew, y, ew, button));
+        let ew = self.button_width(self.ext_cred_open, m);
+        put(self.ext_cred_status, rect(ix, y, iw - ew - gap, button));
+        put(self.ext_cred_open, rect(ix + iw - ew, y, ew, button));
         y += button + pad;
         put(self.ext_group, rect(x, top, w, y - top));
         y += gap;
