@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 — 2026-12-28
 
 - **Follow the companion extension rename (`op-reason-cloud` → `op-reason-cred`, without legacy aliases).**
   The coding agents' hook now injects `OPREASON_CRED_REASON` / `OPREASON_CRED_REASON_SOURCE` (replacing
