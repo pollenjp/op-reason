@@ -1,8 +1,8 @@
 //! The commands that visibly run ssh (design `2026-12-06-ssh-reason-hook-design.md` §5.1), and the program a simple
 //! command runs once wrappers, environment runners and shells' `-c` strings are looked through.
 
-use super::config::{Config, Forward, cloud_program_name, program_name};
-use super::{DEFAULT_CLOUD_COMMANDS, DEPTH_MAX, Dialect, Simple, Word, ps, sh};
+use super::config::{Config, Forward, cred_program_name, program_name};
+use super::{DEFAULT_CRED_COMMANDS, DEPTH_MAX, Dialect, Simple, Word, ps, sh};
 
 /// The first command of `simples` that visibly runs ssh, as a short label (`ssh`, `git push`, `ansible-playbook`).
 pub fn find(simples: &[Simple], cfg: &Config) -> Option<String> {
@@ -80,25 +80,24 @@ fn op_in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Optio
     }
 }
 
-/// The first command of `simples` that runs a cloud CLI (`aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`,
-/// `op-reason-cloud`, or an entry of `cloud-commands`), looking through assignments, wrappers, environment runners,
+/// The first command of `simples` that runs a credential CLI (`aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`,
+/// `op-reason-cred`, or an entry of `cred-commands`), looking through assignments, wrappers, environment runners,
 /// shells' `-c` strings and the command after `--` of a tool of `forward`.
-pub fn find_cloud(simples: &[Simple], cfg: &Config) -> Option<String> {
+pub fn find_cred(simples: &[Simple], cfg: &Config) -> Option<String> {
     simples
         .iter()
-        .find_map(|s| cloud_in_words(&s.words, 0, cfg, 0))
+        .find_map(|s| cred_in_words(&s.words, 0, cfg, 0))
 }
 
-fn cloud_in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Option<String> {
+fn cred_in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Option<String> {
     if depth > DEPTH_MAX {
         return None;
     }
     match resolve(words, from, cfg) {
         Resolved::At(i) => {
             let args = words.get(i..)?;
-            let name = cloud_program_name(&args.first()?.value);
-            if DEFAULT_CLOUD_COMMANDS.contains(&name.as_str()) || cfg.cloud_commands.contains(&name)
-            {
+            let name = cred_program_name(&args.first()?.value);
+            if DEFAULT_CRED_COMMANDS.contains(&name.as_str()) || cfg.cred_commands.contains(&name) {
                 return Some(name);
             }
             let f = forwarder(words, i, cfg)?;
@@ -107,7 +106,7 @@ fn cloud_in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Op
                 .get(after..)?
                 .iter()
                 .position(|w| w.literal && w.value == "--")?;
-            cloud_in_words(words, after + dashes + 1, cfg, depth + 1)
+            cred_in_words(words, after + dashes + 1, cfg, depth + 1)
         }
         Resolved::Text(text, d) => {
             let inner = match d {
@@ -116,7 +115,7 @@ fn cloud_in_words(words: &[Word], from: usize, cfg: &Config, depth: usize) -> Op
             }?;
             inner
                 .iter()
-                .find_map(|s| cloud_in_words(&s.words, 0, cfg, depth + 1))
+                .find_map(|s| cred_in_words(&s.words, 0, cfg, depth + 1))
         }
         Resolved::Nothing => None,
     }
@@ -835,16 +834,16 @@ mod tests {
         );
     }
 
-    fn sh_cloud(src: &str) -> Option<String> {
-        find_cloud(&sh::parse(src).unwrap(), &Config::default())
+    fn sh_cred(src: &str) -> Option<String> {
+        find_cred(&sh::parse(src).unwrap(), &Config::default())
     }
 
-    fn ps_cloud(src: &str) -> Option<String> {
-        find_cloud(&ps::parse(src).unwrap(), &Config::default())
+    fn ps_cred(src: &str) -> Option<String> {
+        find_cred(&ps::parse(src).unwrap(), &Config::default())
     }
 
     #[test]
-    fn cloud_commands_and_wrappers() {
+    fn cred_commands_and_wrappers() {
         for (src, label) in [
             ("aws s3 ls", "aws"),
             ("AWS_PROFILE=dev aws sts get-caller-identity", "aws"),
@@ -852,7 +851,7 @@ mod tests {
             ("terraform plan", "terraform"),
             ("tofu apply -auto-approve", "tofu"),
             ("terragrunt run-all plan", "terragrunt"),
-            ("op-reason-cloud aws --profile prod", "op-reason-cloud"),
+            ("op-reason-cred aws --profile prod", "op-reason-cred"),
             ("env AWS_REGION=us-east-1 aws s3 ls", "aws"),
             ("sudo terraform plan", "terraform"),
             ("timeout 60 gcloud compute instances list", "gcloud"),
@@ -863,7 +862,7 @@ mod tests {
             ("pwsh -Command 'aws s3 ls'", "aws"),
             ("id=$(aws sts get-caller-identity)", "aws"),
         ] {
-            assert_eq!(sh_cloud(src).as_deref(), Some(label), "{src}");
+            assert_eq!(sh_cred(src).as_deref(), Some(label), "{src}");
         }
         for (src, label) in [
             ("aws s3 ls", "aws"),
@@ -873,30 +872,30 @@ mod tests {
                 "gcloud",
             ),
             ("terraform.exe plan", "terraform"),
-            ("op-reason-cloud.exe aws", "op-reason-cloud"),
+            ("op-reason-cred.exe aws", "op-reason-cred"),
             ("$out = (tofu output -json)", "tofu"),
         ] {
-            assert_eq!(ps_cloud(src).as_deref(), Some(label), "{src}");
+            assert_eq!(ps_cred(src).as_deref(), Some(label), "{src}");
         }
         // forward tool
         let cfg = with_hc();
         assert_eq!(
-            find_cloud(&sh::parse("hc exec --on m -- aws s3 ls").unwrap(), &cfg).as_deref(),
+            find_cred(&sh::parse("hc exec --on m -- aws s3 ls").unwrap(), &cfg).as_deref(),
             Some("aws")
         );
-        // extra cloud-commands
+        // extra cred-commands
         let custom = Config {
-            cloud_commands: vec!["my-cloud-cli".into()],
+            cred_commands: vec!["my-cred-cli".into()],
             ..Config::default()
         };
         assert_eq!(
-            find_cloud(&sh::parse("./bin/my-cloud-cli status").unwrap(), &custom).as_deref(),
-            Some("my-cloud-cli")
+            find_cred(&sh::parse("./bin/my-cred-cli status").unwrap(), &custom).as_deref(),
+            Some("my-cred-cli")
         );
     }
 
     #[test]
-    fn non_cloud_commands_and_false_positives() {
+    fn non_cred_commands_and_false_positives() {
         for src in [
             "ls -la",
             "git status",
@@ -910,7 +909,7 @@ mod tests {
             "$AWS s3 ls",
             "hc exec --on m -- ls",
         ] {
-            assert_eq!(sh_cloud(src), None, "{src}");
+            assert_eq!(sh_cred(src), None, "{src}");
         }
         for src in [
             "Get-ChildItem",
@@ -919,7 +918,7 @@ mod tests {
             "# gcloud auth login\npwd",
             "& $aws s3 ls",
         ] {
-            assert_eq!(ps_cloud(src), None, "{src}");
+            assert_eq!(ps_cred(src), None, "{src}");
         }
     }
 }

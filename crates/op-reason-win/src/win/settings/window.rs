@@ -885,9 +885,9 @@ impl App {
                 }
             }
             (ids::ADD_FOLDER, BN_CLICKED) => self.add_folder(),
-            (ids::CLOUD_EXT_OPEN, BN_CLICKED) => {
+            (ids::CRED_EXT_OPEN, BN_CLICKED) => {
                 let _ =
-                    crate::win::shell::open_https(op_reason_core::settings::extension::CLOUD_URL);
+                    crate::win::shell::open_https(op_reason_core::settings::extension::CRED_URL);
             }
             (ids::START_MENU, BN_CLICKED) => self.run(Job::Set(vec![(
                 Name::StartMenu,
@@ -1316,8 +1316,8 @@ impl App {
             settings_ui::is_on(&items, &Name::StartMenu),
         );
         controls::set_text(
-            self.ui.ext_cloud_status,
-            &settings_ui::cloud_extension_line(lang, &items),
+            self.ui.ext_cred_status,
+            &settings_ui::cred_extension_line(lang, &items),
         );
         controls::set_text(self.ui.records, &records);
         controls::set_text(self.ui.accounts, &settings_ui::accounts(lang, accounts));

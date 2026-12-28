@@ -142,10 +142,10 @@ Installed apps → op-reason → Modify**):
 - **Start Menu shortcut** (on by default): creates `op-reason.lnk` (`op-reason.exe --settings`), matching
   `op-reason --settings set start-menu on`.
 - **Desktop shortcut** (off by default): creates `op-reason.lnk` (`op-reason.exe --settings`) on your Desktop.
-- **Companion cloud extension prompt**: on the interactive completion screen (`ExitDialog`), an optional checkbox
-  (unchecked by default) lets you open the [`op-reason-cloud`](https://github.com/pollenjp/op-reason-cloud#readme)
-  install guide (AWS / GCP short-lived credential broker) in your browser when you click **Finish**. Silent installs
-  (`/qn`), upgrades, and uninstalls never open a browser.
+- **Companion credential extension prompt**: on the interactive completion screen (`ExitDialog`), an optional checkbox
+  (unchecked by default) lets you open the [`op-reason-cred`](https://github.com/pollenjp/op-reason-cred#readme)
+  install guide (credential broker for AWS, GCP, and CLI tools) in your browser when you click **Finish**. Silent
+  installs (`/qn`), upgrades, and uninstalls never open a browser.
 
 For silent installation (`msiexec /qn`):
 
@@ -706,15 +706,15 @@ shell command, and it gives each call a reason
   shell reads as more than text, and `op-reason-ssh` and the relay on the other side decode it (op-reason of this
   version or later there). A reason given in the command goes on when it is a quoted string; one made of variables does
   not.
-- **Cloud commands (`op-reason-cloud`).** When a command runs `aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`,
-  `op-reason-cloud` (or a program listed in `cloud-commands` of `hook.json`, also behind wrappers, `-c` strings and
-  `forward` tools), does not already mention `OPREASON_CLOUD_REASON`, and the tool call carries a description or
+- **Credential commands (`op-reason-cred`).** When a command runs `aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`,
+  `op-reason-cred` (or a program listed in `cred-commands` of `hook.json`, also behind wrappers, `-c` strings and
+  `forward` tools), does not already mention `OPREASON_CRED_REASON`, and the tool call carries a description or
   summary (Claude Code, agy), the hook prepends
-  `export OPREASON_CLOUD_REASON='pct:<percent-encoded>' OPREASON_CLOUD_REASON_SOURCE=<source>;` (PowerShell:
-  `$env:OPREASON_CLOUD_REASON = 'pct:<percent-encoded>'; $env:OPREASON_CLOUD_REASON_SOURCE = '<source>';`) and forwards
-  it through configured `forward` tools. **It never denies** a cloud command (environments without `op-reason-cloud`
-  and agents without descriptions such as Codex continue working unmodified). `"cloud-reason": false` in `hook.json`
-  turns it off.
+  `export OPREASON_CRED_REASON='pct:<percent-encoded>' OPREASON_CRED_REASON_SOURCE=<source>;` (PowerShell:
+  `$env:OPREASON_CRED_REASON = 'pct:<percent-encoded>'; $env:OPREASON_CRED_REASON_SOURCE = '<source>';`) and forwards
+  it through configured `forward` tools. **It never denies** a credential command (environments without
+  `op-reason-cred` and agents without descriptions such as Codex continue working unmodified). `"cred-reason": false`
+  in `hook.json` turns it off.
 - **On Windows, no direct call of the 1Password CLI.** There `op` is the 1Password CLI itself, and a call of it shows
   1Password's approval with no window and no reason. A command that runs it (`op`, `op.exe` or its full path, also
   behind the wrappers and inside `bash -c '…'` and `pwsh -Command …`) is denied, with a message that tells the agent to
@@ -795,8 +795,8 @@ on Windows, or the path in `OPREASON_HOOK_CONFIG`. op-reason reads it on each ca
 | `describe` | `true` | fill the reason from the description |
 | `require` | `true` | deny a command that visibly runs ssh without a reason |
 | `deny-op` | `true` | on Windows, deny a command that runs the 1Password CLI (`op`, `op.exe`) directly |
-| `cloud-reason` | `true` | inject `OPREASON_CLOUD_REASON` (`pct:` percent-encoded) and `OPREASON_CLOUD_REASON_SOURCE` for detected cloud commands (never denies) |
-| `cloud-commands` | `[]` | additional program names treated as cloud commands (alongside `aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`, `op-reason-cloud`) |
+| `cred-reason` | `true` | inject `OPREASON_CRED_REASON` (`pct:` percent-encoded) and `OPREASON_CRED_REASON_SOURCE` for detected credential commands (never denies) |
+| `cred-commands` | `[]` | additional program names treated as credential commands (alongside `aws`, `gcloud`, `terraform`, `tofu`, `terragrunt`, `op-reason-cred`) |
 | `ssh-commands` | `[]` | more programs that count as ssh (wrappers of ssh of your own) |
 | `forward` | `[]` | tools that run a command elsewhere. `command`: the words their commands start with (the program, then the words that follow it exactly); `env`: the arguments to add for each variable, with `{name}` and `{value}`, made of letters, digits and `_ = : . / + - %` only. The hook adds them right after the `command` words. The words after `--` are the command run elsewhere, which counts as a visible ssh as well |
 
@@ -890,7 +890,7 @@ buttons. Design: [docs/superpowers/specs/2026-11-23-settings-design.md](docs/sup
 | `relay.running` | `on`, `off` | the relay that answers on `\\.\pipe\op-reason-ssh-agent` |
 | `relay.tray-icon` | `on`, `off` (`on`) | `settings.json`; the relay's icon in the notification area follows it at once |
 | `start-menu` | `on`, `off` (`off`) | `op-reason.lnk` in your Start menu's Programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) |
-| `extension.cloud` | `installed`, `not-installed` (read-only) | companion [`op-reason-cloud`](https://github.com/pollenjp/op-reason-cloud#readme) binary (`PATH` or `%LOCALAPPDATA%\Programs\op-reason-cloud\op-reason-cloud.exe`); reports its `--version` when installed or the install guide URL when missing |
+| `extension.cred` | `installed`, `not-installed` (read-only) | companion [`op-reason-cred`](https://github.com/pollenjp/op-reason-cred#readme) binary (`PATH` or `%LOCALAPPDATA%\Programs\op-reason-cred\op-reason-cred.exe`); reports its `--version` when installed or the install guide URL when missing |
 | `skill.windows` | `on`, `off` (`off`) | `%USERPROFILE%\.claude\skills\op-reason\SKILL.md` (Claude Code on Windows) |
 | `skill.wsl.<distribution>` | `on`, `off` (`off`) | `~/.claude/skills/op-reason/SKILL.md` in that WSL distribution |
 | `skill.folder.<folder>` | `on`, `off` (`off`) | `<folder>\op-reason\SKILL.md`, for another agent or a project |
@@ -903,7 +903,7 @@ op-reason --settings set colors.normal.preset=teal colors.normal.dark.accent=#4e
 op-reason --settings set relay.autostart on        # make op-reason's task and start the relay
 op-reason --settings set relay.mode=show-only relay.time-limit=30m
 op-reason --settings check relay.autostart=on relay.running=on --json
-op-reason --settings check extension.cloud=installed
+op-reason --settings check extension.cred=installed
 op-reason --settings relay stop                    # stopped until relay start, also after a logon
 op-reason --settings set skill.windows on          # place the guide where Claude Code finds it
 op-reason --settings answers                       # the answers the SSH relay remembers now
@@ -987,7 +987,7 @@ and changes it at once:
 - **Skill for AI agents**: the places and their states. **Place or update**, **Remove**, **Check** and **Add a
   folder…**. A WSL distribution that does not run is not looked at when the window opens; an action on its row starts
   it.
-- **Extensions**: shows whether the companion [`op-reason-cloud`](https://github.com/pollenjp/op-reason-cloud#readme)
+- **Extensions**: shows whether the companion [`op-reason-cred`](https://github.com/pollenjp/op-reason-cred#readme)
   extension is installed (and its version) with an **Install guide…** button that opens its setup guide in the default
   browser.
 - **Start menu and records**: `start-menu`, the records folder (**Open**) and the accounts remembered for links

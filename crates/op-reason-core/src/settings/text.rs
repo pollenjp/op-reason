@@ -3,7 +3,7 @@
 use crate::lang::Lang;
 use crate::settings::catalog::Usage;
 use crate::settings::engine::{Change, Checked, Done, Item, Note, ShortcutState, State, Why};
-use crate::settings::extension::{self, CloudExtState};
+use crate::settings::extension::{self, CredExtState};
 use crate::settings::skill::SkillState;
 use crate::sound::WavFileState;
 
@@ -52,7 +52,7 @@ Settings
   skill.wsl.<distribution>  on | off   ~/.claude/skills of a WSL distribution
   skill.folder.<folder>     on | off   <folder>\op-reason\SKILL.md
   start-menu                on | off   op-reason settings in the Start menu
-  extension.cloud           installed | not-installed   companion op-reason-cloud extension (read-only)
+  extension.cred            installed | not-installed   companion op-reason-cred extension (read-only)
 
 Every change is recorded in the log (op-reason --log).
 "
@@ -98,7 +98,7 @@ Every change is recorded in the log (op-reason --log).
   skill.wsl.<distribution>  on | off   WSL の distro の ~/.claude/skills
   skill.folder.<folder>     on | off   <folder>\op-reason\SKILL.md
   start-menu                on | off   スタートメニューの op-reason の設定
-  extension.cloud           installed | not-installed   op-reason-cloud 拡張の導入状態 (読み取り専用)
+  extension.cred            installed | not-installed   認証情報拡張 op-reason-cred の導入状態 (読み取り専用)
 
 変えたことはすべてログに残ります (op-reason --log)。
 "
@@ -319,19 +319,17 @@ pub fn state(lang: Lang, item: &Item, version: &str) -> String {
                 format!("WAV ファイルを読めませんでした ({e}): 無音になります")
             }
         },
-        State::CloudExt(ext) => match (ext, ja) {
-            (CloudExtState::Installed { version: Some(v) }, _) => v.clone(),
-            (CloudExtState::Installed { version: None }, false) => {
+        State::CredExt(ext) => match (ext, ja) {
+            (CredExtState::Installed { version: Some(v) }, _) => v.clone(),
+            (CredExtState::Installed { version: None }, false) => {
                 "installed (version unknown)".into()
             }
-            (CloudExtState::Installed { version: None }, true) => {
-                "導入済み (バージョン不明)".into()
+            (CredExtState::Installed { version: None }, true) => "導入済み (バージョン不明)".into(),
+            (CredExtState::NotInstalled, false) => {
+                format!("not installed — see {}", extension::CRED_URL)
             }
-            (CloudExtState::NotInstalled, false) => {
-                format!("not installed — see {}", extension::CLOUD_URL)
-            }
-            (CloudExtState::NotInstalled, true) => {
-                format!("未導入 — 導入手順: {}", extension::CLOUD_URL)
+            (CredExtState::NotInstalled, true) => {
+                format!("未導入 — 導入手順: {}", extension::CRED_URL)
             }
         },
         State::Unreadable(e) => {
@@ -410,13 +408,13 @@ pub fn why(lang: Lang, w: &Why) -> String {
         Why::ExternalExtension => {
             if ja {
                 format!(
-                    "op-reason-cloud は別の拡張なので op-reason からは入れられません: {} を参照してください",
-                    extension::CLOUD_URL
+                    "op-reason-cred は別の拡張なので op-reason からは入れられません: {} を参照してください",
+                    extension::CRED_URL
                 )
             } else {
                 format!(
-                    "op-reason-cloud is a separate extension and is not installed by op-reason: see {}",
-                    extension::CLOUD_URL
+                    "op-reason-cred is a separate extension and is not installed by op-reason: see {}",
+                    extension::CRED_URL
                 )
             }
         }

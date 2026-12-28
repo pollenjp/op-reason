@@ -8,7 +8,7 @@ use op_reason_core::lang::Lang;
 use op_reason_core::settings::answers;
 use op_reason_core::settings::catalog::{self, Name, Want};
 use op_reason_core::settings::engine::{Change, Item, State};
-use op_reason_core::settings::extension::CloudExtState;
+use op_reason_core::settings::extension::CredExtState;
 use op_reason_core::settings::skill::SkillState;
 use op_reason_core::settings::text;
 use op_reason_core::settings::values::{self, RelayMode};
@@ -105,10 +105,10 @@ pub mod ids {
     pub const COLOR_PICK: u16 = 167;
     /// Window colors: reset the selected role override.
     pub const COLOR_RESET_ROLE: u16 = 168;
-    /// Extensions: `op-reason-cloud` status text.
-    pub const CLOUD_EXT_STATUS: u16 = 170;
-    /// Extensions: open `op-reason-cloud` install guide in default browser.
-    pub const CLOUD_EXT_OPEN: u16 = 171;
+    /// Extensions: `op-reason-cred` status text.
+    pub const CRED_EXT_STATUS: u16 = 170;
+    /// Extensions: open `op-reason-cred` install guide in default browser.
+    pub const CRED_EXT_OPEN: u16 = 171;
     /// Close: `IDCANCEL`, so that Esc closes the window too.
     pub const CLOSE: u16 = 2;
 }
@@ -160,7 +160,7 @@ pub struct Texts {
     pub check: &'static str,
     pub add_folder: &'static str,
     pub extensions_group: &'static str,
-    pub cloud_ext_open: &'static str,
+    pub cred_ext_open: &'static str,
     pub start_menu_group: &'static str,
     pub start_menu: &'static str,
     pub records: &'static str,
@@ -243,7 +243,7 @@ pub fn texts(lang: Lang) -> Texts {
             check: "Check",
             add_folder: "Add a folder…",
             extensions_group: "Extensions",
-            cloud_ext_open: "Install guide…",
+            cred_ext_open: "Install guide…",
             start_menu_group: "Start menu and records",
             start_menu: "op-reason settings in the Start menu",
             records: "Records",
@@ -322,7 +322,7 @@ pub fn texts(lang: Lang) -> Texts {
             check: "確かめる",
             add_folder: "フォルダを足す…",
             extensions_group: "拡張機能",
-            cloud_ext_open: "導入ガイド…",
+            cred_ext_open: "導入ガイド…",
             start_menu_group: "スタートメニューと記録",
             start_menu: "スタートメニューに op-reason の設定を出す",
             records: "記録",
@@ -395,23 +395,23 @@ pub fn accounts(lang: Lang, n: usize) -> String {
     }
 }
 
-/// The status line of the companion `op-reason-cloud` extension in the Extensions section.
-pub fn cloud_extension_line(lang: Lang, items: &[Item]) -> String {
-    match (find(items, &Name::ExtensionCloud).map(|i| &i.state), lang) {
-        (Some(State::CloudExt(CloudExtState::Installed { version: Some(v) })), Lang::En) => {
-            format!("op-reason-cloud: installed ({v})")
+/// The status line of the companion `op-reason-cred` extension in the Extensions section.
+pub fn cred_extension_line(lang: Lang, items: &[Item]) -> String {
+    match (find(items, &Name::ExtensionCred).map(|i| &i.state), lang) {
+        (Some(State::CredExt(CredExtState::Installed { version: Some(v) })), Lang::En) => {
+            format!("op-reason-cred: installed ({v})")
         }
-        (Some(State::CloudExt(CloudExtState::Installed { version: Some(v) })), Lang::Ja) => {
-            format!("op-reason-cloud: 導入済み ({v})")
+        (Some(State::CredExt(CredExtState::Installed { version: Some(v) })), Lang::Ja) => {
+            format!("op-reason-cred: 導入済み ({v})")
         }
-        (Some(State::CloudExt(CloudExtState::Installed { version: None })), Lang::En) => {
-            "op-reason-cloud: installed".into()
+        (Some(State::CredExt(CredExtState::Installed { version: None })), Lang::En) => {
+            "op-reason-cred: installed".into()
         }
-        (Some(State::CloudExt(CloudExtState::Installed { version: None })), Lang::Ja) => {
-            "op-reason-cloud: 導入済み".into()
+        (Some(State::CredExt(CredExtState::Installed { version: None })), Lang::Ja) => {
+            "op-reason-cred: 導入済み".into()
         }
-        (_, Lang::En) => "op-reason-cloud: not installed (AWS / GCP credential broker)".into(),
-        (_, Lang::Ja) => "op-reason-cloud: 未導入 (AWS・GCP 短命トークンブローカー)".into(),
+        (_, Lang::En) => "op-reason-cred: not installed (AWS / GCP / CLI credential broker)".into(),
+        (_, Lang::Ja) => "op-reason-cred: 未導入 (AWS・GCP・CLI 認証情報ブローカー)".into(),
     }
 }
 
@@ -1037,7 +1037,7 @@ mod tests {
                 t.check,
                 t.add_folder,
                 t.extensions_group,
-                t.cloud_ext_open,
+                t.cred_ext_open,
                 t.start_menu_group,
                 t.start_menu,
                 t.records,
@@ -1514,41 +1514,41 @@ mod tests {
     }
 
     #[test]
-    fn cloud_extension_line_covers_installed_and_not_installed_states() {
+    fn cred_extension_line_covers_installed_and_not_installed_states() {
         let installed = vec![item(
-            Name::ExtensionCloud,
+            Name::ExtensionCred,
             Some("installed"),
-            State::CloudExt(CloudExtState::Installed {
-                version: Some("op-reason-cloud 0.1.0".into()),
+            State::CredExt(CredExtState::Installed {
+                version: Some("op-reason-cred 0.1.0".into()),
             }),
         )];
         assert_eq!(
-            cloud_extension_line(Lang::En, &installed),
-            "op-reason-cloud: installed (op-reason-cloud 0.1.0)"
+            cred_extension_line(Lang::En, &installed),
+            "op-reason-cred: installed (op-reason-cred 0.1.0)"
         );
         assert_eq!(
-            cloud_extension_line(Lang::Ja, &installed),
-            "op-reason-cloud: 導入済み (op-reason-cloud 0.1.0)"
+            cred_extension_line(Lang::Ja, &installed),
+            "op-reason-cred: 導入済み (op-reason-cred 0.1.0)"
         );
         let no_ver = vec![item(
-            Name::ExtensionCloud,
+            Name::ExtensionCred,
             Some("installed"),
-            State::CloudExt(CloudExtState::Installed { version: None }),
+            State::CredExt(CredExtState::Installed { version: None }),
         )];
         assert_eq!(
-            cloud_extension_line(Lang::En, &no_ver),
-            "op-reason-cloud: installed"
+            cred_extension_line(Lang::En, &no_ver),
+            "op-reason-cred: installed"
         );
         assert_eq!(
-            cloud_extension_line(Lang::Ja, &no_ver),
-            "op-reason-cloud: 導入済み"
+            cred_extension_line(Lang::Ja, &no_ver),
+            "op-reason-cred: 導入済み"
         );
         let missing = vec![item(
-            Name::ExtensionCloud,
+            Name::ExtensionCred,
             Some("not-installed"),
-            State::CloudExt(CloudExtState::NotInstalled),
+            State::CredExt(CredExtState::NotInstalled),
         )];
-        assert!(cloud_extension_line(Lang::En, &missing).contains("not installed"));
-        assert!(cloud_extension_line(Lang::Ja, &missing).contains("未導入"));
+        assert!(cred_extension_line(Lang::En, &missing).contains("not installed"));
+        assert!(cred_extension_line(Lang::Ja, &missing).contains("未導入"));
     }
 }
