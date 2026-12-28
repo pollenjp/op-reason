@@ -19,6 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
       - name: Development shell
         run: nix develop path:./nix --command true
       - name: Format
@@ -75,6 +78,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        env:
+          OTEL_SDK_DISABLED: "true"
+          INPUT_DIAGNOSTIC-ENDPOINT: ""
       - name: Build the package (runs the unit tests)
         run: nix build --print-build-logs .#default .#op
       - name: The flake locks pin nixpkgs revisions published at least 7 days earlier
