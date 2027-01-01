@@ -5,7 +5,8 @@
 CI runs op-reason with fake `op-reason.exe`, `powershell.exe` and `op.exe` only: the 1Password desktop app cannot run
 there, and the Windows runners have no WSL2. These checks need a person, a Windows machine with the 1Password app and
 the 1Password CLI, and WSL. The WSL checks (1–14 and R) take about 30 minutes and show about fifteen approval prompts.
-The checks of the references (F) add about ten minutes, the checks of a batch (B) about ten minutes, the checks of calls approved ahead (P) about fifteen minutes, the checks of the SSH relay (S) about an hour, the checks of
+The checks of the references (F) add about ten minutes, the checks of target item links and two-stage metadata lookup
+(I) about ten minutes, the checks of a batch (B) about ten minutes, the checks of calls approved ahead (P) about fifteen minutes, the checks of the SSH relay (S) about an hour, the checks of
 the settings (G) about twenty minutes, the checks of the remembered answers (K) about ten minutes, the checks of the look
 (V) about fifteen minutes.
 
@@ -102,12 +103,12 @@ by mistake prints no value.
 First: in 1Password, pick an item you do not mind seeing, choose "Copy Private Link" from its "…" menu, and note the
 values after `v=` (the vault ID) and `i=` (the item ID); do not paste the link anywhere else. In WSL, in an empty
 folder, `V=<the v value>; I=<the i value>` and
-`printf 'A={{ op://%s/%s/password }}\nB={{ op://Private/no-such-item/password }}\n' "$V" "$I" > tpl.env`. In
+`printf 'A={{ op://%s/%s/password }}\nB={{ op://Private/$APP_ENV/password }}\n' "$V" "$I" > tpl.env`. In
 PowerShell, `Remove-Item "$env:LOCALAPPDATA\op-reason\account.json" -ErrorAction SilentlyContinue`.
 
 | # | Do | Expect |
 | --- | --- | --- |
-| F1 | `op --reason "check F1: references, first call" inject -i tpl.env >/dev/null`, deny | Under the command line: "References to read (2, from tpl.env):", the two references indented and black (no link), and the line "Links to the items appear once an approved call has finished (…)" |
+| F1 | `OPREASON_RUNNER=launcher op --reason "check F1: references, first call" inject -i tpl.env >/dev/null`, deny | In the launcher's window, under the command line: "References to read (2, from tpl.env):", the two references indented and black (no link), and the line "Links to the items appear once an approved call has finished (…)" (`op-reason.exe` instead runs a read-only metadata lookup first; see I1–I5) |
 | F2 | `op --reason "check F2: learn the account" vault list >/dev/null`, approve | `Get-Content "$env:LOCALAPPDATA\op-reason\account.json"` shows `{"v":1,"accounts":[{"id":"…","host":"…"}]}` with the private link's `a=` as `id` and your sign-in address as `host`, and nothing else (no email address) |
 | F3 | `op --reason "check F3: a link" inject -i tpl.env >/dev/null`. The first reference is blue and underlined, with the hand pointer over it; the second stays black; no hint line. While the prompt is open, select another item in 1Password, then click the link. Look at the prompt, then deny | The 1Password app comes to the front with the item of the link open; the prompt stays in front of the app and can still be answered. op-reason's window does not take the focus (its caption stays gray) |
 | F4 | Lock 1Password, run the command of F3 again, and click the link while the prompt asks to unlock | Nothing comes forward: the app stays locked, in the back. The prompt stays and can still be answered; deny |
@@ -591,6 +592,26 @@ checks' preparation (started in a terminal with `$exe`). In the commands, `\xe2\
 | H5 | Add two lines at the top of `%USERPROFILE%\.ssh\config`: `Host *` and `  SendEnv *`. In WSL: `OPREASON_SSH_REASON='check H5: SendEnv' op-reason-ssh -v -T git@github.com 2>&1 \| grep -i 'sending env'`; **Allow this call**, approve. Then take the two lines out again | No `Sending env` line names `OPREASON_SSH_CALL` or `OPREASON_SSH_REASON` (other variables may be listed: that is what `SendEnv *` does). The window still had the WSL line, the caller and the reason (the facts came on the command line) |
 | H6 (optional) | With an `op-reason-ssh` of 0.9.1 or older (from its release) and this relay: S3's command with `check H6: an older op-reason-ssh` | The window has the WSL line, the caller and the reason as before (the relay still reads `OPREASON_SSH_CALL`) |
 | H7 | In WSL: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`. Click **Show full text** under the box; read the text; **Deny** | The row under the box gives the line's length (some 1,300 chars) and the button. The full text shows the command first, `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`, then "The root's whole command line:" and the `bash -c "…"` line, masked the same: no `h7-not-a-secret` anywhere, nothing drawn from right to left |
+
+## Checks of target item links and two-stage metadata lookup (I1–I5)
+
+Clickable links on `op item` and `op document` targets and automatic read-only metadata lookup (`op item list` /
+`op account get` followed by `op signout --all`) when item, vault or account IDs are missing
+([2027-01-01-item-links-design.md](superpowers/specs/2027-01-01-item-links-design.md)). CI tests every path and the
+`signout --all` gate against `fake-op`, and clicks a link on its Windows runner, but cannot open the real 1Password app.
+About 10 minutes, with about six prompts. Send every command's stdout to `/dev/null`, and **deny** the main prompt in
+I1, I2 and I4 (only the read-only metadata lookup prompts in I2, I4 and I5 are approved).
+
+First: use the non-sensitive item from the F checks (`V=<vault ID>`, `I=<item ID>`, and `T=<its exact title in 1Password>`,
+`VN=<its vault's name>`), with `account.json` already populated by F2.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| I1 | In WSL: `op --reason "check I1: fast-path item link" item edit "$I" --vault "$V" 'notesPlain=not-run' </dev/null >/dev/null`. Click the link under **Target item** while the prompt is open, then **deny** the prompt | **No metadata lookup prompt**: the main window opens at once with **Target item** `<I> (vault <V>)` blue and underlined. Clicking the link opens that item in the 1Password app without taking focus from the prompt. After denying, repeat once with `OPREASON_RUNNER=launcher`: the launcher's WPF window also links `<I> (vault <V>)` |
+| I2 | In WSL: `op --reason "check I2: lookup by name" item edit "$T" --vault "$VN" 'notesPlain=not-run' </dev/null >/dev/null`. Read the first window and **approve** its prompt; when the second window and prompt appear, check `op.exe whoami; echo $?` in another WSL tab, click the link in the second window, then **deny** the second prompt | First window: **Looking up item IDs for links** ("Read-only lookup of item names and IDs (no secret values)…"), running `op item list --vault … --include-archive --format json`, with **Next, op-reason will ask for** showing `op item edit …`. After approving it, a **second** 1Password prompt appears for `op item edit` (the first approval did not carry over, and `op.exe whoami` in the other tab reports not signed in), and the second window links `<T> (<I>, vault <VN>)`. `op-reason-log` shows `approved (metadata)` followed by `denied` |
+| I3 | Run I2's command again, and **deny** the first (**Looking up item IDs for links**) prompt | The call stops at once with op's denial error; **no second window and no second prompt appear**. `op-reason-log` shows `denied (metadata)` on the metadata lookup and `refused (not run: metadata lookup failed)` on the main call |
+| I4 | In WSL: `op --reason "check I4: missing item" item delete "no-such-item-check-i4" --vault "$VN" >/dev/null`; **approve** the metadata lookup prompt, read the main window, and **deny** the main prompt | After the lookup, the main window shows **Target item** `no-such-item-check-i4 (vault <VN>) — not found` in plain text (no link), and still asks for its own approval before running `item delete` |
+| I5 | Write `/tmp/i5.json`: `{"reason":"check I5: batch links","calls":[{"args":["item","edit","<T>","--vault","<VN>","notesPlain=not-run"]},{"args":["item","delete","no-such-item-check-i5","--vault","<VN>"]}]}` (with your `<T>` and `<VN>`). Run `op --batch /tmp/i5.json >/dev/null`, **approve** the single metadata lookup prompt, inspect the batch window, and **deny** the batch prompt | Only **one** `op item list` lookup runs for both calls. After it signs out, the batch window lists both steps with `<T> (<I>, vault <VN>)` linked directly under step 1's command box and `no-such-item-check-i5 (vault <VN>) — not found` under step 2's command box |
 
 ## Checks of the Windows MSI installer (M1–M4)
 

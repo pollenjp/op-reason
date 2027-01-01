@@ -8,7 +8,9 @@ This page describes op-reason as it is now. Why it is built this way is in the d
 [2026-12-06-ssh-reason-hook-design.md](../superpowers/specs/2026-12-06-ssh-reason-hook-design.md), for a batch of
 calls, [2026-12-06-batch-approval-design.md](../superpowers/specs/2026-12-06-batch-approval-design.md), and for the
 companion credential extension integration,
-[2026-12-26-cloud-extension-integration-design.md](../superpowers/specs/2026-12-26-cloud-extension-integration-design.md)).
+[2026-12-26-cloud-extension-integration-design.md](../superpowers/specs/2026-12-26-cloud-extension-integration-design.md), and for
+target item links and two-stage metadata resolution,
+[2027-01-01-item-links-design.md](../superpowers/specs/2027-01-01-item-links-design.md)).
 
 ![op-reason components](plantuml/out/01_overview.svg)
 
@@ -25,6 +27,7 @@ companion credential extension integration,
 | Fish completion | `completions/op.fish` | template printed by `op-reason --completion fish` |
 | Skill | `skill/SKILL.md` | printed by `op-reason --skill` |
 | Call table | `tests/cases/calls.json` | invocations and their expected plan, shared by the Rust tests and the Windows entry's tests |
+| Target table | `tests/cases/targets.json` | `op item` / `op document` target extraction cases, shared by the Rust tests and the Windows entry's tests |
 | Root table | `tests/cases/roots.json` | Windows and `/proc` process chains and the root of their call, run against the core's rules (the relay and `op-reason-ssh` use them) |
 
 ## One call from WSL
@@ -93,8 +96,14 @@ what the PowerShell entry and the launcher do, in one process:
 4. **Lock** `Local\op-reason` before the `start` record, waiting up to `OPREASON_LOCK_WAIT` seconds (a time-out is a
    `refused` record with `lock-timeout`, exit 75); write `holder.json`. A mutex that cannot be used at all is recorded
    as `lock: failed`, and the call goes on.
-5. **Start** record; the window (Direct2D and DirectWrite, the launcher's texts drawn as a view: the reason first, chips,
-   the command's box, the band; dark or light as Windows' app mode; at the top right of the work area of
+5. **Pre-stage metadata lookup** (`win/resolve.rs`, when needed): if the call targets a specific item or document or
+   reads non-variable `op://` references and any `(account_id, vault_id, item_id)` tuple is incomplete, runs the
+   isolated read-only metadata lookup described under [Target items, references, and two-stage metadata
+   lookup](#target-items-references-and-two-stage-metadata-lookup), writes a `resolve` record, and executes
+   `op.exe signout --all` before opening the main call's window (stopping with a `refused` record of why
+   `resolve-stopped` when the lookup or sign-out fails).
+6. **Start** record; the window (Direct2D and DirectWrite, the launcher's texts drawn as a view: the reason first, chips,
+   the command's box, the target item and references, the band; dark or light as Windows' app mode; at the top right of the work area of
    the screen of the foreground window, with that screen's DPI) and the toast (on a worker thread; tagged, and removed
    from the screen and the notification center when the window closes, unless no window could be shown);
    `op.exe` with the caller's stdin and stdout, its stderr copied through while the tail is kept for `denied` and
@@ -106,7 +115,7 @@ what the PowerShell entry and the launcher do, in one process:
    UTF-8 without a mark while it pipes to the launcher, and through `op-reason.cmd` it reads the template itself and
    writes it, without the mark, to the launcher's stdin (only the mark: payload `stdin: "null"`). `op.exe` runs in a kill-on-close Job Object (created suspended, put in
    the job, resumed): if the exe dies, `op.exe` ends too; when `op.exe` ends by itself the flag is cleared.
-6. **Close** the session (`whoami --format json`, then `signout --all` when signed in; not for service calls; the
+7. **Close** the session (`whoami --format json`, then `signout --all` when signed in; not for service calls; the
    account ID and host of a whoami that succeeded go to `account.json`), **end** record, remove `holder.json`, release
    the mutex and exit with `op`'s code. Ctrl+C: `interrupted`, 130; the console closed: 129.
 
@@ -166,8 +175,10 @@ with `-`) is JSON: a `reason`, and `calls` (1 to 10), each with `args` and an op
    payload of mode `batch` from WSL) takes `Local\op-reason` once and writes `holder.json` (the batch's reason, the first
    command and "(+N)").
 2. **One window** lists the calls (`look::Steps`, built by `ui::build_batch`, drawn by `win/window.rs` in the place of
-   the command section): per call a badge with its number or state, a pill for what it does (`batch::effect`: deletes,
-   changes, or nothing for a read), its own reason, and its command in a box. One notification goes with it.
+   the command section; when any call needs metadata resolution first, the pre-stage window runs and signs out before
+   this window opens): per call a badge with its number or state, a pill for what it does (`batch::effect`: deletes,
+   changes, or nothing for a read), its own reason, its command in a box, and its target item or `op://` reference
+   links directly below the box. One notification goes with it.
 3. **The calls in order** (`win/batch.rs`, `run_steps`): before each, a header `==> [n/N] <command> <==` on stdout;
    then `op.exe` with `NUL` as stdin, the caller's stdout, and its stderr relayed and scanned for a denial or a time-out.
    The first `op.exe` brings 1Password's prompt; the later ones run under the approval bound to this process. The batch
@@ -220,26 +231,46 @@ wire to the holder.
 writes the first call's records (its `end.hold`) and the `pre-approval` start record from the status's `hold`, and a
 pass's `end` (`result: passed`) from a desktop call's status.
 
-## The references a call reads
+## Target items, references, and two-stage metadata lookup
 
-Desktop calls list the `op://` references they read in the window, after the command line
-([2026-11-17-refs-in-window-design.md](../superpowers/specs/2026-11-17-refs-in-window-design.md)):
+Desktop calls show clickable links to the 1Password items they target or read in the approval window
+([2026-11-17-refs-in-window-design.md](../superpowers/specs/2026-11-17-refs-in-window-design.md) and
+[2027-01-01-item-links-design.md](../superpowers/specs/2027-01-01-item-links-design.md)):
 
-- **Sources**: the arguments before `--` that start with `op://`; the template of `op inject` (its `-i` file, else
-  stdin: the WSL executable and `op-reason.exe` read it when stdin is not a terminal; the PowerShell entry never reads
-  stdin); the `--env-file`s of `op run`. Files are read relative to the entry's current directory (the first 8 MiB).
-  The core collector (`crates/op-reason-core/src/refs.rs`) follows 1Password's template syntax; the PowerShell entry
-  implements the same rules, and `tests/cases/refs.json` runs against both.
-- **Window**: 「読む参照 (N 件・… から)」 / "References to read (N, from …)", at most 8 references, then "and N more". A
-  reference whose vault and item are IDs (26 lowercase letters or digits) is a link to
-  `onepassword://view-item?a=<account>&v=<vault>&i=<item>`; a click (press and release) opens the item in the
-  1Password app without activating the window (`op-reason.exe`: `ShellExecuteW` on a thread of its own; the launcher:
-  `Process.Start`; the Windows shell hands the handler `…view-item/?a=…`). Until an account is known, one line says
-  why there are no links.
+- **Target items (`crates/op-reason-core/src/targets.rs`, `windows/op-reason.ps1`, `tests/cases/targets.json`)**:
+  extracted from `op item` (`items`) `get | edit | delete | move | share` (`--current-vault` as the source vault of
+  `move`, `--vault` otherwise) and `op document` (`documents`) `get | edit | delete`. Calls that create or list items,
+  read a piped template on stdin (or pass `-`), target an `http(s)://` share link, or pass extra invalid positional
+  arguments produce no target.
+- **`op://` references (`crates/op-reason-core/src/refs.rs`, `tests/cases/refs.json`)**: collected from arguments before
+  `--` that start with `op://`, the template of `op inject` (`-i` file, else stdin in WSL and `op-reason.exe` when not a
+  terminal), and the `--env-file`s of `op run` (first 8 MiB of each file). References containing `$` variables stay
+  plain unlinked text and never trigger metadata lookup.
+- **Window placement**: on a single call, "Target item" / 「対象の項目」 sits under the command box, above "References
+  to read (N, from …)" / 「読む参照 (N 件・… から)」 (at most 8 items/candidates, then "and N more"). In `--batch` and
+  `--pre-approve` (both the first-call window and the holder's remaining-calls window), each step's target item or
+  reference links sit directly below that step's command box (`look::Step.links`). Every link uses
+  `onepassword://view-item?a=<account>&v=<vault>&i=<item>` after strict ID validation (`account`: 26 ASCII alphanumeric
+  chars; `vault` and `item`: 26 lowercase `[a-z0-9]` chars) and opens without activating op-reason's window.
+- **Fast path vs. two-stage metadata lookup (`crates/op-reason-win/src/resolve.rs`, `win/resolve.rs`)**:
+  - When all targets and non-variable `op://` references already carry 26-char vault and item IDs and `account.json`
+    resolves the account, **zero extra commands run** (one approval total, in both `op-reason.exe` and `launcher.ps1`).
+  - Otherwise, `op-reason.exe` (single desktop calls that did not pass in a holder and do not have `lock: skipped`,
+    batches, and declaring `--pre-approve` calls) runs a read-only pre-stage before the main phase: minimal coalesced
+    `op item list [--vault <v>] [--account <a>] --include-archive --format json` calls (or
+    `op account get [--account <a>] --format json` when only the account ID is missing), shown in a dedicated metadata
+    window that lists both the lookup command(s) and the upcoming main command(s).
+  - **Session isolation gate**: right after the lookup queries, `op-reason.exe` records learned `(id, host)` pairs via
+    `op whoami [--account <a>] --format json` into `account.json`, then **unconditionally runs `op signout --all`**
+    (also covered by `SignOut` drop guard) and refuses to start the main `op.exe` or `op-reason.exe --hold` unless
+    every query exited 0 and `signout --all` returned `"ok"`. `0` matches annotate the target as `not found` (no link),
+    and duplicate titles annotate `N matches` with up to 8 candidate links; the main call still asks for its own
+    approval. The PowerShell fallback (`launcher.ps1`) does not run the pre-stage; it links ID-complete targets when
+    `account.json` matches and shows the hint line before `account.json` exists.
 - **Account copy**: `%LOCALAPPDATA%\op-reason\account.json` (`{"v":1,"accounts":[{"id":…,"host":…}]}`, the last one seen
-  first, at most 5), written by the runners after the end-of-call `whoami --format json` succeeded: its `account_uuid`
-  and the host of its `url`, nothing else. The call's `--account` chooses among them (ID, host, or the host's first
-  label); without it, the first.
+  first, at most 5), written after `whoami --format json` (and `account get --format json` in the pre-stage): its
+  `account_uuid` and the host of its `url`, nothing else. The call's `--account` chooses among them (ID, host, or the
+  host's first label); without it, the first.
 
 ## The SSH relay (op-reason.exe --ssh-agent)
 
@@ -537,11 +568,11 @@ The runner's command line: `op-reason.exe --run` (one fixed argument), or `power
 | `lock` | `held` (take the Windows mutex) or `skipped` (do not, and do not sign out) |
 | `lockWait` | seconds to wait for the mutex |
 | `stderr` | `inherit`, or `scan` (the runner relays `op.exe`'s stderr and reports `stderrMatch`; used by the Windows entry) |
-| `facts` | desktop only: `time`, `caller` (`type`, `pid`, `session`, `detail`), `herdr` (`workspace`, `label`, `pane`) or null, `place` (`repo`, `branch`, `cwd`), `reason` (≤ 200 characters), `command` (masked, ≤ 300), `notes` (`shared-cleared`; `lock-skipped` with `holderReason`), `refs` when the call reads `op://` references (`total`; `from`: `kind` `args`, `file`, `stdin` or `env-file`, and `name` for files; `list`: the first 8, ≤ 200 characters each; `account`: the call's `--account`) |
+| `facts` | desktop only: `time`, `caller` (`type`, `pid`, `session`, `detail`), `herdr` (`workspace`, `label`, `pane`) or null, `place` (`repo`, `branch`, `cwd`), `reason` (≤ 200 characters), `command` (masked, ≤ 300), `notes` (`shared-cleared`; `lock-skipped` with `holderReason`), `target` when the call targets an item or document (`kind` `item` or `document`, `item`, optional `vault` and `account`), `refs` when the call reads `op://` references (`total`; `from`: `kind` `args`, `file`, `stdin` or `env-file`, and `name` for files; `list`: the first 8, ≤ 200 characters each; `account`: the call's `--account`) |
 | `notify` | notify only: `kind` (`shared-approval`), `when` (`start`, `end`), `cleared`, `time` |
 | `who` | WSL desktop calls and pre-approvals: who calls (`claude:<pid>:<start>:<session>` or `parent:<pid>:<start>`), so that the runner can ask a holder |
 | `hold` | pre-approve only: `until` (UNIX seconds), `logDir` (the WSL state directory as a Windows path), `caller`, `session` |
-| `calls` | batch and pre-approve: per call `args64`, `reason` (its own or the batch's, ≤ 200), `own` (whether it gave its own) and `command` (masked, ≤ 300); the batch's `facts` hold its reason, its first command and the references of every call; `stdin` is `null`, `stderr` `scan` |
+| `calls` | batch and pre-approve: per call `args64`, `reason` (its own or the batch's, ≤ 200), `own` (whether it gave its own), `command` (masked, ≤ 300), and optional `target` and `refs`; the batch's `facts` hold its reason, its first command and the references of every call; `stdin` is `null`, `stderr` `scan` |
 
 The runner builds every text of the window and the toast from `facts` and `notify`, in the language chosen in the
 window (`settings.json`) or else in `lang`.
@@ -552,10 +583,12 @@ window (`settings.json`) or else in `lang`.
 `failed: …`), `others` (other `op.exe` seen), `signout` (`ok`, `not-signed-in`, `skipped`, `failed: …`), `lock` (`held`,
 `skipped`, `timeout`; `failed` from `op-reason.exe` when the mutex cannot be used), `holder` (one line, on a timeout),
 `stderrMatch` (`denied`, `timeout`; scan mode), `runner` (`exe` from `op-reason.exe`; the launcher writes none), `ui`
-(the texts it built; `refs` with `head`, `items` (`text`, `linked`), `more` and `hint` when the window lists
-references; `steps` for a batch), `calls` (a batch: per call `started`, `exit`, `start`, `end` (epoch seconds) and
+(the texts it built; `target` and `refs` with `head`, `items` (`text`, `linked`), `more` and `hint` when the window
+shows a target item or lists references; `steps` for a batch, with per-step `links`), `calls` (a batch: per call `started`, `exit`, `start`, `end` (epoch seconds) and
 `stderrMatch`, written as each call starts and ends), `hold` (a pre-approval's first call, or a call that a holder ran:
-`id`, `n`, `of`, `reason`, `passed`, `held`, `until`, `left`, `why`), `chosenLang` (`en`, `ja`, or null: what `settings.json` holds when the status is written; missing
+`id`, `n`, `of`, `reason`, `passed`, `held`, `until`, `left`, `why`), `resolve` (when the pre-stage metadata lookup
+ran: `start`, `end`, `commands`, `result`, `exit`, `window`, `toast`, `others`, `signout`, `matched`, `missing`,
+`ambiguous`), `chosenLang` (`en`, `ja`, or null: what `settings.json` holds when the status is written; missing
 when the runner cannot tell). `op-reason.exe` writes the status twice: at once, and at the end. The runner exits with `op`'s
 code, 127 when `op.exe` is missing, 75 when the mutex wait runs out, 1 for other failures before `op.exe` starts, 0 for
 `notify`.
@@ -581,9 +614,10 @@ none of them. The reason and the command are stored as the window shows them, th
 
 | `event` | Fields |
 | --- | --- |
-| `start` | `v`, `id`, `time`, `epoch`, `session`, `mode`, `kind` (`desktop`, `help`, `service-account`, `connect`), `lock` (`held`, `skipped`; `failed` from `op-reason.exe` when the mutex cannot be used), `caller` (`type`, `claude_pid`, `herdr`, `cwd`, `repo`, `branch`), `reason` (≤ 500), `args` (masked), `refs` when the call reads `op://` references (`total`, `from`, `list`: all of them, up to 1000, ≤ 300 characters each), `batch` for a call of a batch (`id` of the batch, `n`, `of`, `reason` of the batch) |
+| `start` | `v`, `id`, `time`, `epoch`, `session`, `mode`, `kind` (`desktop`, `help`, `service-account`, `connect`), `lock` (`held`, `skipped`; `failed` from `op-reason.exe` when the mutex cannot be used), `caller` (`type`, `claude_pid`, `herdr`, `cwd`, `repo`, `branch`), `reason` (≤ 500), `args` (masked), `target` when the call targets a specific item or document (`kind`, `item`, `vault`, `account`), `refs` when the call reads `op://` references (`total`, `from`, `list`: all of them, up to 1000, ≤ 300 characters each), `batch` for a call of a batch (`id` of the batch, `n`, `of`, `reason` of the batch) |
 | `end` | `v`, `id`, `time`, `epoch`, `session`, `result` (`approved`, `ok`, `denied`, `timeout`, `failed`, `launcher-failed` (the runner did not start `op.exe`), `interrupted`, `lock-timeout`), `exit`, `seconds`, `window`, `toast`, `others`, `signout`, `watch` (`start`, `end`: `none`, `cleared`, `error` or null); WSL calls add `runner` (`exe`, `launcher`) and, when `auto` fell back, `fallback` (`why`: `not-found`, `not-started`, `no-status`; `exit`: the exe's code or null) |
-| `refused` | `v`, `id`, `time`, `epoch`, `session`, `why` (`no-reason`, `too-long`, `lock-timeout`, `no-op-exe`, `no-exe`, `no-launcher`, `no-powershell`, `no-wslpath`, `interrupted`, `bad-batch`, `batch-stopped`, `bad-pre-approval`), `caller`, `reason`, `args`, `batch` for a call of a batch |
+| `resolve` | `v`, `id`, `for` (the main call's or batch's `id`), `time`, `epoch`, `session`, `caller`, `reason`, `commands` (each masked metadata query), `result` (`approved`, `denied`, `timeout`, `failed`, `interrupted`), `exit`, `seconds`, `window`, `toast`, `others`, `signout`, `matched`, `missing`, `ambiguous`; shown in `op-reason-log` as `approved (metadata)` / `許可 (項目 ID)` |
+| `refused` | `v`, `id`, `time`, `epoch`, `session`, `why` (`no-reason`, `too-long`, `lock-timeout`, `no-op-exe`, `no-exe`, `no-launcher`, `no-powershell`, `no-wslpath`, `interrupted`, `bad-batch`, `batch-stopped`, `bad-pre-approval`, `resolve-stopped`), `caller`, `reason`, `args`, `batch` for a call of a batch |
 | `shared-approval` | `v`, `id`, `time`, `epoch`, `when` (`start`, `end`), `cleared` |
 | `pre-approval` | `v`, `id`, `time`, `epoch`, `what` (`start`, `end`), `session`, `until`; `start`: `caller`, `reason`, `calls` (each masked), `left`; `end`: `why` (`used-up`, `expired`, `ended`, `not-declared`, `other-caller`, `other-place`, `no-session`, `denied`, `timeout`, `caller-gone`), `left`, `signout` |
 
@@ -641,7 +675,7 @@ is never shown. Older Windows ignore the element. So:
 | `tests/ssh.test.sh` | `op-reason-ssh` with a fake `ssh.exe`, a fake `herdr` and a fake `/proc`: the facts first (rule, root, shell, caller, herdr, place, distribution, reason; the root's long line whole and masked with its length, a line too long cut to fit the command line; the root's line masked inside `bash -c`, a U+202E in it and in the reason shown as `<U+202E>`), then the arguments, stdin, stderr and the exit code unchanged; nothing of op-reason's in `ssh.exe`'s environment (`WSLENV` without `OPREASON_…`); no room for the facts, a `/proc` it cannot read, `OPREASON_SSH_EXE`, no `ssh.exe` |
 | `tests/completion.test.sh` | the fish completion with the real fish |
 | `tests/settings.test.sh` | `op-reason --settings` on WSL with a fake `op-reason.exe` and `wslpath`: arguments, exit code, the caller in `WSLENV`, folders as Windows paths, the copy of the language |
-| `tests/windows/entry-plan.test.ps1` | the call table and the reference table against the Windows entry (Windows PowerShell 5.1 in CI, PowerShell 7 on Linux) |
+| `tests/windows/entry-plan.test.ps1` | the call table, the reference table and the target table against the Windows entry (Windows PowerShell 5.1 in CI, PowerShell 7 on Linux) |
 | `tests/windows/launcher.test.ps1` | the launcher on Windows PowerShell 5.1 with a fake `op.exe` (arguments, binary stdin, the mutex, stderr scan, the references and the account copy, the window and its screenshots; on CI, a real click on a link with a temporary `onepassword:` handler) |
 | `tests/windows/entry.test.ps1` | `op-reason.ps1` and `op-reason.cmd` end to end on Windows PowerShell 5.1 |
 | `cargo test` in `crates/op-reason-win` (Linux) | the exe's window and toast texts against `launcher.ps1` (the block of references too), the view of a call's window, the palettes (every text color at 4.5:1 on its background in both modes), the colored words of a command, the rows of chips and the switch's pill, its usage, the payload and status of `--run`, the command-line length, the account copy and the item URL |

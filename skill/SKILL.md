@@ -20,7 +20,8 @@ description: >-
 - starts a fresh process for `op.exe`, so the 1Password approval prompt appears for **every** call and covers that
   call only;
 - shows a window next to the prompt with the caller (you), the place (repository, branch, directory), the reason, the
-  command and the `op://` references it reads (from the arguments, an `op inject` template and `op run` env files);
+  command, and clickable links to the target item (`op item` / `op document`) and the `op://` references it reads (from
+  the arguments, an `op inject` template and `op run` env files; also under each step in `--batch` and `--pre-approve`);
   the person approves or denies in 1Password's own prompt;
 - is logged (`op-reason-log`).
 
@@ -35,8 +36,13 @@ op --reason "read the staging DB password to run the migration" read "op://Priva
 ```
 
 - Write the reason as one sentence: what for, and what you read or write. The person reads it before approving;
-  a vague reason ("needed", "test") gets denied. The window lists the references itself, so the reason need not
-  repeat them; say what they are for.
+  a vague reason ("needed", "test") gets denied. The window links the target item and lists the references itself, so
+  the reason need not repeat them; say what they are for.
+- When you already have an item's 26-character ID and its 26-character vault ID, pass both (`--vault <26-char vault ID>`):
+  op-reason can then link the item immediately with a single approval. When an item or vault is given by name, `--vault`
+  is omitted, or the account ID has not been learned yet, `op-reason.exe` automatically runs a read-only metadata lookup
+  stage (`op item list … --include-archive --format json` or `op account get --format json`) first and signs out before
+  running your command, so the person answers **two** prompts (first the metadata lookup, then your command).
 - `--reason "<text>"` or `--reason=<text>`, anywhere before `--` (after `--`, the arguments belong to op).
 - One approval covers one call. Put what a task needs into as few calls as possible (all references of a file in one
   `op inject`, all fields in one `op item get --format json` that you do not print). Several calls can share one
@@ -267,5 +273,5 @@ op-reason-log --since 1d   # the last day
 op-reason-log --json       # one JSON object per call
 ```
 
-Results: approved, ok (help and service account calls), passed (a call approved ahead that ran without a window),
-denied, timed out, failed, refused (no reason, lock wait timed out, not run in a batch, …). On Windows, `op-reason --log` also lists the SSH relay's signatures (SSH allowed, passed, denied, timed out, …).
+Results: approved, approved (metadata) (the automatic read-only lookup of item or account IDs for links), ok (help and service account calls), passed (a call approved ahead that ran without a window),
+denied, timed out, failed, refused (no reason, lock wait timed out, not run in a batch, not run: metadata lookup failed, …). On Windows, `op-reason --log` also lists the SSH relay's signatures (SSH allowed, passed, denied, timed out, …).

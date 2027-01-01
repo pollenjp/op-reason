@@ -5,7 +5,7 @@ English: [manual-verification.md](manual-verification.md)
 CI は偽の `op-reason.exe`・`powershell.exe`・`op.exe` でしか op-reason を流せません (1Password のデスクトップアプリは CI で
 動かず、CI の Windows の runner では WSL2 も動きません)。ここの確認には、人と、1Password のアプリと 1Password CLI の入った
 Windows と、WSL が要ります。WSL の確認 (1〜14 と R) で 30 分ほどかかり、承認の画面が 15 回ほど出ます。
-参照の一覧の確認 (F) は 10 分ほど、まとめた呼び出しの確認 (B) は 10 分ほど、前もって許す呼び出しの確認 (P) は 15 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、覚えている答えの確認 (K) は 10 分ほど、
+参照の一覧の確認 (F) は 10 分ほど、対象の項目のリンクと 2 段階の ID 解決の確認 (I) は 10 分ほど、まとめた呼び出しの確認 (B) は 10 分ほど、前もって許す呼び出しの確認 (P) は 15 分ほど、SSH の中継の確認 (S) は 1 時間ほど、設定の確認 (G) は 20 分ほど、覚えている答えの確認 (K) は 10 分ほど、
 見た目の確認 (V) は 15 分ほど足します。
 
 ## 確かめる間の決まり
@@ -100,12 +100,12 @@ WSL で `unset OPREASON_LANG; rm -f ~/.local/state/op-reason/lang.json`、PowerS
 最初に: 1Password で見られて困らない項目を選び、「…」メニューの「プライベートリンクをコピー」を押して、`v=` の後ろの値 (vault
 の ID) と `i=` の後ろの値 (項目の ID) を控えます (リンクはほかに貼りません)。WSL の空のフォルダで
 `V=<v の値>; I=<i の値>` と
-`printf 'A={{ op://%s/%s/password }}\nB={{ op://Private/no-such-item/password }}\n' "$V" "$I" > tpl.env` を打ちます。
+`printf 'A={{ op://%s/%s/password }}\nB={{ op://Private/$APP_ENV/password }}\n' "$V" "$I" > tpl.env` を打ちます。
 PowerShell で `Remove-Item "$env:LOCALAPPDATA\op-reason\account.json" -ErrorAction SilentlyContinue` を打ちます。
 
 | # | すること | 期待すること |
 | --- | --- | --- |
-| F1 | `op --reason "check F1: references, first call" inject -i tpl.env >/dev/null`、拒否 | コマンドの行の下に「読む参照 (2 件・tpl.env から):」、字下げした 2 つの参照が黒で (リンクなし)、「項目へのリンクは、承認が通った呼び出しを 1 回終えると付きます (…)」の行 |
+| F1 | `OPREASON_RUNNER=launcher op --reason "check F1: references, first call" inject -i tpl.env >/dev/null`、拒否 | launcher のウィンドウのコマンドの行の下に「読む参照 (2 件・tpl.env から):」、字下げした 2 つの参照が黒で (リンクなし)、「項目へのリンクは、承認が通った呼び出しを 1 回終えると付きます (…)」の行 (`op-reason.exe` では先に読み取り専用の項目 ID 解決が走る。I1〜I5 で確認) |
 | F2 | `op --reason "check F2: learn the account" vault list >/dev/null`、許可 | `Get-Content "$env:LOCALAPPDATA\op-reason\account.json"` が `{"v":1,"accounts":[{"id":"…","host":"…"}]}` を出す。`id` はプライベートリンクの `a=`、`host` はサインインのアドレスで、ほかには何も無い (メールアドレスも無い) |
 | F3 | `op --reason "check F3: a link" inject -i tpl.env >/dev/null`。1 つ目の参照は青の下線付きで、上に置くと手のポインタになる。2 つ目は黒のまま。リンクが付かない旨の行は無い。承認の画面が出ている間に 1Password で別の項目を選んでから、リンクを押す。承認の画面を見てから拒否 | 1Password のアプリがリンクの項目を開いて前に出る。承認の画面はアプリの手前に残り、まだ答えられる。op-reason のウィンドウはフォーカスを取らない (タイトルバーが灰色のまま) |
 | F4 | 1Password をロックし、F3 のコマンドをもう一度打ち、承認の画面がロックの解除を求めている間にリンクを押す | 何も前に出ない: アプリはロックのまま、後ろにある。承認の画面は残り、まだ答えられる。拒否 |
@@ -576,6 +576,26 @@ Windows のアプリのモードが暗いとき・明るいときの、`op-reaso
 | H5 | `%USERPROFILE%\.ssh\config` の先頭に 2 行 `Host *` と `  SendEnv *` を足す。WSL で: `OPREASON_SSH_REASON='check H5: SendEnv' op-reason-ssh -v -T git@github.com 2>&1 \| grep -i 'sending env'`。**この呼び出しを許可** し、承認する。終わったら 2 行を外す | `Sending env` の行に `OPREASON_SSH_CALL` も `OPREASON_SSH_REASON` も出ない (ほかの変数は出てよい。`SendEnv *` はそうするもの)。ウィンドウには WSL の行・呼び手・理由が出ていた (事実はコマンド行で届いた) |
 | H6 (任意) | 0.9.1 以前の `op-reason-ssh` (その Release のもの) とこの中継で: S3 のコマンドを `check H6: an older op-reason-ssh` で | ウィンドウに WSL の行・呼び手・理由が前と同じく出る (中継は `OPREASON_SSH_CALL` も読む) |
 | H7 | WSL で: `r=$'\xe2\x80\xae'; x=$(printf 'x%.0s' $(seq 1200)); bash -c "true --session h7-not-a-secret fix${r}gnp $x; OPREASON_SSH_REASON='check H7: full text' op-reason-ssh -T git@github.com"`。枠の下の **全文を表示** を押し、全文を読んで **拒否** | 枠の下の行に、行の全体の字数 (約 1,300 字) とボタンが出る。全文は、先に包みの中のコマンド `true --session *** fix<U+202E>gnp xxx…; OPREASON_SSH_REASON=*** op-reason-ssh -T git@github.com`、続けて「起点のコマンド行の全体:」と `bash -c "…"` の行を、同じ伏せ字で出す。どこにも `h7-not-a-secret` は無く、右から左に描かれる所も無い |
+
+## 対象の項目のリンクと 2 段階の ID 解決を確かめること (I1〜I5)
+
+`op item`・`op document` の対象の項目のリンクと、項目・vault・アカウントの ID が揃っていないときの読み取り専用の自動前段解決
+(`op item list` / `op account get` のあとに `op signout --all`)
+([2027-01-01-item-links-design.md](superpowers/specs/2027-01-01-item-links-design.md)、英語)。CI は `fake-op` で全経路と
+`signout --all` の分離ゲートを確かめ、Windows runner でリンクのクリックも試しますが、本物の 1Password アプリは開けません。
+約 10 分で、承認の画面は 6 回ほど出ます。出力はすべて `/dev/null` に捨て、I1・I2・I4・I5 の本命コマンドの画面はすべて**拒否**
+します (許可するのは I2・I4・I5 の読み取り専用の前段解決の画面だけです)。
+
+最初に: F の確認で使った見られて困らない項目 (`V=<vault の ID>`・`I=<項目の ID>`・`T=<1Password 上の項目の正確な題名>`・
+`VN=<その vault の名前>`) と、F2 で作った `account.json` を使います。
+
+| # | すること | 期待すること |
+| --- | --- | --- |
+| I1 | WSL で: `op --reason "確認 I1: ID 揃いの項目リンク" item edit "$I" --vault "$V" 'notesPlain=not-run' </dev/null >/dev/null`。画面が出ている間に **対象の項目** の下のリンクを押し、そのあと画面を**拒否** | **前段解決の画面は出ず**、すぐに本命のウィンドウが開き、**対象の項目** の下に `<I> (vault <V>)` が青の下線付きで出る。押すとフォーカスを奪わずに 1Password のアプリでその項目が開く。拒否したあと `OPREASON_RUNNER=launcher` を付けてもう一度試し、launcher の WPF ウィンドウでも同じくリンクが付くことを確かめる |
+| I2 | WSL で: `op --reason "確認 I2: 名前からの 2 段階解決" item edit "$T" --vault "$VN" 'notesPlain=not-run' </dev/null >/dev/null`。1 つ目のウィンドウを読んでその画面を**許可**し、2 つ目のウィンドウと画面が出ている間に別の WSL タブで `op.exe whoami; echo $?` を打ち、2 つ目のウィンドウのリンクを押してから 2 つ目の画面を**拒否** | 1 つ目のウィンドウは **リンク用の項目 ID を取得中** (「項目の名前と ID だけを読み取ります (秘密の値は読みません)…」) で、`op item list --vault … --include-archive --format json` と、**このあとに承認を求めるコマンド** の `op item edit …` が出る。許可すると、`op item edit` に対して **2 回目** の 1Password の承認画面が出る (1 回目の承認が流用されておらず、別タブの `op.exe whoami` も sign in していないと答える)。2 つ目のウィンドウには `<T> (<I>, vault <VN>)` のリンクが付く。`op-reason-log` に `許可 (項目 ID)` と `拒否` が並ぶ |
+| I3 | I2 のコマンドをもう一度打ち、1 つ目 (**リンク用の項目 ID を取得中**) の画面を**拒否** | その場で op の拒否エラーで止まり、**2 つ目のウィンドウも 2 回目の画面も出ない**。`op-reason-log` に前段の `拒否 (項目 ID)` と本命の `断った (打たず (項目 ID の取得が失敗))` が出る |
+| I4 | WSL で: `op --reason "確認 I4: 見つからない項目" item delete "no-such-item-check-i4" --vault "$VN" >/dev/null`。前段解決の画面を**許可**し、本命のウィンドウを見てから本命の画面を**拒否** | 前段解決のあと、本命のウィンドウの **対象の項目** に `no-such-item-check-i4 (vault <VN>) — 見つかりません` が黒字 (リンクなし) で出て、`item delete` 自身の承認画面が改めて出る |
+| I5 | `/tmp/i5.json` に `{"reason":"確認 I5: バッチの項目リンク","calls":[{"args":["item","edit","<T>","--vault","<VN>","notesPlain=not-run"]},{"args":["item","delete","no-such-item-check-i5","--vault","<VN>"]}]}` (`<T>` と `<VN>` は自分の値) を書く。`op --batch /tmp/i5.json >/dev/null` を打ち、1 回だけの前段解決の画面を**許可**し、バッチのウィンドウを見てからバッチの画面を**拒否** | 2 件分まとめて `op item list` が **1 回だけ**走り、sign out のあとに出るバッチのウィンドウで、1 段目のコマンド枠のすぐ下に `<T> (<I>, vault <VN>)` のリンク、2 段目のコマンド枠のすぐ下に `no-such-item-check-i5 (vault <VN>) — 見つかりません` が出る |
 
 ## Windows MSI インストーラーを確かめること (M1〜M4)
 

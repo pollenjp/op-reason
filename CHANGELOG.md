@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Clickable links to target 1Password items in approval windows, with automatic two-stage metadata resolution.**
+  Approval windows now show clickable `onepassword://view-item?a=…&v=…&i=…` links for `op item` (`items`)
+  `get | edit | delete | move | share` (`--current-vault` on `move`) and `op document` (`documents`)
+  `get | edit | delete`, alongside `op://` references (`op read`, `op inject`, `op run --env-file`): below the command
+  box on single calls (in both `op-reason.exe` and the `launcher.ps1` / `op-reason.ps1` fallback when IDs are complete)
+  and directly under each step's command box in `--batch` and `--pre-approve` (both the initial approval window and the
+  held window). When all three 26-character IDs (account, vault, item) are already present, links appear immediately
+  with zero extra commands and a single approval. When an item or vault is given by name, `--vault` is omitted, or the
+  account ID is not yet in `account.json`, `op-reason.exe` automatically runs a read-only metadata pre-stage first
+  (minimal coalesced `op item list [--vault <v>] [--account <a>] --include-archive --format json`, or
+  `op account get [--account <a>] --format json` when only the account ID is missing) in a dedicated window that
+  previews the upcoming main command(s), records the learned account via `op whoami`, and unconditionally closes the
+  CLI session with `op signout --all` (refusing to start the main phase if any query fails or `signout --all` does not
+  succeed) before opening the main approval window with resolved links and item titles (`not found` on 0 matches; up to
+  8 candidate links on duplicate titles; `event: "resolve"` / `approved (metadata)` in `op-reason-log`).
+
 ## 0.15.0 — 2026-12-28
 
 - **Follow the companion extension rename (`op-reason-cloud` → `op-reason-cred`, without legacy aliases).**

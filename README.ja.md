@@ -266,7 +266,7 @@ op --reason "staging の VM を作るのに Proxmox の API の token を読む"
 ボタンと言語切替は非表示) に折りたたんだり再展開したりできます。展開した表示では、一番上に理由を大きな字で、呼び手
 (Claude Code とその
 process id、または人)・herdr の workspace と pane・repository と branch・ディレクトリをチップで、コマンドを等幅の枠の中に
-プログラムとファイル名を色分けして、読む参照を ([下](#読む参照)) 出します。その下の帯には画面の小さな絵があり、
+プログラムとファイル名を色分けして、対象の項目と読む参照を ([下](#読む参照)) 出します。その下の帯には画面の小さな絵があり、
 1Password の画面がふつう出る所 (画面の中央) と、出ないときに待っている所 (右下のトレイの 1Password のアイコン。隠れていれば
 ^ の中) を示します。最後に、このウィンドウが出ていない承認の画面は拒否してください、の赤い行が出ます。既定の色は 1Password に
 合わせた青基調 (`blue`) で、Windows のアプリのモード (設定 → 個人用設定 → 色) の暗い・明るいに合わせて切り替わり、
@@ -310,28 +310,44 @@ JSON の escape (`\u202e`) で書きます。JSON として読めば値は元の
 
 ### 読む参照
 
-ウィンドウのコマンドの行の下に、その呼び出しが読む `op://` の参照が並びます。引数の参照、`op inject` のテンプレート (`-i` の
-ファイルか、stdin のテンプレート) の参照、`op run` の `--env-file` の参照です。ウィンドウには 8 件まで出し、残りは「ほか N 件」と
-します。記録には全部残り、`op-reason-log` はファイルか stdin から読んだ参照の数をコマンドに添えます。
+ウィンドウのコマンドの枠の下には、呼び出しが対象にする 1Password の項目 (`op item get`・`edit`・`delete`・`move`・`share` と
+`op document get`・`edit`・`delete`。複数形の `items` / `documents` と `item move` の `--current-vault` も含みます) と、
+読む `op://` の参照 (引数の参照、`op inject` の `-i` ファイルか stdin のテンプレートの参照、`op run` の `--env-file` の参照)
+へのクリックできるリンクが並びます。ウィンドウには 8 件まで出し、残りは「ほか N 件」とします。記録には参照が全部残り、
+`op-reason-log` はファイルか stdin から読んだ参照の数をコマンドに添えます。
 
 ```text
+コマンド: op item delete "deploy token" --vault Private
+対象の項目:
+    deploy token (kv2xr7c3fy6bqpuxl5ttm4wa3e, vault Private)                ← リンク
+
 コマンド: op inject -i app.env.tpl -o .env
 読む参照 (10 件・app.env.tpl から):
     op://abcdefghijklmnopqrstuvwxyz/0123456789abcdefghijklmnop/password    ← リンク
-    op://Private/proxmox/token
+    op://Private/proxmox/token — deploy token                              ← ID 解決済みのリンク
     …
     ほか 2 件
 ```
 
-- vault と項目が ID (小文字と数字の 26 字。`op item get … --format json` やプライベートリンクに出る形) の参照はリンクです。
-  押して離すと、1Password のアプリがその項目を開いて前に出ます。承認の画面はその手前に残り、そのまま答えられます。
-  op-reason のウィンドウはフォーカスを取りません。1Password がロック中のときは、押しても何も変わりません。名前や変数
-  (`$APP_ENV`) の参照は文字のままです。
-- リンクにはアカウントの ID が要ります。op-reason は承認が通った呼び出しの終わりにもともと `op whoami` を打っており、その
-  JSON の出力からアカウントの ID とサインインのアドレスを読み、その 2 つだけを `%LOCALAPPDATA%\op-reason\account.json` に
-  控えます。そのため **最初の呼び出しにはリンクが付きません** (ウィンドウにわけが出ます)。次からは、`op` が既定で使うアカウントの
-  参照にリンクが付きます。`--account` を付けたときは、そのアカウントが前に whoami に出たもの (ID・サインインのアドレス・
-  アドレスの最初の部分のどれかが合うもの) でなければなりません。ファイルを消すと、控えたアカウントを忘れます。
+- リンクを押して離すと、1Password のアプリがその項目を開いて前に出ます。承認の画面はその手前に残り、そのまま答えられます。
+  op-reason のウィンドウはフォーカスを取りません。1Password がロック中のときは、押しても何も変わりません。変数を含む参照
+  (`$APP_ENV`・`${…}`)・共有リンク (`https://…`)・標準入力 (`-`)・`item create` / `item list` にはリンクを付けません。
+- **3 つの ID が揃っているとき (追加承認なし)**: リンクにはアカウントの ID (`op whoami --format json` からサインインの
+  ホスト名とともに `%LOCALAPPDATA%\op-reason\account.json` に控えたもの)・26 文字の vault ID・26 文字の項目 ID の 3 つが
+  要ります。3 つとも揃っていれば、追加コマンドは一切走らず **承認 1 回のまま**、すぐにリンクが付きます (`op-reason.exe` と
+  回避経路の `launcher.ps1` の両方)。
+- **情報が足りないときの自動 2 段階解決 (`op-reason.exe`)**: 項目や vault が名前で指定されているとき、`--vault` が省略されて
+  いるとき、または `account.json` にまだアカウントが無いときは、`op-reason.exe` が自動で前段に読み取り専用のメタデータ取得を
+  挟みます — 秘密の値を一切返さない `op item list [--vault <vault>] [--account <account>] --include-archive --format json`
+  (アカウント ID だけが未登録なら `op account get [--account <account>] --format json`) です。前段のウィンドウには「項目の名前と
+  ID だけを読み取ります (秘密の値は読みません)」という説明と、このあとに承認を求める本命コマンドを並べて出します。前段が通ったら
+  直後に `op whoami` でアカウント ID を控え、**必ず `op signout --all` で CLI の session を閉じてから** (前段の承認が本命に
+  流用されるのを防ぐため)、解決したリンクと題名付きの本命ウィンドウを開きます (0 件一致なら「見つかりません」でリンクなし、
+  同名の重複なら「N 件一致」と最大 8 件の候補リンク、`op-reason-log` には `許可 (項目 ID)` と記録)。前段が拒否・時間切れ・失敗した
+  ときはそこで止まり、本命コマンドは走りません。
+- **PowerShell の回避経路 (`launcher.ps1`)**: 2 段階の前段解決は行わず、`account.json` にアカウントが控えられたあとの ID 揃いの
+  対象の項目と参照にリンクを付けます (最初の呼び出しではリンクが付かないわけを出します)。`account.json` を消す (または設定ウィンドウの
+  **忘れる** を押す) と、控えたアカウントを忘れます。
 - WSL では stdin のテンプレートを op-reason が先に読みます (op には同じ中身を渡します)。PowerShell の入口 (Smart App
   Control のときの回り道) は stdin を読まないので、引数とファイルの参照だけが並びます。
 
@@ -358,9 +374,12 @@ op-reason --batch calls.json        # 標準入力から渡すなら: op-reason 
   除いた op の引数です。10 件まで。知らない欄・引数の中の `--reason`・`-i` の無い `op inject` は、何も打たずに断ります
   (終了コード 2)。
 - 1 つの `op-reason.exe` が、1 回の呼び出しと同じようにこの順に打ちます。ウィンドウは 1 つで、すべての呼び出しを並べ
-  (呼び出しごとの理由・コマンド、消す呼び出しには **削除**、書き換える呼び出しには **書き換え**)、1Password の確認は
+  (呼び出しごとの理由・コマンド・各段のコマンド枠のすぐ下の対象の項目や `op://` 参照のリンク、消す呼び出しには **削除**、
+  書き換える呼び出しには **書き換え**)、1Password の確認は
   最初の呼び出しの 1 回、sign out は最後に 1 回です (失敗・Ctrl+C・エラーのときも)。承認はその 1 つの process に結び付き、
-  その process と一緒に終わります。
+  その process と一緒に終わります。名前指定や `--vault` 省略 (または未登録アカウント) の段が含まれるときは、`op-reason.exe` が
+  先に最小回数の読み取り専用メタデータ取得で全段まとめて ID を解決し、`op signout --all` で session を閉じてからバッチ本体の承認を
+  求めます。
 - 失敗した呼び出し (承認の拒否も) でそこで止め、その後は打ちません。拒否の後に次の確認が出ることはありません。終了コードは
   その呼び出しのもので、標準エラーの最後の行に何を打ったかが出ます。
 - 呼び出しごとの出力の前に、標準出力に見出しの行 `==> [n/N] <コマンド> <==` が出ます
@@ -396,7 +415,9 @@ op-reason --pre-approve ahead.json
 }
 ```
 
-- 最初の 1 件はすぐに打ち、すべての呼び出しと残りを打てる時刻を並べたウィンドウを出します。1Password の確認はその 1 回です。
+- 最初の 1 件はすぐに打ち、すべての呼び出し (各段のコマンド枠のすぐ下の対象の項目や `op://` 参照のリンクつき。ID が揃わない段が
+  あれば先に 1 回の読み取り専用メタデータ取得と `op signout --all` で解決します) と残りを打てる時刻を並べたウィンドウを出します。
+  1Password の確認はその 1 回です。
   その後は `op --reason "1 つ目を消す" item delete kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private` が、ファイルに書いたとおりの
   引数で、同じ呼び手 (同じ Claude Code の会話、または同じ shell) が同じディレクトリから、時刻の前に打てば、ウィンドウなしで
   1 回だけ通ります。そう通ったことは標準エラーの 1 行で分かります。
@@ -1033,7 +1054,9 @@ go test ./...                                # Go ツール群の単体テスト
   Windows MSI インストーラーは
   [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md) (英語)、
   設定から一覧し忘れる中継の答えは
-  [docs/superpowers/specs/2026-12-10-forget-answers-design.md](docs/superpowers/specs/2026-12-10-forget-answers-design.md) (英語)
+  [docs/superpowers/specs/2026-12-10-forget-answers-design.md](docs/superpowers/specs/2026-12-10-forget-answers-design.md) (英語)、
+  対象の項目のリンクと 2 段階のメタデータ解決は
+  [docs/superpowers/specs/2027-01-01-item-links-design.md](docs/superpowers/specs/2027-01-01-item-links-design.md) (英語)
 - 版ごとに変わったこと: [CHANGELOG.md](CHANGELOG.md) (英語)
 - どこに何があるか: [docs/README.md](docs/README.md)
 
