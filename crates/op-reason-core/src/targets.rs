@@ -70,7 +70,7 @@ impl Collected {
 /// `piped_item_template`: true when `op item edit` received non-empty piped template bytes on stdin, in which case the
 /// target item lives in the piped JSON rather than positional arguments.
 pub fn collect(args: &[String], piped_item_template: bool) -> Option<Collected> {
-    let mut pos: Vec<&str> = Vec::with_capacity(3);
+    let mut pos: Vec<&str> = Vec::with_capacity(5);
     let mut vault_flag: Option<&str> = None;
     let mut current_vault_flag: Option<&str> = None;
     let mut account_flag: Option<&str> = None;
@@ -137,20 +137,22 @@ pub fn collect(args: &[String], piped_item_template: bool) -> Option<Collected> 
             i += step;
             continue;
         }
-        if pos.len() < 3 {
+        if pos.len() < 5 {
             pos.push(a);
         }
         i += 1;
     }
 
-    let [noun_raw, verb_raw, target_raw] = pos.as_slice() else {
+    let [noun_raw, verb_raw, target_raw, extra @ ..] = pos.as_slice() else {
         return None;
     };
     let noun = noun_raw.to_ascii_lowercase();
     let verb = verb_raw.to_ascii_lowercase();
     let kind = match (noun.as_str(), verb.as_str()) {
-        ("item" | "items", "get" | "edit" | "delete" | "move" | "share") => "item",
-        ("document" | "documents", "get" | "edit" | "delete") => "document",
+        ("item" | "items", "edit") => "item",
+        ("item" | "items", "get" | "delete" | "move" | "share") if extra.is_empty() => "item",
+        ("document" | "documents", "edit") if extra.len() <= 1 => "document",
+        ("document" | "documents", "get" | "delete") if extra.is_empty() => "document",
         _ => return None,
     };
 

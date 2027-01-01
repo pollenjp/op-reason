@@ -194,6 +194,19 @@ $start = @(Get-Records 'start') | Select-Object -Last 1
 Check 'a template on stdin is not read (no start.refs), and op still gets it' (
   $null -ne $start -and $null -eq $start.refs -and (@($piped) -join "`n") -ceq 'x={{ op://Shared/db/password }}') ("got: " + (@($piped) -join '|') + ' ' + ($start | ConvertTo-Json -Compress -Depth 6))
 
+Write-Host '== The target item of a call'
+Reset-Fake
+$env:FAKE_NO_STDIN = '1'
+$null = & $entry --reason 'delete deploy token' item delete kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private
+$start = @(Get-Records 'start') | Select-Object -Last 1
+Check 'start.target records kind, item, and vault' (
+  $null -ne $start -and $null -ne $start.target -and $start.target.kind -ceq 'item' -and
+  $start.target.item -ceq 'kv2xr7c3fy6bqpuxl5ttm4wa3e' -and $start.target.vault -ceq 'Private') ($start | ConvertTo-Json -Compress -Depth 6)
+Reset-Fake
+$null = ('{"title":"edited"}' | & $entry --reason 'edit via piped template' item edit kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private)
+$start = @(Get-Records 'start') | Select-Object -Last 1
+Check 'piped template on op item edit omits start.target' ($null -ne $start -and $null -eq $start.target) ($start | ConvertTo-Json -Compress -Depth 6)
+
 Write-Host '== Refusal'
 Reset-Fake
 $errFile = Join-Path $work 'refuse.err'

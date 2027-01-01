@@ -260,6 +260,16 @@
       "name": "excluded: vault get",
       "args": ["vault", "get", "Private"],
       "expect": null
+    },
+    {
+      "name": "excluded: extra positional argument on item get",
+      "args": ["item", "get", "a b", "extra"],
+      "expect": null
+    },
+    {
+      "name": "excluded: extra positional argument on document edit beyond replacement path",
+      "args": ["document", "edit", "tls-cert", "./new-cert.pem", "too-many"],
+      "expect": null
     }
   ],
   "refs": [

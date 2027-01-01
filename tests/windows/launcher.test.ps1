@@ -367,6 +367,17 @@ Check 'the next call links the ID reference; the status says linked, not the URL
   $r.rc -eq 0 -and $st.ui.refs.head -ceq 'References to read (10, from arguments, app.tpl)' -and $st.ui.refs.items[0].linked -eq $true -and
   $st.ui.refs.items[1].linked -eq $false -and $null -eq $st.ui.refs.hint -and -not $statusText.Contains('onepassword:')) $statusText
 
+$targetFacts = New-Facts 'human' 'delete old item' 'op item delete 0123456789abcdefghijklmnop --vault abcdefghijklmnopqrstuvwxyz'
+$targetFacts.target = [ordered]@{ kind = 'item'; item = '0123456789abcdefghijklmnop'; vault = 'abcdefghijklmnopqrstuvwxyz' }
+Reset-Fake
+$env:FAKE_NO_STDIN = '1'
+$r = Invoke-Launcher (New-Payload 'desktop' @('item', 'delete', '0123456789abcdefghijklmnop', '--vault', 'abcdefghijklmnopqrstuvwxyz') 'en' 'held' 90 'inherit' $targetFacts) 'target-linked'
+$st = Get-Status
+Check 'launcher links ID-complete facts.target once account.json is present' (
+  $r.rc -eq 0 -and $st.ui.target.head -ceq 'Target item' -and
+  $st.ui.target.items[0].text -ceq '0123456789abcdefghijklmnop (vault abcdefghijklmnopqrstuvwxyz)' -and
+  $st.ui.target.items[0].linked -eq $true -and $null -eq $st.ui.target.hint) ($st | ConvertTo-Json -Compress -Depth 6)
+
 # A real click on the first link (CI only): a handler of onepassword: URLs in HKCU (the fake op.exe, which appends each
 # URL to a file) for the time of the test, unless one exists.
 if ($env:CI) {

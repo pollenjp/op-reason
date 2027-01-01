@@ -75,7 +75,33 @@ foreach ($case in $refsTable.cases) {
   if ($problems.Count -eq 0) { Pass ('references: ' + $case.name) } else { Fail ('references: ' + $case.name) ($problems -join '; ') }
 }
 Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item Env:OPREASON_ENTRY_PLAN_ONLY, Env:OPREASON_ENTRY_NAME -ErrorAction SilentlyContinue
+
+$targetsTable = [System.IO.File]::ReadAllText((Join-Path $root 'tests/cases/targets.json'), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$env:OPREASON_ENTRY_NAME = 'op'
+foreach ($case in $targetsTable.cases) {
+  if ($case.pipedTemplate -eq $true) { $env:OPREASON_ENTRY_PIPED_TEMPLATE = '1' }
+  else { Remove-Item Env:OPREASON_ENTRY_PIPED_TEMPLATE -ErrorAction SilentlyContinue }
+  $argv = [string[]](@('--reason', 'targets') + @($case.args | ForEach-Object { [string]$_ }))
+  $got = ((& $entry @argv) -join "`n") | ConvertFrom-Json
+  $problems = @()
+  if ($null -eq $case.expect) {
+    if ($null -ne $got.target) {
+      $problems += "target=$(ConvertTo-Json -InputObject $got.target -Compress) want null"
+    }
+  } else {
+    if ($null -eq $got.target) {
+      $problems += "target=null want $(ConvertTo-Json -InputObject $case.expect -Compress)"
+    } else {
+      foreach ($field in @('kind', 'item', 'vault', 'account')) {
+        if ([string]$got.target.$field -cne [string]$case.expect.$field) {
+          $problems += "$field=[$($got.target.$field)] want [$($case.expect.$field)]"
+        }
+      }
+    }
+  }
+  if ($problems.Count -eq 0) { Pass ('targets: ' + $case.name) } else { Fail ('targets: ' + $case.name) ($problems -join '; ') }
+}
+Remove-Item Env:OPREASON_ENTRY_PLAN_ONLY, Env:OPREASON_ENTRY_NAME, Env:OPREASON_ENTRY_PIPED_TEMPLATE -ErrorAction SilentlyContinue
 
 # A script that names the automatic input variable makes powershell.exe -File read all of a redirected stdin before the
 # script runs (seen on Windows PowerShell 5.1), so the shim's stdin would never reach op.exe
