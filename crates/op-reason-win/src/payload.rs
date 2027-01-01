@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 
 use op_reason_core::base64;
-use op_reason_core::contract::{CONTRACT_VERSION, CallStatus, Payload, StatusHold};
+use op_reason_core::contract::{CONTRACT_VERSION, CallStatus, Payload, ResolveStatus, StatusHold};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -123,6 +123,10 @@ pub struct Status {
     /// A call that ran in the holder of a pre-approval, or its first call (§4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<StatusHold>,
+    /// Pre-stage metadata resolution, when `op-reason.exe` ran one before the main call (design
+    /// `2027-01-01-item-links-design.md` §6.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolve: Option<ResolveStatus>,
 }
 
 impl Default for Status {
@@ -144,6 +148,7 @@ impl Default for Status {
             chosen_lang: None,
             calls: None,
             hold: None,
+            resolve: None,
         }
     }
 }
@@ -323,5 +328,24 @@ mod tests {
             back.holder_text().as_deref(),
             Some("12:00:00 Human reason \"r\" op x")
         );
+        let with_res = Status {
+            resolve: Some(op_reason_core::contract::ResolveStatus {
+                start: 10,
+                end: 12,
+                commands: vec![vec!["account".into(), "get".into()]],
+                result: "approved".into(),
+                exit: 0,
+                window: "shown".into(),
+                toast: "shown".into(),
+                others: 0,
+                signout: "ok".into(),
+                matched: 1,
+                missing: 0,
+                ambiguous: 0,
+            }),
+            ..Status::default()
+        };
+        let parsed = contract::Status::parse(&with_res.text()).unwrap();
+        assert_eq!(parsed.resolve.unwrap().result, "approved");
     }
 }

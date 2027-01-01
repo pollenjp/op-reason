@@ -250,6 +250,14 @@ pub enum StepState {
     NotRun,
 }
 
+/// One target item or reference line shown directly below a batch or pre-approval step's command box (design
+/// `2027-01-01-item-links-design.md` §5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepLink {
+    pub text: String,
+    pub url: Option<String>,
+}
+
 /// One call of a batch in the window's list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -261,6 +269,10 @@ pub struct Step {
     /// color). None for a read.
     pub pill: Option<(String, bool)>,
     pub state: StepState,
+    /// Target item and/or `op://` reference lines for this call, drawn directly under its box.
+    pub links: Vec<StepLink>,
+    /// `"and N more"` under `links`, when there are more than shown.
+    pub more: Option<String>,
 }
 
 /// The calls of a batch, drawn in the place of the command section.

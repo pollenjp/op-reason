@@ -708,6 +708,7 @@ pub fn build(f: &Facts, phase: Phase, lang: Lang) -> Texts {
     Texts {
         title: title.to_owned(),
         lines: Vec::new(),
+        target: None,
         refs: None,
         refs_at: 0,
         footer,

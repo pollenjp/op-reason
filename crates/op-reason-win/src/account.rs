@@ -67,6 +67,30 @@ pub fn from_whoami(json: &str) -> Option<Account> {
     })
 }
 
+/// The account in the output of `op account get [--account <acct>] --format json` (pre-stage account-only lookup,
+/// design `2027-01-01-item-links-design.md` §4.2): `id` (or `account_uuid`, 26 letters and digits) and the host of
+/// `url` or `domain`. Nothing else is read.
+pub fn from_account_get(json: &str) -> Option<Account> {
+    let v: Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
+    let id = v
+        .get("id")
+        .or_else(|| v.get("account_uuid"))
+        .and_then(Value::as_str)?;
+    if !is_account_id(id) {
+        return None;
+    }
+    let host = v
+        .get("url")
+        .or_else(|| v.get("domain"))
+        .and_then(Value::as_str)
+        .map(host_of)
+        .unwrap_or_default();
+    Some(Account {
+        id: id.to_string(),
+        host,
+    })
+}
+
 /// The accounts in the file's text, in order; entries without a usable ID are skipped, and a broken file gives none.
 pub fn parse(text: &str) -> Vec<Account> {
     let Ok(v) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else {
@@ -259,5 +283,25 @@ mod tests {
         assert_eq!(item_url(A, &V.to_ascii_uppercase(), I), None);
         assert_eq!(item_url(A, V, &I[..25]), None);
         assert_eq!(item_url(A, V, "0123456789abcdefghijklm/op"), None);
+    }
+
+    #[test]
+    fn account_get_gives_the_id_and_host_or_domain_only() {
+        let out = format!(
+            r#"{{"id":"{A}","name":"Personal Team","domain":"Example.1Password.com","type":"FAMILY","state":"ACTIVE","created_at":"2025-01-01T00:00:00Z"}}"#
+        );
+        assert_eq!(
+            from_account_get(&out),
+            Some(acct(A, "example.1password.com"))
+        );
+        let with_url = format!(
+            r#"{{"account_uuid":"{B}","url":"https://work.1password.eu/","email":"me@example.com"}}"#
+        );
+        assert_eq!(
+            from_account_get(&with_url),
+            Some(acct(B, "work.1password.eu"))
+        );
+        assert_eq!(from_account_get(r#"{"id":"short"}"#), None);
+        assert_eq!(from_account_get("not json"), None);
     }
 }
