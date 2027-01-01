@@ -20,7 +20,7 @@ use op_reason_core::lang::Lang;
 use op_reason_core::log::{self, BatchMark, Caller, Watch};
 use op_reason_core::refs::{self, Collected};
 use op_reason_core::result::{self, StderrMatch};
-use op_reason_core::{messages, time};
+use op_reason_core::{messages, targets, time};
 use serde_json::Value;
 use windows::Win32::Foundation::HANDLE;
 
@@ -29,6 +29,7 @@ use super::opexe::{self, Found, Running};
 use super::{console, holder, mutex, procs, toast, window};
 use crate::cmdline;
 use crate::look::StepState;
+use crate::resolve::CallInput;
 use crate::signout::SignOut;
 use crate::ui::{self, BatchStep};
 
@@ -58,6 +59,7 @@ pub(super) fn run_steps(
     lang: Lang,
     env: opexe::Env,
     close: bool,
+    account: Option<&str>,
     each: &mut dyn FnMut(usize, &CallStatus),
 ) -> Done {
     let n = calls.len();
@@ -71,7 +73,7 @@ pub(super) fn run_steps(
         interrupted: false,
     };
     let mut guard = SignOut::new(close, || {
-        let (signout, seen) = opexe::close_session(op);
+        let (signout, seen) = opexe::close_session_for(op, account);
         app::remember_account(seen);
         signout
     });
@@ -181,6 +183,7 @@ struct One {
     masked: Vec<String>,
     display: String,
     refs: Collected,
+    target: Option<targets::Collected>,
 }
 
 /// What the records of a batch share; cloned into the console's close hook.
@@ -242,6 +245,7 @@ impl Book {
         let one = &self.ones[i];
         let at = time::at(epoch);
         let refs = one.refs.log();
+        let target = one.target.as_ref().map(targets::Collected::log);
         self.append(log::line(&log::Start {
             v: 1,
             id: &one.id,
@@ -256,7 +260,7 @@ impl Book {
             reason: &args::clip(&one.reason, 500, "…"),
             args: &one.masked,
             refs: refs.as_ref(),
-            target: None,
+            target: target.as_ref(),
             batch: Some(&self.mark(i)),
         }));
     }
@@ -387,6 +391,7 @@ pub(super) fn entry(lang: Lang, file: Option<OsString>) -> i32 {
                 masked,
                 // files relative to the current directory, read before the lock (no stdin: a batch gives op none)
                 refs: refs::collect(&c.args, &refs::read_file, None),
+                target: targets::collect(&c.args, false),
             }
         })
         .collect();
@@ -537,13 +542,68 @@ pub(super) fn entry(lang: Lang, file: Option<OsString>) -> i32 {
             effect: batch::effect(&o.args),
         })
         .collect();
-    let account = app::account_for(&facts);
-    let texts =
-        |states: &[StepState]| ui::Both::build_batch(&facts, &steps, states, account.as_deref());
     let commands: Vec<String> = book.ones.iter().map(|o| o.display.clone()).collect();
     if held.is_some() {
         super::hold::end_living(&op);
     }
+    let inputs: Vec<CallInput> = book
+        .ones
+        .iter()
+        .map(|o| CallInput {
+            target: o.target.as_ref().map(targets::Collected::facts),
+            refs: o.refs.facts(),
+        })
+        .collect();
+    let acct = super::resolve::single_account_selector(&inputs);
+    let resolved = match super::resolve::prepare(
+        &op,
+        &inputs,
+        &facts,
+        &commands,
+        lang,
+        opexe::Env::Kind(Kind::Desktop),
+        true,
+    ) {
+        Ok(prepared) => {
+            if let Some(rs) = &prepared.status {
+                book.append(super::resolve::log_line(
+                    &book.batch_id,
+                    book.session.as_deref(),
+                    &book.caller,
+                    &b.reason,
+                    rs,
+                ));
+            }
+            prepared.calls
+        }
+        Err(stopped) => {
+            book.append(super::resolve::log_line(
+                &book.batch_id,
+                book.session.as_deref(),
+                &book.caller,
+                &b.reason,
+                &stopped.status,
+            ));
+            let why = if stopped.interrupted {
+                "interrupted"
+            } else {
+                "resolve-stopped"
+            };
+            let rc = console::without_close_hook(|| {
+                let code = book.refuse_all(why, stopped.code, &[]);
+                if held.is_some()
+                    && let Some(dir) = &ctx.state_dir
+                {
+                    holder::remove(dir);
+                }
+                code
+            });
+            drop(held);
+            return rc;
+        }
+    };
+    let texts =
+        |states: &[StepState]| ui::Both::build_batch_resolved(&facts, &steps, &resolved, states);
     let done = run_steps(
         &op,
         &calls,
@@ -552,6 +612,7 @@ pub(super) fn entry(lang: Lang, file: Option<OsString>) -> i32 {
         lang,
         opexe::Env::Kind(Kind::Desktop),
         true,
+        acct.as_deref(),
         &mut |i, cs| {
             if let Ok(mut p) = progress.lock() {
                 p[i] = cs.clone();

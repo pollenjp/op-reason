@@ -117,6 +117,8 @@ function Restore-AppTheme {
 $u = { param($s) [regex]::Unescape($s) }
 $TitleJa = & $u '1Password CLI \u306e\u627f\u8a8d\u306e\u4f9d\u983c'
 $TitleEn = '1Password CLI approval request'
+$ResolveTitleJa = & $u '1Password CLI \u306e\u9805\u76ee ID \u306e\u53d6\u5f97'
+$ResolveTitleEn = '1Password CLI metadata lookup'
 
 $Exe = (Resolve-Path $Exe).Path
 $FakeOp = (Resolve-Path $FakeOp).Path
@@ -330,25 +332,45 @@ Write-Batch $batchJa (& $u '\u5931\u6557\u3057\u305f\u30c7\u30d7\u30ed\u30a4\u30
   (& $u '\u6b8b\u3059\u65b9\u306e\u9805\u76ee\u306e\u30e1\u30e2\u306b\u3001\u56de\u3057\u305f\u3053\u3068\u3092\u66f8\u304f') (& $u '\u53e4\u3044\u65b9\u306e\u9805\u76ee\u3092\u6d88\u3059')
 $batchEn = Join-Path $work 'batch-en.json'
 Write-Batch $batchEn 'Clean up the duplicate API tokens left by the failed deploy' 'Note on the copy that stays that it was rotated' 'Delete the older copy'
+$fakeItemsJson = '[{"id":"ponmlkjihgfedcba9876543210","title":"proxmox","vault":{"id":"abcdefghijklmnopqrstuvwxyz","name":"Private"}},' +
+  '{"id":"11111111111111111111111111","title":"deploy token","vault":{"id":"abcdefghijklmnopqrstuvwxyz","name":"Private"}},' +
+  '{"id":"kv2xr7c3fy6bqpuxl5ttm4wa3e","title":"API token (active)","vault":{"id":"abcdefghijklmnopqrstuvwxyz","name":"Private"}},' +
+  '{"id":"h4b2d7nq3x5mzr8wt6ycpk9eau","title":"API token (old)","vault":{"id":"abcdefghijklmnopqrstuvwxyz","name":"Private"}},' +
+  '{"id":"22222222222222222222222222","title":"aws","vault":{"id":"zyxwvutsrqponmlkjihgfedcba","name":"Shared"}},' +
+  '{"id":"33333333333333333333333333","title":"slack","vault":{"id":"zyxwvutsrqponmlkjihgfedcba","name":"Shared"}}]'
+$fakeWhoamiJson = '{"url":"https://example.1password.com/","account_uuid":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}'
+$resolveMetaEnv = @{ FAKE_WHOAMI_RC = '0'; FAKE_WHOAMI_OUT = $fakeWhoamiJson; FAKE_ITEM_LIST_OUT = $fakeItemsJson }
+$reasonDeleteJa = & $u '\u53e4\u3044\u30c7\u30d7\u30ed\u30a4\u7528\u306e API token \u306e\u9805\u76ee\u3092\u6d88\u3059'
+$idDeleteArgs = @('--reason', $reasonDeleteJa, 'item', 'delete', 'kv2xr7c3fy6bqpuxl5ttm4wa3e', '--vault', 'abcdefghijklmnopqrstuvwxyz')
+$namedDeleteArgsJa = @('--reason', $reasonDeleteJa, 'item', 'delete', 'deploy token', '--vault', 'Private')
+$namedDeleteArgsEn = @('--reason', 'Delete the duplicate deploy token item', 'item', 'delete', 'deploy token', '--vault', 'Private')
 $scenes = @(
-  @{ name = '01-exe-claude-ja'; title = $TitleJa; env = $claudeEnv; args = @('--reason', $reasonJa) + $readArgs },
+  @{ name = '01-exe-claude-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = @('--reason', $reasonJa) + $readArgs },
   @{ name = '02-entry-claude-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = @('--reason', $reasonJa) + $readArgs },
-  @{ name = '03-exe-person-en'; title = $TitleEn; env = @{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000' };
+  @{ name = '03-exe-person-en'; title = $TitleEn; env = (@{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000' } + $resolveMetaEnv);
      args = @('--reason', 'Read the Proxmox API token to create a VM') + $readArgs },
-  @{ name = '04-exe-others-ja'; title = $TitleJa; env = @{ OPREASON_LANG = 'ja' }; others = $true;
+  @{ name = '04-exe-others-ja'; title = $TitleJa; env = (@{ OPREASON_LANG = 'ja' } + $resolveMetaEnv); others = $true;
      args = @('--reason', $reasonJa, 'item', 'get', 'proxmox', '--fields', 'password') },
   @{ name = '05-exe-long-en'; title = $TitleEn; env = @{ OPREASON_LANG = 'en' };
      args = @('--reason', $longReason, 'item', 'create', '--category', 'login', '--title', 'deploy key', 'username=ci', 'password=not-shown') },
-  @{ name = '06-run-wsl-ja'; title = $TitleJa; run = $wslPayload; env = @{} },
-  @{ name = '09-exe-refs-links-ja'; title = $TitleJa; env = $claudeEnv; args = @('--reason', $reasonTpl) + $injectArgs },
+  @{ name = '06-run-wsl-ja'; title = $TitleJa; run = $wslPayload; env = $resolveMetaEnv },
+  @{ name = '09-exe-refs-links-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = @('--reason', $reasonTpl) + $injectArgs },
   @{ name = '10-exe-refs-first-call-en'; title = $TitleEn; env = @{ OPREASON_LANG = 'en'; LOCALAPPDATA = $firstDir };
      args = @('--reason', 'Write .env from the template') + $injectArgs },
-  @{ name = '11-run-refs-wsl-ja'; title = $TitleJa; run = $wslRefsPayload; env = @{} },
+  @{ name = '11-run-refs-wsl-ja'; title = $TitleJa; run = $wslRefsPayload; env = $resolveMetaEnv },
   @{ name = '12-entry-refs-links-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = @('--reason', $reasonTpl) + $injectArgs },
-  @{ name = '13-exe-batch-ja'; title = $TitleJa; env = $claudeEnv; args = @('--batch', $batchJa) },
-  @{ name = '14-exe-batch-en'; title = $TitleEn; env = @{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000' };
+  @{ name = '13-exe-batch-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = @('--batch', $batchJa) },
+  @{ name = '14-exe-batch-en'; title = $TitleEn; env = (@{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000' } + $resolveMetaEnv);
      args = @('--batch', $batchEn) },
-  @{ name = '25-exe-test-mode-ja'; title = $TitleJa; env = ($claudeEnv + @{ OPREASON_TEST_WINDOW = '1' }); args = @('--reason', $reasonJa) + $readArgs }
+  @{ name = '25-exe-test-mode-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv + @{ OPREASON_TEST_WINDOW = '1' }); args = @('--reason', $reasonJa) + $readArgs },
+  @{ name = '26-exe-item-link-id-ja'; title = $TitleJa; env = $claudeEnv; args = $idDeleteArgs },
+  @{ name = '26-entry-item-link-id-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = $idDeleteArgs },
+  @{ name = '27-exe-resolve-prestage-ja'; title = $ResolveTitleJa;
+     env = ($claudeEnv + $resolveMetaEnv + @{ FAKE_RESOLVE_SLEEP_MS = '4000'; FAKE_SLEEP_MS = '100' }); args = $namedDeleteArgsJa },
+  @{ name = '27-exe-resolve-prestage-en'; title = $ResolveTitleEn;
+     env = (@{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000'; FAKE_RESOLVE_SLEEP_MS = '4000'; FAKE_SLEEP_MS = '100' } + $resolveMetaEnv);
+     args = $namedDeleteArgsEn },
+  @{ name = '28-exe-item-link-resolved-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = $namedDeleteArgsJa }
 )
 # Minimize the runner's own windows (its console shows job logs), so that the screen shot shows only our window.
 (New-Object -ComObject Shell.Application).MinimizeAll()
@@ -362,12 +384,14 @@ function Invoke-Scene($s, [string] $Name) {
     $other = Start-Proc $FakeOp @('vault', 'list') @{ FAKE_SLEEP_MS = '15000' }
     [Threading.Thread]::Sleep(300)
   }
+  $runEnv = @{ FAKE_SLEEP_MS = if ($s.entry) { '6000' } else { '4000' } }
+  if ($s.env) { foreach ($k in $s.env.Keys) { $runEnv[$k] = $s.env[$k] } }
   if ($s.entry) {
-    $p = Start-EntryPs1 $s.args (@{ FAKE_SLEEP_MS = '6000' } + $s.env)
+    $p = Start-EntryPs1 $s.args $runEnv
   } elseif ($s.run) {
-    $p = Start-Run $s.run (@{ FAKE_SLEEP_MS = '4000' } + $s.env)
+    $p = Start-Run $s.run $runEnv
   } else {
-    $p = Start-Proc $Exe $s.args (@{ FAKE_SLEEP_MS = '4000' } + $s.env)
+    $p = Start-Proc $Exe $s.args $runEnv
   }
   $h = Wait-Window $s.title
   if ($h -eq [IntPtr]::Zero) { throw "no window for scene $Name" }
@@ -387,7 +411,7 @@ foreach ($s in $scenes) { Invoke-Scene $s $s.name }
 # behaviour is tested in crates/op-reason-win/tests/exe.rs, these are its pictures.
 try {
   $aheadTitle = & $u '\u524d\u3082\u3063\u3066\u8a31\u3057\u305f\u547c\u3073\u51fa\u3057'
-  $p = Start-Proc $Exe @('--pre-approve', $batchJa) (@{ FAKE_SLEEP_MS = '4000'; FAKE_WHOAMI_RC = '0'; OPREASON_HOLD_SECONDS = '120' } + $claudeEnv)
+  $p = Start-Proc $Exe @('--pre-approve', $batchJa) (@{ FAKE_SLEEP_MS = '4000'; OPREASON_HOLD_SECONDS = '120' } + $claudeEnv + $resolveMetaEnv)
   $h = Wait-Window $TitleJa
   if ($h -eq [IntPtr]::Zero) { throw 'no window for the first call of the pre-approval' }
   [Threading.Thread]::Sleep(800)

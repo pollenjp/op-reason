@@ -971,7 +971,52 @@ impl Builder<'_> {
             };
             let (box_h, _) =
                 self.code_box_with(&step.code, (tx, y), right - tx, box_fit, &fonts.m11, faint)?;
-            y = (y + box_h).max(top + STEP_BADGE) + STEP_GAP;
+            y = (y + box_h).max(top + STEP_BADGE);
+            if !step.links.is_empty() || step.more.is_some() {
+                y += 4.0;
+                let link_w = (right - tx - REF_INDENT).max(60.0);
+                for item in &step.links {
+                    let ink = if faint {
+                        Ink::Tertiary
+                    } else if item.url.is_some() {
+                        Ink::Accent
+                    } else {
+                        Ink::Secondary
+                    };
+                    let (idx, _, h) =
+                        self.label(&fonts.m11, &item.text, (tx + REF_INDENT, y), link_w, ink)?;
+                    if let Some(url) = &item.url {
+                        let length = item.text.encode_utf16().count() as u32;
+                        // SAFETY: a valid layout; the range is its whole text.
+                        unsafe {
+                            self.labels[idx].layout.SetUnderline(
+                                true,
+                                DWRITE_TEXT_RANGE {
+                                    startPosition: 0,
+                                    length,
+                                },
+                            )?;
+                        }
+                        self.labels[idx].link = Some(url.clone());
+                    }
+                    let line = h.min(REF_SIZE * 1.4);
+                    let sq_ink = if faint { Ink::Tertiary } else { Ink::CodePath };
+                    self.rect(
+                        rect(tx + 2.0, y + (line - 6.0) / 2.0, 6.0, 6.0),
+                        1.5,
+                        Some((sq_ink, 1.0)),
+                        None,
+                    );
+                    y += h + 2.0;
+                }
+                if let Some(more) = &step.more {
+                    let more_ink = if faint { Ink::Tertiary } else { Ink::Secondary };
+                    let (_, _, h) =
+                        self.label(&fonts.f11, more, (tx + REF_INDENT, y), link_w, more_ink)?;
+                    y += h + 2.0;
+                }
+            }
+            y += STEP_GAP;
         }
         Ok(y - STEP_GAP)
     }
@@ -1951,8 +1996,8 @@ fn build(
         }
     }
 
-    // the references of an op call: a small square before each, the links underlined
-    if let Some(r) = &t.refs {
+    // the target item and/or references of an op call: a small square before each, the links underlined
+    for r in [&t.target, &t.refs].into_iter().flatten() {
         y += 12.0;
         let (_, _, h) = b.label(&fonts.f10, &r.head, (x0, y), width, Ink::Secondary)?;
         y += h + 4.0;

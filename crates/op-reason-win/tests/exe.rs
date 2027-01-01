@@ -132,6 +132,13 @@ impl Sandbox {
             .env_remove("FAKE_FAIL_RC")
             .env_remove("FAKE_FAIL_STDERR")
             .env_remove("FAKE_WHOAMI_RC")
+            .env_remove("FAKE_WHOAMI_OUT")
+            .env_remove("FAKE_ITEM_LIST_OUT")
+            .env_remove("FAKE_ACCOUNT_GET_OUT")
+            .env_remove("FAKE_RESOLVE_RC")
+            .env_remove("FAKE_RESOLVE_STDERR")
+            .env_remove("FAKE_RESOLVE_SLEEP_MS")
+            .env_remove("FAKE_SIGNOUT_RC")
             .env_remove("FAKE_SLEEP_MS")
             .env_remove("FAKE_STDERR")
             .env_remove("CLAUDECODE")
@@ -241,9 +248,23 @@ fn closes_the_session_when_signed_in() {
         b"",
     );
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(sb.calls(), 3);
+    assert_eq!(sb.calls(), 6, "pre-stage (3) + main call (3)");
+    assert_eq!(
+        sb.call(1),
+        ["item", "list", "--include-archive", "--format", "json"]
+            .map(OsString::from)
+            .to_vec()
+    );
     assert_eq!(
         sb.call(3),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
+    assert_eq!(
+        sb.call(4),
+        ["item", "get", "x"].map(OsString::from).to_vec()
+    );
+    assert_eq!(
+        sb.call(6),
         vec![OsString::from("signout"), OsString::from("--all")]
     );
     let all = format!(
@@ -893,8 +914,13 @@ fn run_closes_the_session_and_scans_stderr_when_asked() {
     let st = sb.status();
     assert_eq!(st["stderrMatch"], "denied", "{st}");
     assert_eq!(st["signout"], "ok", "{st}");
+    assert_eq!(sb.calls(), 6);
     assert_eq!(
         sb.call(3),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
+    assert_eq!(
+        sb.call(6),
         vec![OsString::from("signout"), OsString::from("--all")]
     );
 }
@@ -1345,28 +1371,41 @@ fn run_lists_the_references_and_links_them_once_whoami_told_the_account() {
     assert_eq!(
         refs["items"],
         serde_json::json!([
-            {"text": ID_REF, "linked": false},
-            {"text": "op://Private/proxmox/token", "linked": false}
+            {"text": ID_REF, "linked": true},
+            {"text": "op://Private/proxmox/token — not found", "linked": false}
         ]),
-        "the first call: no account yet: {st}"
+        "first call learns account in pre-stage, links ID_REF, and notes unfound name ref: {st}"
     );
-    assert!(
-        refs["hint"]
-            .as_str()
-            .is_some_and(|h| h.starts_with("Links to the items appear")),
-        "{st}"
-    );
+    assert!(refs["hint"].is_null(), "{st}");
+    assert_eq!(st["resolve"]["signout"], "ok", "{st}");
     assert_eq!(sb.call(2), whoami_call());
+    assert_eq!(
+        sb.call(3),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
     assert_eq!(
         fs::read_to_string(sb.account_file()).unwrap_or_default(),
         ACCOUNT_JSON,
         "whoami's account ID and host, nothing else"
     );
-    let out = sb.run_payload(&p, &envs, b"x");
+    let items_json = r#"[{"id":"ponmlkjihgfedcba9876543210","title":"Proxmox","vault":{"id":"abcdefghijklmnopqrstuvwxyz","name":"Private"}}]"#;
+    let out = sb.run_payload(
+        &p,
+        &[
+            ("FAKE_WHOAMI_RC", "0"),
+            ("FAKE_WHOAMI_OUT", WHOAMI_JSON),
+            ("FAKE_ITEM_LIST_OUT", items_json),
+        ],
+        b"x",
+    );
     assert_eq!(out.status.code(), Some(0));
     let st = sb.status();
     assert_eq!(st["ui"]["refs"]["items"][0]["linked"], true, "{st}");
-    assert_eq!(st["ui"]["refs"]["items"][1]["linked"], false, "{st}");
+    assert_eq!(
+        st["ui"]["refs"]["items"][1],
+        serde_json::json!({"text": "op://Private/proxmox/token — Proxmox", "linked": true}),
+        "{st}"
+    );
     assert!(st["ui"]["refs"]["hint"].is_null(), "{st}");
     let mut other = sb.payload_with_refs();
     other["facts"]["refs"]["account"] = "other".into();
@@ -1477,10 +1516,10 @@ fn the_entry_face_gives_op_item_edit_nul_for_an_empty_pipe_and_the_template_othe
     let out = sb.run(&edit, &[], b"");
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
-        stdin_of(&sb, 1),
+        stdin_of(&sb, 4),
         "char",
-        "an empty pipe: op.exe gets NUL, so that op reads no template: {}",
-        sb.env_of(1)
+        "an empty pipe: main op.exe (call 4 after pre-stage) gets NUL, so that op reads no template: {}",
+        sb.env_of(4)
     );
 
     let sb = Sandbox::new("item-create-json");
@@ -1510,7 +1549,8 @@ fn the_entry_face_gives_op_item_edit_nul_for_an_empty_pipe_and_the_template_othe
         b"",
     );
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stdin_of(&sb, 1), "pipe", "{}", sb.env_of(1));
+    assert_eq!(stdin_of(&sb, 1), "char", "pre-stage item list gets NUL");
+    assert_eq!(stdin_of(&sb, 4), "pipe", "{}", sb.env_of(4));
 }
 
 #[test]
@@ -1571,7 +1611,7 @@ fn run_gives_op_nul_when_the_payload_says_stdin_null() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(stdin_of(&sb, 1), "char", "{}", sb.env_of(1));
+    assert_eq!(stdin_of(&sb, 4), "char", "{}", sb.env_of(4));
     assert!(
         out.stdout.is_empty(),
         "op read nothing of the runner's stdin"
@@ -1712,8 +1752,11 @@ fn a_click_on_a_link_opens_the_item_and_leaves_the_focus_where_it_was() {
         .spawn()
         .expect("spawn op-reason.exe --run");
     assert!(
-        wait_until(Duration::from_secs(10), || click::window().is_some()),
-        "the window appears"
+        wait_until(Duration::from_secs(10), || {
+            click::window()
+                .is_some_and(|h| click::title(h) == "op-reason — 1Password CLI approval request")
+        }),
+        "the main approval window appears"
     );
     let h = click::window().unwrap();
     std::thread::sleep(Duration::from_millis(500));
@@ -1867,8 +1910,11 @@ fn a_click_on_the_switch_changes_the_language_and_leaves_the_focus_where_it_was(
         .spawn()
         .expect("spawn op-reason.exe --run");
     assert!(
-        wait_until(Duration::from_secs(10), || click::window().is_some()),
-        "the window appears"
+        wait_until(Duration::from_secs(10), || {
+            click::window()
+                .is_some_and(|h| click::title(h) == "op-reason — 1Password CLI approval request")
+        }),
+        "the main approval window appears"
     );
     let h = click::window().unwrap();
     std::thread::sleep(Duration::from_millis(500));
@@ -2235,25 +2281,43 @@ fn a_batch_runs_its_calls_in_order_under_one_window_and_signs_out_once() {
     );
     assert_eq!(
         sb.calls(),
-        5,
-        "three calls, then one whoami and one signout"
+        8,
+        "pre-stage (item list + whoami + signout), then three calls, whoami and signout"
     );
     assert_eq!(
-        sb.call(2),
+        sb.call(1),
+        [
+            "item",
+            "list",
+            "--vault",
+            "Private",
+            "--include-archive",
+            "--format",
+            "json"
+        ]
+        .map(OsString::from)
+        .to_vec()
+    );
+    assert_eq!(
+        sb.call(3),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
+    assert_eq!(
+        sb.call(5),
         ["item", "get", "deploy token", "--vault", "Private"]
             .map(OsString::from)
             .to_vec()
     );
-    for n in 1..=3 {
+    for n in 4..=6 {
         assert_eq!(
             sb.stdin_of(n),
             "char",
             "call {n} gets NUL, not the caller's stdin"
         );
     }
-    assert_eq!(sb.call(4), whoami_call());
+    assert_eq!(sb.call(7), whoami_call());
     assert_eq!(
-        sb.call(5),
+        sb.call(8),
         vec![OsString::from("signout"), OsString::from("--all")]
     );
     let log = sb.log();
@@ -2327,10 +2391,14 @@ fn a_batch_stops_at_the_first_failure_and_still_signs_out() {
         err.contains("op-reason: call 2 of 3 failed (exit 5); the calls after it were not run."),
         "{err}"
     );
-    assert_eq!(sb.calls(), 4, "two calls, then whoami and signout: {err}");
-    assert_eq!(sb.call(3), whoami_call());
     assert_eq!(
-        sb.call(4),
+        sb.calls(),
+        7,
+        "pre-stage (3), then two calls, whoami and signout: {err}"
+    );
+    assert_eq!(sb.call(6), whoami_call());
+    assert_eq!(
+        sb.call(7),
         vec![OsString::from("signout"), OsString::from("--all")]
     );
     let log = sb.log();
@@ -2371,8 +2439,8 @@ fn a_denied_batch_asks_once() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         sb.calls(),
-        2,
-        "one call, then whoami (not signed in): no second prompt"
+        5,
+        "pre-stage (3), then one call and whoami (not signed in): no second main prompt"
     );
     let log = sb.log();
     assert!(
@@ -2427,7 +2495,7 @@ fn a_batch_reads_its_file_from_stdin() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(sb.calls(), 4, "three calls and whoami");
+    assert_eq!(sb.calls(), 7, "pre-stage (3), then three calls and whoami");
 }
 
 #[test]
@@ -2477,12 +2545,22 @@ fn run_batch_writes_each_call_into_the_status() {
         stdout.contains("==> [3/3] op item delete older --vault Private <==\n"),
         "{stdout}"
     );
-    assert_eq!(sb.calls(), 5, "three calls, whoami and signout");
+    assert_eq!(
+        sb.calls(),
+        8,
+        "pre-stage (3), three calls, whoami and signout"
+    );
     let st = sb.status();
     assert_eq!(st["started"], true, "{st}");
     assert_eq!(st["exit"], 3, "{st}");
     assert_eq!(st["signout"], "ok", "{st}");
     assert_eq!(st["window"], "shown", "{st}");
+    assert_eq!(
+        st["resolve"]["commands"].as_array().map(Vec::len),
+        Some(1),
+        "{st}"
+    );
+    assert_eq!(st["resolve"]["signout"], "ok", "{st}");
     let calls = st["calls"].as_array().cloned().unwrap_or_default();
     assert_eq!(calls.len(), 3, "{st}");
     assert_eq!(calls[0]["exit"], 0, "{st}");
@@ -2496,7 +2574,7 @@ fn run_batch_writes_each_call_into_the_status() {
     );
     assert_eq!(st["ui"]["steps"]["items"][2]["pill"], "deletes", "{st}");
     assert!(sb.log().is_empty(), "the runner writes no records");
-    for n in 1..=3 {
+    for n in 4..=6 {
         assert_eq!(sb.stdin_of(n), "char", "call {n} gets NUL");
     }
 }
@@ -2891,7 +2969,10 @@ fn pre_approve_end_ends_it_and_signs_out() {
     let signouts = (1..=sb.calls())
         .filter(|n| sb.call(*n).first().is_some_and(|a| a == "signout"))
         .count();
-    assert_eq!(signouts, 1, "one sign-out, by the holder");
+    assert_eq!(
+        signouts, 2,
+        "one sign-out closing the pre-stage metadata session, then one by the holder"
+    );
     let out = sb.run(&[s("--pre-approve"), s("end")], &[], b"");
     assert!(String::from_utf8_lossy(&out.stderr).contains("no pre-approval runs"));
 }
@@ -3147,4 +3228,566 @@ fn test_window_env_opens_collapsed_with_test_caption_and_normal_opens_expanded()
         last.contains(r#""toast":"skipped""#),
         "test mode suppresses WinRT toast: {last}"
     );
+}
+
+// ---- Target item links & two-stage metadata resolution (design 2027-01-01-item-links-design.md)
+
+const TARGET_VID: &str = "abcdefghijklmnopqrstuvwxyz";
+const TARGET_IID: &str = "0123456789abcdefghijklmnop";
+const TARGET_IID2: &str = "ponmlkjihgfedcba9876543210";
+
+#[test]
+fn fast_path_id_complete_target_runs_zero_pre_stage_queries_and_links_item() {
+    let _g = serial();
+    let sb = Sandbox::new("target-fast");
+    fs::create_dir_all(sb.account_file().parent().unwrap()).unwrap();
+    fs::write(sb.account_file(), ACCOUNT_JSON).unwrap();
+
+    // Entry face: 1 main call + whoami + signout (zero pre-stage calls, zero `resolve` records).
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("delete old deploy token"),
+            s("item"),
+            s("delete"),
+            s(TARGET_IID),
+            s("--vault"),
+            s(TARGET_VID),
+        ],
+        &[SIGNED_IN],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        sb.calls(),
+        3,
+        "fast path: main op + whoami + signout (0 pre-stage calls)"
+    );
+    assert_eq!(
+        sb.call(1),
+        ["item", "delete", TARGET_IID, "--vault", TARGET_VID]
+            .map(OsString::from)
+            .to_vec()
+    );
+    let log = sb.log();
+    assert!(lines_with(&log, "resolve").is_empty(), "{log}");
+    let start: serde_json::Value = serde_json::from_str(lines_with(&log, "start")[0]).unwrap();
+    assert_eq!(
+        start["target"],
+        serde_json::json!({"kind": "item", "item": TARGET_IID, "vault": TARGET_VID}),
+        "{log}"
+    );
+
+    // Runner face (`--run`): status.ui.target is linked and status.resolve is omitted.
+    let sb_run = Sandbox::new("target-fast-run");
+    fs::create_dir_all(sb_run.account_file().parent().unwrap()).unwrap();
+    fs::write(sb_run.account_file(), ACCOUNT_JSON).unwrap();
+    let mut p = sb_run.payload(
+        "desktop",
+        &["item", "delete", TARGET_IID, "--vault", TARGET_VID],
+    );
+    p["facts"]["command"] = format!("op item delete {TARGET_IID} --vault {TARGET_VID}").into();
+    p["facts"]["target"] = serde_json::json!({
+        "kind": "item",
+        "item": TARGET_IID,
+        "vault": TARGET_VID
+    });
+    let out = sb_run.run_payload(&p.to_string(), &[SIGNED_IN], b"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(sb_run.calls(), 3);
+    let st = sb_run.status();
+    assert!(st.get("resolve").is_none(), "{st}");
+    assert_eq!(
+        st["ui"]["target"],
+        serde_json::json!({
+            "head": "Target item",
+            "items": [{"text": format!("{TARGET_IID} (vault {TARGET_VID})"), "linked": true}],
+            "more": null,
+            "hint": null
+        }),
+        "{st}"
+    );
+
+    // Real mouse click on the target item link in CI opens `ITEM_URL` without activating the window.
+    if std::env::var_os("CI").is_some() {
+        let record = sb_run.root.join("target-opened.txt");
+        if let Some(_handler) = UrlHandler::register(&record) {
+            let mut child = sb_run
+                .command(
+                    &[s("--run")],
+                    &[("FAKE_SLEEP_MS", "30000"), ("OPREASON_TEST_WINDOW", "0")],
+                )
+                .env("OPREASON_PAYLOAD", p.to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn op-reason.exe --run");
+            assert!(
+                wait_until(Duration::from_secs(10), || {
+                    click::window().is_some_and(|h| {
+                        click::title(h) == "op-reason — 1Password CLI approval request"
+                    })
+                }),
+                "the target-link window appears"
+            );
+            let h = click::window().unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            let opened = || fs::read_to_string(&record).is_ok_and(|t| !t.is_empty());
+            let found = click::click_down_until(h, &opened);
+            std::thread::sleep(Duration::from_secs(1));
+            let after = click::foreground();
+            let text = fs::read_to_string(&record).unwrap_or_default();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(found.is_some(), "click opened target link");
+            assert!(
+                !text.is_empty() && text.lines().all(|l| l == ITEM_URL || l == ITEM_URL_SHELL),
+                "target item URL opened: {text:?}"
+            );
+            assert_ne!(after, h, "window did not steal focus");
+        }
+    }
+}
+
+#[test]
+fn first_ever_id_complete_call_learns_account_via_account_get_and_links_first_window() {
+    let _g = serial();
+    let sb = Sandbox::new("target-acct-get");
+    let acct_json =
+        r#"{"id":"ABCDEFGHIJKLMNOPQRSTUVWXYZ","domain":"example.1password.com","name":"Team"}"#;
+    let mut p = sb.payload(
+        "desktop",
+        &["document", "delete", TARGET_IID, "--vault", TARGET_VID],
+    );
+    p["facts"]["target"] = serde_json::json!({
+        "kind": "document",
+        "item": TARGET_IID,
+        "vault": TARGET_VID
+    });
+    let out = sb.run_payload(
+        &p.to_string(),
+        &[("FAKE_ACCOUNT_GET_OUT", acct_json), SIGNED_IN],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        sb.calls(),
+        6,
+        "account get + whoami + signout, then document delete + whoami + signout"
+    );
+    assert_eq!(
+        sb.call(1),
+        ["account", "get", "--format", "json"]
+            .map(OsString::from)
+            .to_vec()
+    );
+    assert_eq!(
+        sb.call(3),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
+    assert_eq!(
+        sb.call(4),
+        ["document", "delete", TARGET_IID, "--vault", TARGET_VID]
+            .map(OsString::from)
+            .to_vec()
+    );
+    let st = sb.status();
+    assert_eq!(
+        st["resolve"]["commands"].as_array().map(Vec::len),
+        Some(1),
+        "{st}"
+    );
+    assert_eq!(st["resolve"]["matched"], 1, "{st}");
+    assert_eq!(st["resolve"]["signout"], "ok", "{st}");
+    assert_eq!(
+        st["ui"]["target"]["items"][0]["linked"], true,
+        "linked on the very first call after account get: {st}"
+    );
+    assert_eq!(
+        fs::read_to_string(sb.account_file()).unwrap_or_default(),
+        ACCOUNT_JSON
+    );
+}
+
+#[test]
+fn two_stage_resolves_named_targets_logs_resolve_event_and_handles_zero_or_multiple_matches() {
+    let _g = serial();
+    let sb = Sandbox::new("target-two-stage");
+    let items_json = format!(
+        r#"[
+          {{"id":"{TARGET_IID}","title":"Deploy Token","vault":{{"id":"{TARGET_VID}","name":"Private"}},"notesPlain":"TOP-SECRET-NEVER-LOGGED"}},
+          {{"id":"{TARGET_IID2}","title":"Dup Key","vault":{{"id":"{TARGET_VID}","name":"Private"}}}},
+          {{"id":"11111111111111111111111111","title":"dup key","vault":{{"id":"zyxwvutsrqponmlkjihgfedcba","name":"Shared"}}}}
+        ]"#
+    );
+    let envs = [
+        SIGNED_IN,
+        ("FAKE_WHOAMI_OUT", WHOAMI_JSON),
+        ("FAKE_ITEM_LIST_OUT", items_json.as_str()),
+    ];
+
+    // 1. Exact single match (`op item delete "deploy token" --vault Private`): entry + `--log`
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("delete duplicate deploy token"),
+            s("item"),
+            s("delete"),
+            s("deploy token"),
+            s("--vault"),
+            s("Private"),
+        ],
+        &envs,
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        sb.call(1),
+        [
+            "item",
+            "list",
+            "--vault",
+            "Private",
+            "--include-archive",
+            "--format",
+            "json"
+        ]
+        .map(OsString::from)
+        .to_vec()
+    );
+    assert_eq!(
+        sb.call(3),
+        vec![OsString::from("signout"), OsString::from("--all")],
+        "mandatory signout --all before main item delete"
+    );
+    assert_eq!(
+        sb.call(4),
+        ["item", "delete", "deploy token", "--vault", "Private"]
+            .map(OsString::from)
+            .to_vec()
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("Deploy Token"),
+        "pre-stage JSON never leaks to caller stdout"
+    );
+    let log = sb.log();
+    assert!(
+        !log.contains("TOP-SECRET-NEVER-LOGGED"),
+        "extra JSON fields are ignored and never logged: {log}"
+    );
+    let resolves = lines_with(&log, "resolve");
+    assert_eq!(resolves.len(), 1, "{log}");
+    let r: serde_json::Value = serde_json::from_str(resolves[0]).unwrap();
+    assert_eq!(
+        (
+            &r["result"],
+            r["commands"].as_array().map(Vec::len),
+            &r["matched"],
+            &r["signout"]
+        ),
+        (
+            &serde_json::json!("approved"),
+            Some(1),
+            &serde_json::json!(1),
+            &serde_json::json!("ok")
+        ),
+        "{r}"
+    );
+    let log_out = sb.run(&[s("--log")], &[], b"");
+    assert_eq!(log_out.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&log_out.stdout).contains("approved (metadata)"),
+        "{}",
+        String::from_utf8_lossy(&log_out.stdout)
+    );
+
+    // 2. `--run` checks `status.ui.target` for single match, 0 matches, and 2 matches (vault-less).
+    let mut p1 = sb.payload("desktop", &["item", "get", "deploy token"]);
+    p1["facts"]["target"] = serde_json::json!({"kind": "item", "item": "deploy token"});
+    assert_eq!(
+        sb.run_payload(&p1.to_string(), &envs, b"").status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        sb.status()["ui"]["target"]["items"],
+        serde_json::json!([{
+            "text": format!("Deploy Token · Private ({TARGET_IID})"),
+            "linked": true
+        }])
+    );
+
+    let mut p0 = sb.payload("desktop", &["item", "get", "ghost"]);
+    p0["facts"]["target"] = serde_json::json!({"kind": "item", "item": "ghost"});
+    assert_eq!(
+        sb.run_payload(&p0.to_string(), &envs, b"").status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        sb.status()["ui"]["target"]["items"],
+        serde_json::json!([{"text": "ghost — not found", "linked": false}])
+    );
+
+    let mut p2 = sb.payload("desktop", &["item", "delete", "dup key"]);
+    p2["facts"]["target"] = serde_json::json!({"kind": "item", "item": "dup key"});
+    assert_eq!(
+        sb.run_payload(&p2.to_string(), &envs, b"").status.code(),
+        Some(0)
+    );
+    let st = sb.status();
+    assert_eq!(
+        st["ui"]["target"]["head"], "Target item (2 matches)",
+        "{st}"
+    );
+    assert_eq!(
+        st["ui"]["target"]["items"].as_array().map(Vec::len),
+        Some(2),
+        "{st}"
+    );
+    assert_eq!(st["ui"]["target"]["items"][0]["linked"], true, "{st}");
+    assert_eq!(st["ui"]["target"]["items"][1]["linked"], true, "{st}");
+}
+
+#[test]
+fn pre_stage_denial_or_signout_failure_stops_before_running_main_op() {
+    let _g = serial();
+
+    // 1. Pre-stage denied: main op item delete NEVER runs.
+    let sb = Sandbox::new("resolve-denied");
+    let out = sb.run(
+        &[
+            s("--reason"),
+            s("delete named item"),
+            s("item"),
+            s("delete"),
+            s("deploy token"),
+            s("--vault"),
+            s("Private"),
+        ],
+        &[
+            ("FAKE_RESOLVE_RC", "1"),
+            (
+                "FAKE_RESOLVE_STDERR",
+                "[ERROR] 2027/01/01 12:00:00 authorization prompt dismissed, please try again",
+            ),
+        ],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        sb.calls(),
+        2,
+        "only pre-stage item list (1) and unconditional signout --all (2); main item delete never started"
+    );
+    assert_eq!(
+        sb.call(2),
+        vec![OsString::from("signout"), OsString::from("--all")]
+    );
+    let log = sb.log();
+    assert!(
+        lines_with(&log, "resolve")[0].contains(r#""result":"denied""#),
+        "{log}"
+    );
+    assert!(
+        lines_with(&log, "end")[0].contains(r#""result":"denied""#),
+        "{log}"
+    );
+
+    // 2. Pre-stage `item list` succeeded, but `op signout --all` failed: HARD STOP before main op.exe!
+    let sb_sig = Sandbox::new("resolve-signout-fail");
+    let out = sb_sig.run(
+        &[
+            s("--reason"),
+            s("delete named item"),
+            s("item"),
+            s("delete"),
+            s("deploy token"),
+            s("--vault"),
+            s("Private"),
+        ],
+        &[
+            SIGNED_IN,
+            ("FAKE_WHOAMI_OUT", WHOAMI_JSON),
+            ("FAKE_SIGNOUT_RC", "9"),
+        ],
+        b"",
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("could not close the metadata session"),
+        "{err}"
+    );
+    assert_eq!(
+        sb_sig.calls(),
+        3,
+        "item list (1) + whoami (2) + failed signout (3); main item delete NEVER ran!"
+    );
+    assert!(
+        !(1..=sb_sig.calls())
+            .any(|n| sb_sig.call(n).get(1).and_then(|a| a.to_str()) == Some("delete")),
+        "main delete command was never invoked"
+    );
+}
+
+#[test]
+fn lock_skipped_skips_pre_stage_so_pipe_sender_never_signs_out_receiver() {
+    let _g = serial();
+    let sb = Sandbox::new("resolve-lock-skipped");
+    let mut p = sb.payload(
+        "desktop",
+        &["item", "get", "deploy token", "--vault", "Private"],
+    );
+    p["lock"] = "skipped".into();
+    p["facts"]["target"] = serde_json::json!({
+        "kind": "item",
+        "item": "deploy token",
+        "vault": "Private"
+    });
+    let out = sb.run_payload(&p.to_string(), &[SIGNED_IN], b"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        sb.calls(),
+        1,
+        "lock=skipped runs neither pre-stage nor signout"
+    );
+    assert_eq!(
+        sb.call(1),
+        ["item", "get", "deploy token", "--vault", "Private"]
+            .map(OsString::from)
+            .to_vec()
+    );
+    let st = sb.status();
+    assert!(st.get("resolve").is_none(), "{st}");
+    assert_eq!(st["signout"], "skipped", "{st}");
+}
+
+#[test]
+fn batch_and_pre_approve_coalesce_pre_stage_attach_per_step_links_and_try_pass_skips_pre_stage() {
+    let _g = serial();
+    let items_json = format!(
+        r#"[
+          {{"id":"{TARGET_IID}","title":"First Item","vault":{{"id":"{TARGET_VID}","name":"Private"}}}},
+          {{"id":"{TARGET_IID2}","title":"Second Item","vault":{{"id":"{TARGET_VID}","name":"Private"}}}}
+        ]"#
+    );
+    let envs = [
+        SIGNED_IN,
+        ("FAKE_WHOAMI_OUT", WHOAMI_JSON),
+        ("FAKE_ITEM_LIST_OUT", items_json.as_str()),
+        ("FAKE_ECHO_ARGS", "1"),
+        ("OPREASON_HOLD_SECONDS", "60"),
+    ];
+
+    // 1. `--run` batch: 2 steps in `Private` coalesce to 1 `item list --vault Private`, per-step links in `ui.steps`.
+    let sb_b = Sandbox::new("batch-links");
+    let mut pb = sb_b.payload("desktop", &[]);
+    pb["mode"] = "batch".into();
+    pb["stdin"] = "null".into();
+    pb["facts"] = serde_json::json!({
+        "time": "2027-01-01 12:00:00",
+        "caller": {"type": "claude", "pid": 4242, "session": "s", "detail": null},
+        "herdr": null,
+        "place": {"repo": "o/r", "branch": "main", "cwd": "~/src/r"},
+        "reason": "rotate items",
+        "command": "op item get \"First Item\" --vault Private",
+        "notes": []
+    });
+    pb["calls"] = serde_json::json!([
+        {
+            "args64": [b64("item"), b64("get"), b64("First Item"), b64("--vault"), b64("Private")],
+            "reason": "rotate items",
+            "command": "op item get \"First Item\" --vault Private",
+            "target": {"kind": "item", "item": "First Item", "vault": "Private"}
+        },
+        {
+            "args64": [b64("item"), b64("delete"), b64("Second Item"), b64("--vault"), b64("Private")],
+            "reason": "delete second",
+            "own": true,
+            "command": "op item delete \"Second Item\" --vault Private",
+            "target": {"kind": "item", "item": "Second Item", "vault": "Private"}
+        }
+    ]);
+    assert_eq!(
+        sb_b.run_payload(&pb.to_string(), &envs, b"").status.code(),
+        Some(0)
+    );
+    let stb = sb_b.status();
+    assert_eq!(
+        stb["resolve"]["commands"].as_array().map(Vec::len),
+        Some(1),
+        "{stb}"
+    );
+    assert_eq!(stb["resolve"]["matched"], 2, "{stb}");
+    assert_eq!(
+        stb["ui"]["steps"]["items"][0]["links"],
+        serde_json::json!([{
+            "text": format!("First Item · Private ({TARGET_IID})"),
+            "linked": true
+        }]),
+        "{stb}"
+    );
+    assert_eq!(
+        stb["ui"]["steps"]["items"][1]["links"],
+        serde_json::json!([{
+            "text": format!("Second Item · Private ({TARGET_IID2})"),
+            "linked": true
+        }]),
+        "{stb}"
+    );
+
+    // 2. `--pre-approve`: declares 2 named steps (1 pre-stage `item list` + `signout --all` before holder starts),
+    //    then the second step passes via `try_pass` with ZERO pre-stage calls (does NOT sign out the holder early!).
+    let sb_h = Sandbox::new("ahead-links");
+    let ahead_file = sb_h.batch_file(
+        r#"{
+          "reason": "rotate items ahead",
+          "calls": [
+            {"args": ["item", "get", "First Item", "--vault", "Private"]},
+            {"args": ["item", "get", "Second Item", "--vault", "Private"]}
+          ]
+        }"#,
+    );
+    let out = sb_h.run(&[s("--pre-approve"), ahead_file.as_os_str()], &envs, b"");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let calls_after_declare = sb_h.calls();
+    // Second call by name: `try_pass` runs BEFORE pre-stage, so zero `item list` runs here!
+    let out2 = sb_h.run(
+        &[
+            s("--reason"),
+            s("second step"),
+            s("item"),
+            s("get"),
+            s("Second Item"),
+            s("--vault"),
+            s("Private"),
+        ],
+        &envs,
+        b"",
+    );
+    let err2 = String::from_utf8_lossy(&out2.stderr);
+    assert_eq!(out2.status.code(), Some(0), "{err2}");
+    assert!(
+        err2.contains("ran without a window: call 2 of 2 of the pre-approval"),
+        "{err2}"
+    );
+    for n in (calls_after_declare + 1)..=sb_h.calls() {
+        assert_ne!(
+            sb_h.call(n).get(1).and_then(|a| a.to_str()),
+            Some("list"),
+            "try_pass never ran a pre-stage item list: {:?}",
+            sb_h.call(n)
+        );
+    }
+    assert_eq!(
+        lines_with(&sb_h.log(), "resolve").len(),
+        1,
+        "only the declaring call ran pre-stage"
+    );
+    sb_h.end_holder();
 }

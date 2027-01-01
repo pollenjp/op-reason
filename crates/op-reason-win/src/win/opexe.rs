@@ -244,6 +244,95 @@ impl Running {
     }
 }
 
+/// Maximum stdout bytes kept from a pre-stage metadata command (`op item list` / `op account get`); any excess is
+/// drained to a sink so `op.exe` never blocks.
+const METADATA_OUT_MAX: u64 = 16 * 1024 * 1024;
+
+/// A running pre-stage metadata `op.exe` (`stdin: NUL`, `stdout` captured in memory and never sent to the caller's
+/// stdout, `stderr` relayed and copied for `denied` / `timeout`, inside a kill-on-close Job Object).
+pub struct RunningMetadata {
+    pub running: Running,
+    out: Option<mpsc::Receiver<String>>,
+}
+
+impl RunningMetadata {
+    /// Returns the captured JSON stdout once `op.exe` has exited (waits at most 2 seconds).
+    pub fn stdout_copy(&self) -> String {
+        self.out
+            .as_ref()
+            .and_then(|rx| rx.recv_timeout(Duration::from_secs(2)).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// Starts a read-only metadata `op.exe` command (`op item list` / `op account get`) for the pre-stage resolver.
+pub fn start_metadata(op: &Path, args: &[OsString], env: Env) -> std::io::Result<RunningMetadata> {
+    let flags = if super::console::none() {
+        CREATE_SUSPENDED | CREATE_NO_WINDOW
+    } else {
+        CREATE_SUSPENDED
+    };
+    let mut cmd = Command::new(op);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(flags.0);
+    apply_env(&mut cmd, env);
+    let mut child = cmd.spawn()?;
+    let job = Job::new().ok().filter(|j| j.assign(&child).is_ok());
+    if !job::resume(child.id()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(std::io::Error::other(
+            "op.exe was created but could not be resumed",
+        ));
+    }
+    let out_rx = child.stdout.take().map(|out| {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let mut limited = out.take(METADATA_OUT_MAX);
+            let _ = limited.read_to_end(&mut bytes);
+            let _ = std::io::copy(limited.get_mut(), &mut std::io::sink());
+            let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        rx
+    });
+    let err_rx = child.stderr.take().map(|mut err| {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut copy: Vec<u8> = Vec::new();
+            let mut buf = [0u8; 4096];
+            let stderr = std::io::stderr();
+            loop {
+                match err.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let chunk = &buf[..n];
+                        relay(&mut stderr.lock(), chunk);
+                        copy.extend_from_slice(chunk);
+                        if copy.len() > KEEP {
+                            let cut = copy.len() - KEEP;
+                            copy.drain(..cut);
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(copy);
+        });
+        rx
+    });
+    Ok(RunningMetadata {
+        running: Running {
+            child,
+            tee: err_rx,
+            job,
+        },
+        out: out_rx,
+    })
+}
+
 /// op.exe started by the holder of a pre-approval: `NUL` as stdin, its stdout and stderr through pipes that the holder
 /// sends to the call over its pipe, in a kill-on-close Job Object (design `2026-12-06-batch-approval-design.md` §4.2).
 pub struct Captured {
@@ -417,21 +506,41 @@ pub fn short(s: &str, n: usize) -> String {
     }
 }
 
+/// Queries `op whoami [--account <acct>] --format json` without prompting and parses `(id, host)` only.
+pub fn whoami_account(op: &Path, account: Option<&str>) -> Option<Account> {
+    let acct = account.map(str::trim).filter(|a| !a.is_empty());
+    let args: Vec<&str> = match acct {
+        Some(a) => vec!["whoami", "--account", a, "--format", "json"],
+        None => vec!["whoami", "--format", "json"],
+    };
+    match quiet(op, &args, true) {
+        Ok((0, out, _)) => account::from_whoami(&out),
+        _ => None,
+    }
+}
+
 /// Closes this process's CLI sessions: `whoami` first (it does not prompt without a session), then
 /// `signout --all` only when signed in. Returns the `signout` field of the record, and the account whoami reported
 /// (its JSON output: only the account ID and the sign-in host are read, design `2026-11-17-refs-in-window-design.md`
 /// §5.2).
 pub fn close_session(op: &Path) -> (String, Option<Account>) {
-    match quiet(op, &["whoami", "--format", "json"], true) {
+    close_session_for(op, None)
+}
+
+/// Like [`close_session`], passing `--account <acct>` to `whoami` when a single explicit account selector was used so
+/// non-default accounts are remembered too, then running `signout --all`.
+pub fn close_session_for(op: &Path, account: Option<&str>) -> (String, Option<Account>) {
+    let acct = account.map(str::trim).filter(|a| !a.is_empty());
+    let args: Vec<&str> = match acct {
+        Some(a) => vec!["whoami", "--account", a, "--format", "json"],
+        None => vec!["whoami", "--format", "json"],
+    };
+    match quiet(op, &args, true) {
         Err(e) => (format!("failed: {}", short(&e.to_string(), 120)), None),
         Ok((code, _, _)) if code != 0 => ("not-signed-in".to_owned(), None),
         Ok((_, out, _)) => {
             let seen = account::from_whoami(&out);
-            let signout = match quiet(op, &["signout", "--all"], false) {
-                Ok((0, _, _)) => "ok".to_owned(),
-                Ok((code, _, err)) => format!("failed: exit {code}: {}", short(&err, 120)),
-                Err(e) => format!("failed: {}", short(&e.to_string(), 120)),
-            };
+            let signout = signout_all(op);
             (signout, seen)
         }
     }
