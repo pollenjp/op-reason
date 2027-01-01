@@ -704,6 +704,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
                     )
                 }
                 Err(stopped) => {
+                    let stopped = *stopped;
                     ctx.append(super::resolve::log_line(
                         &ctx.id,
                         ctx.session.as_deref(),

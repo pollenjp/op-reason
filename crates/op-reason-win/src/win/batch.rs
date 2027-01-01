@@ -583,6 +583,7 @@ pub(super) fn entry(lang: Lang, file: Option<OsString>) -> i32 {
             prepared.calls
         }
         Err(stopped) => {
+            let stopped = *stopped;
             book.append(super::resolve::log_line(
                 &book.batch_id,
                 book.session.as_deref(),

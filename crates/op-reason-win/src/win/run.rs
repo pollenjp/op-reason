@@ -286,6 +286,7 @@ fn run_batch(p: &Payload, lang: Lang, out: &Out) -> i32 {
                 done.code
             }
             Err(stopped) => {
+                let stopped = *stopped;
                 st.resolve = Some(stopped.status);
                 st.error = stopped.error;
                 stopped.code
@@ -409,6 +410,7 @@ fn run_pre_approve(p: &Payload, lang: Lang, out: &Out) -> i32 {
                 }
             }
             Err(stopped) => {
+                let stopped = *stopped;
                 st.resolve = Some(stopped.status);
                 st.error = stopped.error;
                 stopped.code
@@ -598,6 +600,7 @@ fn call(p: &Payload, lang: Lang, out: &Out) -> i32 {
                             )
                         }
                         Err(stopped) => {
+                            let stopped = *stopped;
                             st.resolve = Some(stopped.status);
                             o.error = stopped.error;
                             o.window = Some("skipped".to_owned());

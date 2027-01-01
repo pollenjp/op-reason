@@ -701,6 +701,7 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
             hold_plan.steps = ui::hold_step_links(&prepared.calls);
         }
         Err(stopped) => {
+            let stopped = *stopped;
             append(super::resolve::log_line(
                 &ctx.id,
                 ctx.session.as_deref(),

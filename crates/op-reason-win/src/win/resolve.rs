@@ -87,7 +87,7 @@ pub(super) fn prepare(
     lang: Lang,
     env: opexe::Env,
     close: bool,
-) -> Result<Prepared, Stopped> {
+) -> Result<Prepared, Box<Stopped>> {
     let accounts = app::read_accounts();
     if !close {
         return Ok(Prepared {
@@ -247,12 +247,12 @@ pub(super) fn prepare(
             missing: 0,
             ambiguous: 0,
         };
-        return Err(Stopped {
+        return Err(Box::new(Stopped {
             code: EXIT_INTERRUPTED,
             interrupted: true,
             error: "interrupted".to_owned(),
             status,
-        });
+        }));
     }
 
     if spawn_err.is_some() || exit_code != 0 {
@@ -279,12 +279,12 @@ pub(super) fn prepare(
             missing: 0,
             ambiguous: 0,
         };
-        return Err(Stopped {
+        return Err(Box::new(Stopped {
             code: exit_code,
             interrupted: false,
             error: spawn_err.unwrap_or_default(),
             status,
-        });
+        }));
     }
 
     if signout != "ok" {
@@ -304,12 +304,12 @@ pub(super) fn prepare(
             missing: 0,
             ambiguous: 0,
         };
-        return Err(Stopped {
+        return Err(Box::new(Stopped {
             code: 1,
             interrupted: false,
             error: err_en,
             status,
-        });
+        }));
     }
 
     let updated_accounts = app::read_accounts();
