@@ -243,11 +243,26 @@ detail="rc=${rc} err=$(cat "${work}/since-mb.err")"
 check "--since with a Japanese unit is a usage error (exit 2), not a crash" test "${rc}" == 2
 
 echo "== English"
+rec "{v: 1, id: \"res-1\", for: \"b-1\", event: \"resolve\", epoch: (\$now - 15), caller: ${human}, reason: \"ID解決\",
+  commands: [[\"item\", \"list\", \"--vault\", \"Private\", \"--include-archive\", \"--format\", \"json\"]],
+  result: \"approved\", exit: 0, seconds: 2, window: \"shown\", toast: \"shown\", others: 0, signout: \"ok\",
+  matched: 1, missing: 0, ambiguous: 0}" >>"${dir}/log.jsonl"
+rec "{v: 1, id: \"b-1\", event: \"refused\", epoch: (\$now - 14), why: \"resolve-stopped\", caller: ${human},
+  reason: \"前段失敗\", args: [\"item\", \"delete\", \"x\"]}" >>"${dir}/log.jsonl"
+run ja-res
+detail="$(cat "${work}/ja-res.out")"
+if [[ $(row ja-res ID解決) == *'許可 (項目 ID)'*'op item list --vault Private --include-archive'* &&
+$(row ja-res 前段失敗) == *'断った (打たず (項目 ID の取得が失敗))'* ]]; then
+  ok "Japanese resolve and resolve-stopped rows"
+else
+  ng "Japanese resolve and resolve-stopped rows" "${detail}"
+fi
 OPREASON_LANG=en run en
 en_out=$(<"${work}/en.out")
 if [[ $(head -n 1 "${work}/en.out") == Time* && $(row en 設定を読む) == *approved* &&
 $(row en "op item get y") == *"refused (no reason)"* && $(row en 止めた) == *"running or interrupted"* &&
 $(row en CI) == *"ok (SA)"* && $(row en ウィンドウが出ない) == *"approved (no window)"* &&
+$(row en ID解決) == *"approved (metadata)"* && $(row en 前段失敗) == *"refused (not run: metadata lookup failed)"* &&
 $(row en "Claude 作業 1") == *Claude* ]]; then
   ok "English headers, results and refusals"
 else

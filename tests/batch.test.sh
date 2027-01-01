@@ -83,6 +83,12 @@ if [[ ${FAKE_EXE:-} == old && ${mode} == batch ]]; then
   printf '{"started":false,"exit":null,"error":"unknown mode: batch","window":"skipped","toast":"skipped","others":0,"signout":"skipped","lock":"skipped","runner":"exe"}' >"${status}"
   exit 1
 fi
+if [[ -n ${FAKE_RESOLVE_ONLY:-} ]]; then
+  rc=$(jq -r '.exit // 1' <<<"${FAKE_RESOLVE_STATUS}")
+  jq -cn --arg res "${FAKE_RESOLVE_STATUS}" \
+    '{started: false, exit: null, error: "", window: "skipped", toast: "skipped", others: 0, signout: "skipped", lock: "held", runner: "exe", resolve: ($res | fromjson)}' >"${status}"
+  exit "${rc}"
+fi
 op=$(wslpath -u "$(jq -r .op <<<"${OPREASON_PAYLOAD}")")
 of=$(jq '.calls | length' <<<"${OPREASON_PAYLOAD}")
 calls='[]'
@@ -110,7 +116,8 @@ for ((i = 0; i < of; i++)); do
     break
   fi
 done
-jq -cn --argjson c "${calls}" --argjson rc "${code}" '{started: true, exit: $rc, error: "", window: "shown", toast: "shown", others: 0, signout: "ok", lock: "held", runner: "exe", calls: $c}' >"${status}"
+jq -cn --argjson c "${calls}" --argjson rc "${code}" --arg res "${FAKE_RESOLVE_STATUS-}" \
+  '{started: true, exit: $rc, error: "", window: "shown", toast: "shown", others: 0, signout: "ok", lock: "held", runner: "exe", calls: $c} + (if $res == "" then {} else {resolve: ($res | fromjson)} end)' >"${status}"
 exit "${code}"
 EOF
 touch "${FAKE_WIN}/launcher.ps1"
@@ -234,6 +241,9 @@ check "payload facts: the batch's reason and the first command" test \
   "clean up the duplicate API tokens|op read op://Private/api/token"
 check "payload facts: the references of every call" test "$(payload_field '.facts.refs.list | join(" ")')" = \
   "op://Private/api/token"
+check "payload calls: per-step refs and targets" test \
+  "$(payload_field '[.calls[0].refs.list[0], .calls[1].target.item, .calls[1].target.vault, .calls[2].target.item] | join("|")')" = \
+  "op://Private/api/token|deploy token|Private|kv2xr7c3fy6bqpuxl5ttm4wa3e"
 expected_out=$(
   cat <<'EOF'
 ==> [1/3] op read op://Private/api/token <==
@@ -328,5 +338,20 @@ check "exit 143" test "${rc}" = 143
 detail=$(cat "${log}" 2>/dev/null)
 check "records: the first approved, the second interrupted, the third refused interrupted" test \
   "$(jq -r '.why // .result // .event' "${log}" | tr '\n' ' ')" = "start approved start interrupted interrupted "
+
+echo "# pre-stage resolution in a batch"
+reset
+FAKE_RESOLVE_STATUS='{"start":10,"end":11,"commands":[["item","list","--vault","Private","--include-archive","--format","json"]],"result":"approved","exit":0,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":3,"missing":0,"ambiguous":0}' \
+  run_op bresok --batch "${three}"
+check "batch with pre-stage: event=resolve written before call records" test \
+  "$(jq -r '.event' "${log}" | head -n 1)" = "resolve" -a \
+  "$(jq -r 'select(.event == "start" and .batch.n == 2) | .target.item' "${log}")" = "deploy token"
+reset
+FAKE_RESOLVE_ONLY=1 \
+  FAKE_RESOLVE_STATUS='{"start":10,"end":11,"commands":[["item","list","--vault","Private","--include-archive","--format","json"]],"result":"denied","exit":1,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":0,"missing":0,"ambiguous":0}' \
+  run_op bresdeny --batch "${three}"
+check "batch with denied pre-stage: resolve denied + refused resolve-stopped for all 3 calls" test \
+  "${rc}" = 1 -a "$(op_runs)" = 0 -a \
+  "$(jq -r '.why // .result // .event' "${log}" | tr '\n' ' ')" = "denied resolve-stopped resolve-stopped resolve-stopped "
 
 finish

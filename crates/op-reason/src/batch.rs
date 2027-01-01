@@ -17,7 +17,7 @@ use op_reason_core::contract::{
 use op_reason_core::lang::Lang;
 use op_reason_core::log::{self, BatchMark, Watch};
 use op_reason_core::refs::{self, Collected};
-use op_reason_core::{base64, messages, place, result, stdin, time};
+use op_reason_core::{base64, messages, place, result, stdin, targets, time};
 
 use crate::launch;
 use crate::lock::{self, Holder, Outcome};
@@ -34,6 +34,7 @@ struct One {
     masked: Vec<String>,
     display: String,
     refs: Collected,
+    target: Option<targets::Collected>,
 }
 
 /// Everything the records of the batch share.
@@ -177,6 +178,7 @@ pub fn run(lang: Lang, file: Option<OsString>) -> i32 {
                 display: args::display(&masked),
                 masked,
                 refs: Collected::default(),
+                target: None,
             }
         })
         .collect();
@@ -395,9 +397,10 @@ fn run_batch(shared: Arc<Mutex<Ctx>>, from_stdin: bool) -> i32 {
     });
     progress.lock().unwrap().watch_start = watch_start.clone();
 
-    // The references every call reads (files relative to the current directory)
+    // The references and target items every call touches (files relative to the current directory)
     for one in ctx.ones.iter_mut() {
         one.refs = refs::collect(&one.args, &refs::read_file, None);
+        one.target = targets::collect(&one.args, false);
     }
     let merged = batch::merge_refs(&ctx.ones.iter().map(|o| o.refs.clone()).collect::<Vec<_>>());
     let start = time::now();
@@ -471,8 +474,8 @@ fn run_batch(shared: Arc<Mutex<Ctx>>, from_stdin: bool) -> i32 {
                 reason: args::clip(&o.reason, 200, "…"),
                 own: o.own,
                 command: args::clip(&o.display, 300, "…"),
-                target: None,
-                refs: None,
+                target: o.target.as_ref().map(targets::Collected::facts),
+                refs: o.refs.facts(),
             })
             .collect(),
         who: None,
@@ -571,12 +574,29 @@ fn write_records(
     watch_start: Option<&str>,
     watch_end: Option<&str>,
 ) -> Option<Ran> {
+    if let Some(rs) = status.and_then(|s| s.resolve.as_ref()) {
+        wrapper::write_resolve(&ctx.call, rs);
+    }
     let calls: Vec<CallStatus> = status
         .and_then(|s| s.calls.clone())
         .unwrap_or_default()
         .into_iter()
         .take_while(|c| c.started)
         .collect();
+    if calls.is_empty()
+        && status
+            .and_then(|s| s.resolve.as_ref())
+            .is_some_and(|r| r.exit != 0)
+    {
+        let why = match stop {
+            Stop::Signal(_) => "interrupted",
+            Stop::Done(_) => "resolve-stopped",
+        };
+        for i in 0..ctx.ones.len() {
+            ctx.refused(i, why);
+        }
+        return None;
+    }
     let with_end = calls.len().max(1);
     let of = ctx.ones.len();
     for (i, one) in ctx.ones.iter().enumerate() {
@@ -595,6 +615,7 @@ fn write_records(
         let s_time = time::at(s_epoch);
         let mark = ctx.mark(i);
         let log_refs = one.refs.log();
+        let log_target = one.target.as_ref().map(targets::Collected::log);
         log::append(
             &ctx.call.state_dir,
             &log::line(&log::Start {
@@ -611,7 +632,7 @@ fn write_records(
                 reason: &args::clip(&one.reason, 500, "…"),
                 args: &one.masked,
                 refs: log_refs.as_ref(),
-                target: None,
+                target: log_target.as_ref(),
                 batch: Some(&mark),
             }),
         );

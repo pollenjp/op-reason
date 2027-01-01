@@ -19,7 +19,7 @@ use op_reason_core::lang::{self, Lang};
 use op_reason_core::log::{self, Caller, Fallback};
 use op_reason_core::messages::FallbackWhy;
 use op_reason_core::{
-    base64, invisible, logview, messages, place, refs, result, settings, stdin, time,
+    base64, invisible, logview, messages, place, refs, result, settings, stdin, targets, time,
 };
 
 use crate::launch::{self, print_stderr, print_stdout};
@@ -183,6 +183,37 @@ impl Call {
     pub(crate) fn caller_short(&self) -> String {
         messages::caller_short(self.lang, self.is_claude, &self.herdr_label)
     }
+}
+
+/// Appends the `resolve` record when the Windows runner ran a pre-stage metadata lookup (`status.resolve`).
+pub(crate) fn write_resolve(call: &Call, rs: &contract::ResolveStatus) {
+    let at = time::at(rs.start);
+    let res_id = format!("{}-resolve", call.id);
+    log::append(
+        &call.state_dir,
+        &log::line(&log::Resolve {
+            v: 1,
+            id: &res_id,
+            for_id: &call.id,
+            event: "resolve",
+            time: &at.iso,
+            epoch: rs.start,
+            session: call.session.as_deref(),
+            caller: &call.caller,
+            reason: &args::clip(&call.reason, 500, "…"),
+            commands: &rs.commands,
+            result: &rs.result,
+            exit: rs.exit,
+            seconds: (rs.end - rs.start).max(0),
+            window: &rs.window,
+            toast: &rs.toast,
+            others: rs.others,
+            signout: &rs.signout,
+            matched: rs.matched,
+            missing: rs.missing,
+            ambiguous: rs.ambiguous,
+        }),
+    );
 }
 
 /// What the signal handler needs to log an interrupted call and clean up.
@@ -620,7 +651,13 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
             .map(String::from_utf8_lossy);
         refs::collect(&op_text, &refs::read_file, stdin.as_deref())
     });
+    let piped_item_template =
+        stdin_plan == stdin::Plan::Drain && drained.as_ref().is_some_and(|b| !b.is_empty());
+    let target = (mode == Mode::Desktop)
+        .then(|| targets::collect(&op_text, piped_item_template))
+        .flatten();
     let log_refs = collected.as_ref().and_then(refs::Collected::log);
+    let log_target = target.as_ref().map(targets::Collected::log);
     let home = env_nonempty("HOME");
     let facts = (mode == Mode::Desktop).then(|| Facts {
         time: start.ymd_hms.clone(),
@@ -640,7 +677,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         command: args::clip(&call.display, 300, "…"),
         notes,
         refs: collected.as_ref().and_then(refs::Collected::facts),
-        target: None,
+        target: target.as_ref().map(targets::Collected::facts),
     });
     // The runner needs both Windows paths: with an empty status path it could not leave the trace that keeps the
     // fallback from running op.exe a second time
@@ -712,7 +749,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
             reason: &args::clip(&call.reason, 500, "…"),
             args: &call.masked,
             refs: log_refs.as_ref(),
-            target: None,
+            target: log_target.as_ref(),
             batch: None,
         }),
     );
@@ -860,6 +897,9 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
 
     let watch_end = held.then(|| watch_shared(&call, &op_exe, &plan, &lookup, &run_dir, "end"));
     let mut p = progress.lock().unwrap();
+    if let Some(rs) = status.as_ref().and_then(|s| s.resolve.as_ref()) {
+        write_resolve(&call, rs);
+    }
     call.write_end(
         start.epoch,
         result,

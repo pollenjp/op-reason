@@ -20,7 +20,7 @@ use op_reason_core::hold::{self, Problem};
 use op_reason_core::lang::Lang;
 use op_reason_core::log::{self, BatchMark};
 use op_reason_core::refs;
-use op_reason_core::{base64, batch, messages, place, result, stdin, time};
+use op_reason_core::{base64, batch, messages, place, result, stdin, targets, time};
 
 use crate::launch::{self, print_stderr};
 use crate::lock::{self, Holder, Outcome};
@@ -341,6 +341,10 @@ fn declare(lang: Lang, file: OsString) -> i32 {
         .iter()
         .map(|o| refs::collect(&o.args, &refs::read_file, None))
         .collect();
+    let each_targets: Vec<Option<targets::Collected>> = ones
+        .iter()
+        .map(|o| targets::collect(&o.args, false))
+        .collect();
     let merged = batch::merge_refs(&each);
     let start = time::now();
     let until = start.epoch + hold::seconds(plan.minutes, &|k| std::env::var(k).ok());
@@ -404,7 +408,8 @@ fn declare(lang: Lang, file: OsString) -> i32 {
         facts: Some(facts),
         calls: ones
             .iter()
-            .map(|o| BatchCall {
+            .enumerate()
+            .map(|(i, o)| BatchCall {
                 args64: o
                     .args
                     .iter()
@@ -413,8 +418,8 @@ fn declare(lang: Lang, file: OsString) -> i32 {
                 reason: args::clip(&o.reason, 200, "…"),
                 own: o.own,
                 command: args::clip(&o.display, 300, "…"),
-                target: None,
-                refs: None,
+                target: each_targets[i].as_ref().map(targets::Collected::facts),
+                refs: each[i].facts(),
             })
             .collect(),
         who: Some(who(call.session.as_deref())),
@@ -443,6 +448,7 @@ fn declare(lang: Lang, file: OsString) -> i32 {
         p.runner = Some("exe");
     }
     let refs_log = each[0].log();
+    let target_log = each_targets[0].as_ref().map(targets::Collected::log);
     log::append(
         &state_dir,
         &log::line(&log::Start {
@@ -459,7 +465,7 @@ fn declare(lang: Lang, file: OsString) -> i32 {
             reason: &args::clip(&call.reason, 500, "…"),
             args: &call.masked,
             refs: refs_log.as_ref(),
-            target: None,
+            target: target_log.as_ref(),
             batch: None,
         }),
     );
@@ -499,6 +505,9 @@ fn declare(lang: Lang, file: OsString) -> i32 {
     let result = result::classify(status.as_ref(), rc, Mode::Desktop, b"");
     let watch_end = wrapper::watch_shared(&call, &op_exe, &plan_runner, &lookup, &run_dir, "end");
     let mut p = progress.lock().unwrap();
+    if let Some(rs) = status.as_ref().and_then(|s| s.resolve.as_ref()) {
+        wrapper::write_resolve(&call, rs);
+    }
     write_end(
         &call,
         start.epoch,
