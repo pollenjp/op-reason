@@ -712,6 +712,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
             reason: &args::clip(&call.reason, 500, "…"),
             args: &call.masked,
             refs: log_refs.as_ref(),
+            target: None,
             batch: None,
         }),
     );

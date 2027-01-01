@@ -436,6 +436,43 @@ pub struct Status {
     /// A call that ran in a holder (a pass), or the first call of a pre-approval: what the holder said.
     #[serde(default)]
     pub hold: Option<StatusHold>,
+    /// Pre-stage metadata resolution (`op item list` / `op account get`), when `op-reason.exe` ran one before the main
+    /// call (design `2027-01-01-item-links-design.md` §6.2).
+    #[serde(default)]
+    pub resolve: Option<ResolveStatus>,
+}
+
+/// What the pre-stage metadata resolution did (`status.resolve`, design `2027-01-01-item-links-design.md` §6.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveStatus {
+    /// When the pre-stage started and ended (UNIX seconds).
+    #[serde(default)]
+    pub start: i64,
+    #[serde(default)]
+    pub end: i64,
+    /// Each pre-stage command's masked arguments (without `op`).
+    #[serde(default)]
+    pub commands: Vec<Vec<String>>,
+    /// `approved`, `denied`, `timeout`, `failed` or `interrupted`.
+    #[serde(default)]
+    pub result: String,
+    /// Exit code of the pre-stage (`0` when every pre-stage command and `signout --all` succeeded).
+    #[serde(default)]
+    pub exit: i32,
+    #[serde(default)]
+    pub window: String,
+    #[serde(default)]
+    pub toast: String,
+    #[serde(default)]
+    pub others: i64,
+    #[serde(default)]
+    pub signout: String,
+    #[serde(default)]
+    pub matched: usize,
+    #[serde(default)]
+    pub missing: usize,
+    #[serde(default)]
+    pub ambiguous: usize,
 }
 
 /// The status's `hold` (design `2026-12-06-batch-approval-design.md` §4).
@@ -789,5 +826,24 @@ mod tests {
             serde_json::from_str(r#"{"total":1,"list":["op://a/b/c"],"later":true}"#).unwrap();
         assert_eq!(refs.from, Vec::new());
         assert_eq!(refs.account, None);
+    }
+
+    #[test]
+    fn status_resolve_parses_when_present_and_defaults_to_none() {
+        let st = Status::parse(
+            r#"{"started":false,"exit":1,"resolve":{"start":10,"end":12,"commands":[["item","list","--vault","Private","--include-archive","--format","json"]],"result":"denied","exit":1,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":0,"missing":0,"ambiguous":0}}"#,
+        )
+        .unwrap();
+        let r = st.resolve.unwrap();
+        assert_eq!((r.start, r.end, r.exit), (10, 12, 1));
+        assert_eq!(r.result, "denied");
+        assert_eq!(r.signout, "ok");
+        assert_eq!(r.commands.len(), 1);
+        assert_eq!(
+            Status::parse(r#"{"started":true,"exit":0}"#)
+                .unwrap()
+                .resolve,
+            None
+        );
     }
 }

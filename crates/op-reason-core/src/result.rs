@@ -43,6 +43,16 @@ pub fn classify(status: Option<&Status>, op_exit: i32, mode: Mode, stderr: &[u8]
         if status.error.as_deref() == Some("lock-timeout") {
             return "lock-timeout";
         }
+        if let Some(r) = &status.resolve
+            && r.exit != 0
+        {
+            return match r.result.as_str() {
+                "denied" => "denied",
+                "timeout" => "timeout",
+                "interrupted" => "interrupted",
+                _ => "failed",
+            };
+        }
         return "launcher-failed";
     }
     if op_exit == 0 {
@@ -145,5 +155,40 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(classify(Some(&scanned), 1, Mode::Desktop, b""), "denied");
+
+        for (res, want) in [
+            ("denied", "denied"),
+            ("timeout", "timeout"),
+            ("interrupted", "interrupted"),
+            ("failed", "failed"),
+        ] {
+            let pre_failed = Status {
+                started: false,
+                resolve: Some(crate::contract::ResolveStatus {
+                    exit: 1,
+                    result: res.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert_eq!(
+                classify(Some(&pre_failed), 1, Mode::Desktop, b""),
+                want,
+                "{res}"
+            );
+        }
+        let pre_ok_main_unstarted = Status {
+            started: false,
+            resolve: Some(crate::contract::ResolveStatus {
+                exit: 0,
+                result: "approved".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            classify(Some(&pre_ok_main_unstarted), 1, Mode::Desktop, b""),
+            "launcher-failed"
+        );
     }
 }

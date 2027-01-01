@@ -314,6 +314,7 @@ pub(super) fn plan_for(
         log_dir,
         caller,
         session,
+        steps: Vec::new(),
     }
 }
 
@@ -630,6 +631,7 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
         reason: &args::clip(&ctx.reason, 500, "…"),
         args: &ctx.masked,
         refs: first_refs.as_ref(),
+        target: None,
         batch: None,
     }));
     let facts = Facts {

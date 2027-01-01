@@ -377,6 +377,27 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
     }))
 }
 
+/// One rendered target/reference line under a step of a pre-approval, passed from the declaring process to the holder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldStepLink {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// The rendered target/reference lines of one step of a pre-approval in English and Japanese (`HoldPlan.steps`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldStepLinks {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub en: Vec<HoldStepLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub en_more: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ja: Vec<HoldStepLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ja_more: Option<String>,
+}
+
 /// The holder's plan in `OPREASON_HOLD`: what the declaring call hands the holder it starts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HoldPlan {
@@ -406,6 +427,9 @@ pub struct HoldPlan {
     pub caller: Option<crate::log::Caller>,
     #[serde(default)]
     pub session: Option<String>,
+    /// Pre-computed per-step target/reference links from the declaring process (after any pre-stage resolution).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<HoldStepLinks>,
 }
 
 /// `hold.json`: the holder while it lives.
@@ -680,5 +704,30 @@ mod tests {
         assert_eq!(seconds(5, &long), 300);
         let junk = |_: &str| Some("x".to_string());
         assert_eq!(seconds(2, &junk), 120);
+    }
+
+    #[test]
+    fn hold_plan_steps_default_empty_and_round_trip() {
+        let old: HoldPlan = serde_json::from_str(
+            r#"{"id":"h","pipe":"p","declarer":1,"who":"w","cwd":"/w","until":10,"lang":"en","op":"op.exe","calls":[],"facts":{"time":"","caller":{"type":"human","pid":null,"session":null,"detail":null},"herdr":null,"place":{"repo":null,"branch":null,"cwd":"/w"},"reason":"r","command":"op x","notes":[]},"log_dir":""}"#,
+        )
+        .unwrap();
+        assert!(old.steps.is_empty());
+        let mut plan = old;
+        plan.steps.push(HoldStepLinks {
+            en: vec![HoldStepLink {
+                text: "deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)".into(),
+                url: Some("onepassword://view-item?a=ABCDEFGHIJKLMNOPQRSTUVWXYZ&v=abcdefghijklmnopqrstuvwxyz&i=kv2xr7c3fy6bqpuxl5ttm4wa3e".into()),
+            }],
+            en_more: None,
+            ja: vec![HoldStepLink {
+                text: "deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)".into(),
+                url: Some("onepassword://view-item?a=ABCDEFGHIJKLMNOPQRSTUVWXYZ&v=abcdefghijklmnopqrstuvwxyz&i=kv2xr7c3fy6bqpuxl5ttm4wa3e".into()),
+            }],
+            ja_more: None,
+        });
+        let json = serde_json::to_string(&plan).unwrap();
+        let back: HoldPlan = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, plan);
     }
 }

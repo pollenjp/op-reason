@@ -243,6 +243,7 @@ fn why_label(lang: Lang, why: &str) -> String {
         (Lang::En, "too-long") => "arguments too long",
         (Lang::En, "interrupted") => "interrupted before the start",
         (Lang::En, "batch-stopped") => "not run: an earlier call failed",
+        (Lang::En, "resolve-stopped") => "not run: metadata lookup failed",
         (Lang::En, "bad-batch") => "bad batch",
         (Lang::En, "bad-pre-approval") => "bad pre-approval",
         (Lang::Ja, "no-reason") => "理由なし",
@@ -255,6 +256,7 @@ fn why_label(lang: Lang, why: &str) -> String {
         (Lang::Ja, "too-long") => "引数が長すぎる",
         (Lang::Ja, "interrupted") => "始める前に止められた",
         (Lang::Ja, "batch-stopped") => "打たず (前の呼び出しが失敗)",
+        (Lang::Ja, "resolve-stopped") => "打たず (項目 ID の取得が失敗)",
         (Lang::Ja, "bad-batch") => "まとめた呼び出しの形が違う",
         (Lang::Ja, "bad-pre-approval") => "前もって許す呼び出しの形が違う",
         _ => return why.to_string(),
@@ -634,6 +636,46 @@ fn row(lang: Lang, rec: &Value, today: &str, decisions: &HashMap<String, Value>)
             reason,
             command(lang, rec),
         ],
+        "resolve" => {
+            let suffix = match lang {
+                Lang::En => " (metadata)",
+                Lang::Ja => " (項目 ID)",
+            };
+            let mut result = result_label(lang, &text(&rec["result"]));
+            result.push_str(suffix);
+            if text(&rec["window"]).starts_with("failed") {
+                result.push_str(l.no_window);
+            }
+            let cmds = rec["commands"].as_array();
+            let first = cmds
+                .and_then(|c| c.first())
+                .and_then(Value::as_array)
+                .map(|a| {
+                    let mut s = "op".to_string();
+                    for w in a {
+                        s.push(' ');
+                        s.push_str(&text(w));
+                    }
+                    s
+                })
+                .unwrap_or_else(|| "op".to_string());
+            let more = cmds.map_or(0, |c| c.len().saturating_sub(1));
+            let cmd = if more == 0 {
+                clip(&first, 60, "…")
+            } else {
+                let tail = format!(" (+{more})");
+                let room = 60usize.saturating_sub(tail.chars().count());
+                format!("{}{tail}", clip(&first, room, "…"))
+            };
+            [
+                when,
+                result,
+                cell(&text(&rec["seconds"])),
+                who(lang, rec),
+                reason,
+                cmd,
+            ]
+        }
         _ => [
             when,
             if rec["cleared"] == true {
@@ -765,6 +807,7 @@ pub fn run(
                 Some(
                     "start"
                         | "refused"
+                        | "resolve"
                         | "shared-approval"
                         | "ssh-sign"
                         | "ssh-relay"
@@ -1258,5 +1301,42 @@ mod tests {
         assert_eq!(display_width("時刻"), 4);
         assert_eq!(display_width("「x」"), 5);
         assert_eq!(display_width("·…"), 2);
+    }
+
+    #[test]
+    fn resolve_and_resolve_stopped_records_appear_in_logview() {
+        let dir = std::env::temp_dir().join(format!(
+            "op-reason-logview-resolve-{}",
+            crate::log::random_u64()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let resolve = r#"{"v":1,"id":"b-resolve","for":"b","event":"resolve","time":"t","epoch":1000,"session":null,"caller":{"type":"claude","claude_pid":3,"herdr":null,"cwd":"/w","repo":null,"branch":null},"reason":"clean up tokens","commands":[["item","list","--vault","Private","--include-archive","--format","json"],["account","get","--format","json"]],"result":"approved","exit":0,"seconds":2,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":1,"missing":0,"ambiguous":0}"#;
+        let stopped = r#"{"v":1,"id":"b-1","event":"refused","time":"t","epoch":1002,"session":null,"why":"resolve-stopped","caller":{"type":"claude","claude_pid":3,"herdr":null,"cwd":"/w","repo":null,"branch":null},"reason":"clean up tokens","args":["item","delete","deploy token"],"batch":{"id":"b","n":1,"of":2,"reason":"clean up tokens"}}"#;
+        std::fs::write(dir.join("log.jsonl"), format!("{resolve}\n{stopped}\n")).unwrap();
+        let en = view(&dir, Lang::En, &["--all"]);
+        assert_eq!(en.len(), 3, "{en:#?}");
+        assert!(
+            en[1].contains("approved (metadata)")
+                && en[1].contains("op item list --vault Private --include-archive")
+                && en[1].contains("(+1)"),
+            "{}",
+            en[1]
+        );
+        assert!(
+            en[2].contains("refused (not run: metadata lookup failed) (batch 1/2)"),
+            "{}",
+            en[2]
+        );
+        let ja = view(&dir, Lang::Ja, &["--all"]);
+        assert!(ja[1].contains("許可 (項目 ID)"), "{}", ja[1]);
+        assert!(
+            ja[2].contains("断った (打たず (項目 ID の取得が失敗)) (まとめて 1/2)"),
+            "{}",
+            ja[2]
+        );
+        let json = view(&dir, Lang::En, &["--all", "--json"]);
+        assert_eq!(json.len(), 2);
+        assert!(json[0].contains(r#""event":"resolve""#));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

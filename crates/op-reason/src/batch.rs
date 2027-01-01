@@ -611,6 +611,7 @@ fn write_records(
                 reason: &args::clip(&one.reason, 500, "…"),
                 args: &one.masked,
                 refs: log_refs.as_ref(),
+                target: None,
                 batch: Some(&mark),
             }),
         );

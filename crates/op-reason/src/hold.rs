@@ -459,6 +459,7 @@ fn declare(lang: Lang, file: OsString) -> i32 {
             reason: &args::clip(&call.reason, 500, "…"),
             args: &call.masked,
             refs: refs_log.as_ref(),
+            target: None,
             batch: None,
         }),
     );

@@ -531,6 +531,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         reason: &args::clip(&ctx.reason, 500, "…"),
         args: &ctx.masked,
         refs: log_refs.as_ref(),
+        target: None,
         batch: None,
     }));
 

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::contract::{Herdr, Refs};
+use crate::contract::{Herdr, ItemTarget, Refs};
 use crate::time::Now;
 
 /// The log is renamed to `log.1.jsonl` when it reaches this size.
@@ -77,6 +77,10 @@ pub struct Start<'a> {
     /// The `op://` references the call reads, when there are any (design `2026-11-17-refs-in-window-design.md` §3.3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refs: Option<&'a Refs>,
+    /// The target item of an `op item` / `op document` call, when there is one (design
+    /// `2027-01-01-item-links-design.md` §6.3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<&'a ItemTarget>,
     /// A call of a batch: its place in the batch (design `2026-12-06-batch-approval-design.md` §3.5).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch: Option<&'a BatchMark>,
@@ -190,6 +194,33 @@ pub struct PreApproval<'a> {
     /// `end`: the sign-out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signout: Option<&'a str>,
+}
+
+/// A `resolve` record (design `2027-01-01-item-links-design.md` §6.3): the read-only pre-stage metadata lookup run
+/// ahead of a call, batch, or pre-approval.
+#[derive(Debug, Clone, Serialize)]
+pub struct Resolve<'a> {
+    pub v: u32,
+    pub id: &'a str,
+    #[serde(rename = "for")]
+    pub for_id: &'a str,
+    pub event: &'static str,
+    pub time: &'a str,
+    pub epoch: i64,
+    pub session: Option<&'a str>,
+    pub caller: &'a Caller,
+    pub reason: &'a str,
+    pub commands: &'a [Vec<String>],
+    pub result: &'a str,
+    pub exit: i32,
+    pub seconds: i64,
+    pub window: &'a str,
+    pub toast: &'a str,
+    pub others: i64,
+    pub signout: &'a str,
+    pub matched: usize,
+    pub missing: usize,
+    pub ambiguous: usize,
 }
 
 /// A `shared-approval` record.
@@ -359,6 +390,7 @@ mod tests {
             reason: "r",
             args: &args,
             refs: None,
+            target: None,
             batch: None,
         });
         assert_eq!(
@@ -388,6 +420,7 @@ mod tests {
             reason: "r",
             args: &args,
             refs: Some(&refs),
+            target: None,
             batch: None,
         });
         assert!(
@@ -491,6 +524,7 @@ mod tests {
             reason: "r",
             args: &args,
             refs: None,
+            target: None,
             batch: Some(&mark),
         });
         assert!(
@@ -625,5 +659,83 @@ mod tests {
     fn ids_have_three_parts() {
         let id = new_id(&crate::time::at(0));
         assert_eq!(id.split('-').count(), 3);
+    }
+
+    #[test]
+    fn start_target_and_resolve_records_serialize_cleanly() {
+        let c = caller();
+        let args = vec![
+            "item".to_string(),
+            "delete".to_string(),
+            "deploy token".to_string(),
+        ];
+        let target = crate::contract::ItemTarget {
+            kind: "item".into(),
+            item: "deploy token".into(),
+            vault: Some("Private".into()),
+            account: None,
+        };
+        let s = line(&Start {
+            v: 1,
+            id: "i",
+            event: "start",
+            time: "t",
+            epoch: 5,
+            session: None,
+            mode: "desktop",
+            kind: "desktop",
+            lock: "held",
+            caller: &c,
+            reason: "r",
+            args: &args,
+            refs: None,
+            target: Some(&target),
+            batch: None,
+        });
+        assert!(
+            s.ends_with(
+                r#""args":["item","delete","deploy token"],"target":{"kind":"item","item":"deploy token","vault":"Private"}}"#
+            ),
+            "{s}"
+        );
+        let cmds = vec![vec![
+            "item".to_string(),
+            "list".to_string(),
+            "--vault".to_string(),
+            "Private".to_string(),
+            "--include-archive".to_string(),
+            "--format".to_string(),
+            "json".to_string(),
+        ]];
+        let res = line(&Resolve {
+            v: 1,
+            id: "i-resolve",
+            for_id: "i",
+            event: "resolve",
+            time: "t",
+            epoch: 4,
+            session: None,
+            caller: &c,
+            reason: "r",
+            commands: &cmds,
+            result: "approved",
+            exit: 0,
+            seconds: 1,
+            window: "shown",
+            toast: "shown",
+            others: 0,
+            signout: "ok",
+            matched: 1,
+            missing: 0,
+            ambiguous: 0,
+        });
+        assert!(
+            res.contains(r#""event":"resolve""#) && res.contains(r#""for":"i""#),
+            "{res}"
+        );
+        assert!(
+            res.ends_with(r#""signout":"ok","matched":1,"missing":0,"ambiguous":0}"#),
+            "{res}"
+        );
     }
 }

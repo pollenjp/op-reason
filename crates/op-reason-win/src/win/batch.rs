@@ -256,6 +256,7 @@ impl Book {
             reason: &args::clip(&one.reason, 500, "…"),
             args: &one.masked,
             refs: refs.as_ref(),
+            target: None,
             batch: Some(&self.mark(i)),
         }));
     }
