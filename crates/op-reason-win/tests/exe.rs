@@ -3791,3 +3791,85 @@ fn batch_and_pre_approve_coalesce_pre_stage_attach_per_step_links_and_try_pass_s
     );
     sb_h.end_holder();
 }
+
+#[test]
+fn run_piped_item_edit_skips_target_fallback_and_explicit_account_preserves_default_account() {
+    let _g = serial();
+    // 1. `--run` with piped JSON on `op item edit <item>` (`stdin: "inherit"`, `facts.target` omitted by WSL)
+    //    must NOT re-extract `<item>` or run a pre-stage lookup.
+    let sb_p = Sandbox::new("run-piped-item-edit");
+    let mut p = sb_p.payload(
+        "desktop",
+        &["item", "edit", "deploy token", "--vault", "Private"],
+    );
+    p["stdin"] = "inherit".into();
+    let out_p = sb_p.run_payload(&p.to_string(), &[SIGNED_IN], br#"{"title":"Updated"}"#);
+    assert_eq!(out_p.status.code(), Some(0));
+    assert_eq!(
+        sb_p.calls(),
+        3,
+        "piped item edit runs zero pre-stage queries (main + whoami + signout)"
+    );
+    let st_p = sb_p.status();
+    assert!(st_p.get("resolve").is_none(), "{st_p}");
+    assert!(st_p["ui"].get("target").is_none(), "{st_p}");
+
+    // 2. Explicit `--account user@work.example.com` links via learned group `Account` and keeps existing default
+    //    account at `account.json`'s `accounts[0]`.
+    let sb_a = Sandbox::new("resolve-email-account");
+    fs::create_dir_all(sb_a.account_file().parent().unwrap()).unwrap();
+    fs::write(sb_a.account_file(), ACCOUNT_JSON).unwrap();
+    let default_id = serde_json::from_str::<serde_json::Value>(ACCOUNT_JSON).unwrap()["accounts"]
+        [0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let work_account = "ZYXWVUTSRQPONMLKJIHGFEDCBA";
+    let work_whoami =
+        format!(r#"{{"url":"https://team.1password.eu/","account_uuid":"{work_account}"}}"#);
+    let items_json = format!(
+        r#"[{{"id":"{TARGET_IID}","title":"deploy token","vault":{{"id":"{TARGET_VID}","name":"Private"}}}}]"#
+    );
+    let mut p_a = sb_a.payload(
+        "desktop",
+        &[
+            "item",
+            "get",
+            "deploy token",
+            "--vault",
+            "Private",
+            "--account",
+            "user@work.example.com",
+        ],
+    );
+    p_a["facts"]["target"] = serde_json::json!({
+        "kind": "item",
+        "item": "deploy token",
+        "vault": "Private",
+        "account": "user@work.example.com"
+    });
+    let out_a = sb_a.run_payload(
+        &p_a.to_string(),
+        &[
+            ("FAKE_WHOAMI_RC", "0"),
+            ("FAKE_WHOAMI_OUT", work_whoami.as_str()),
+            ("FAKE_ITEM_LIST_OUT", items_json.as_str()),
+        ],
+        b"",
+    );
+    assert_eq!(out_a.status.code(), Some(0));
+    let st_a = sb_a.status();
+    assert_eq!(st_a["ui"]["target"]["items"][0]["linked"], true, "{st_a}");
+    let accounts_raw = fs::read_to_string(sb_a.account_file()).unwrap();
+    let accounts_val: serde_json::Value = serde_json::from_str(&accounts_raw).unwrap();
+    assert_eq!(
+        accounts_val["accounts"][0]["id"].as_str(),
+        Some(default_id.as_str()),
+        "default account stays at index 0: {accounts_val}"
+    );
+    assert_eq!(
+        accounts_val["accounts"][1]["id"].as_str(),
+        Some(work_account),
+        "explicit --account is appended after default: {accounts_val}"
+    );
+}

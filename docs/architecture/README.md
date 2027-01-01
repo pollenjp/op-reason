@@ -96,13 +96,13 @@ what the PowerShell entry and the launcher do, in one process:
 4. **Lock** `Local\op-reason` before the `start` record, waiting up to `OPREASON_LOCK_WAIT` seconds (a time-out is a
    `refused` record with `lock-timeout`, exit 75); write `holder.json`. A mutex that cannot be used at all is recorded
    as `lock: failed`, and the call goes on.
-5. **Pre-stage metadata lookup** (`win/resolve.rs`, when needed): if the call targets a specific item or document or
-   reads non-variable `op://` references and any `(account_id, vault_id, item_id)` tuple is incomplete, runs the
-   isolated read-only metadata lookup described under [Target items, references, and two-stage metadata
+5. **Start** record; then, on a desktop call whose target item or non-variable `op://` references lack any of
+   `(account_id, vault_id, item_id)`, the **pre-stage metadata lookup** (`win/resolve.rs`): runs the isolated read-only
+   metadata lookup described under [Target items, references, and two-stage metadata
    lookup](#target-items-references-and-two-stage-metadata-lookup), writes a `resolve` record, and executes
-   `op.exe signout --all` before opening the main call's window (stopping with a `refused` record of why
-   `resolve-stopped` when the lookup or sign-out fails).
-6. **Start** record; the window (Direct2D and DirectWrite, the launcher's texts drawn as a view: the reason first, chips,
+   `op.exe signout --all` before opening the main call's window (stopping with the call's `end` record and skipping the
+   main window and `op.exe` when the lookup or sign-out fails).
+6. **Main window and `op.exe`** (Direct2D and DirectWrite, the launcher's texts drawn as a view: the reason first, chips,
    the command's box, the target item and references, the band; dark or light as Windows' app mode; at the top right of the work area of
    the screen of the foreground window, with that screen's DPI) and the toast (on a worker thread; tagged, and removed
    from the screen and the notification center when the window closes, unless no window could be shown);
@@ -614,7 +614,7 @@ none of them. The reason and the command are stored as the window shows them, th
 
 | `event` | Fields |
 | --- | --- |
-| `start` | `v`, `id`, `time`, `epoch`, `session`, `mode`, `kind` (`desktop`, `help`, `service-account`, `connect`), `lock` (`held`, `skipped`; `failed` from `op-reason.exe` when the mutex cannot be used), `caller` (`type`, `claude_pid`, `herdr`, `cwd`, `repo`, `branch`), `reason` (≤ 500), `args` (masked), `target` when the call targets a specific item or document (`kind`, `item`, `vault`, `account`), `refs` when the call reads `op://` references (`total`, `from`, `list`: all of them, up to 1000, ≤ 300 characters each), `batch` for a call of a batch (`id` of the batch, `n`, `of`, `reason` of the batch) |
+| `start` | `v`, `id`, `time`, `epoch`, `session`, `mode`, `kind` (`desktop`, `help`, `service-account`, `connect`), `lock` (`held`, `skipped`; `failed` from `op-reason.exe` when the mutex cannot be used), `caller` (`type`, `claude_pid`, `herdr`, `cwd`, `repo`, `branch`), `reason` (≤ 500), `args` (masked), `target` when the call targets a specific item or document (`kind`, `item`, optional `vault`), `refs` when the call reads `op://` references (`total`, `from`, `list`: all of them, up to 1000, ≤ 300 characters each), `batch` for a call of a batch (`id` of the batch, `n`, `of`, `reason` of the batch) |
 | `end` | `v`, `id`, `time`, `epoch`, `session`, `result` (`approved`, `ok`, `denied`, `timeout`, `failed`, `launcher-failed` (the runner did not start `op.exe`), `interrupted`, `lock-timeout`), `exit`, `seconds`, `window`, `toast`, `others`, `signout`, `watch` (`start`, `end`: `none`, `cleared`, `error` or null); WSL calls add `runner` (`exe`, `launcher`) and, when `auto` fell back, `fallback` (`why`: `not-found`, `not-started`, `no-status`; `exit`: the exe's code or null) |
 | `resolve` | `v`, `id`, `for` (the main call's or batch's `id`), `time`, `epoch`, `session`, `caller`, `reason`, `commands` (each masked metadata query), `result` (`approved`, `denied`, `timeout`, `failed`, `interrupted`), `exit`, `seconds`, `window`, `toast`, `others`, `signout`, `matched`, `missing`, `ambiguous`; shown in `op-reason-log` as `approved (metadata)` / `許可 (項目 ID)` |
 | `refused` | `v`, `id`, `time`, `epoch`, `session`, `why` (`no-reason`, `too-long`, `lock-timeout`, `no-op-exe`, `no-exe`, `no-launcher`, `no-powershell`, `no-wslpath`, `interrupted`, `bad-batch`, `batch-stopped`, `bad-pre-approval`, `resolve-stopped`), `caller`, `reason`, `args`, `batch` for a call of a batch |

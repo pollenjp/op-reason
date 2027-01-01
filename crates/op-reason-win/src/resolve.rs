@@ -27,12 +27,17 @@ pub struct CallInput {
 
 impl CallInput {
     /// Builds input for a single call from `facts`, falling back to extracting `ItemTarget` from `fallback_args` when
-    /// an older WSL executable sent a payload without `facts.target`.
-    pub fn from_facts(facts: &Facts, fallback_args: Option<&[String]>) -> Self {
+    /// an older WSL executable sent a payload without `facts.target` (respecting `piped_item_template` so `op item edit`
+    /// with piped template bytes on stdin never extracts a positional target).
+    pub fn from_facts(
+        facts: &Facts,
+        fallback_args: Option<&[String]>,
+        piped_item_template: bool,
+    ) -> Self {
         let f = facts.shown();
         let target = f.target.or_else(|| {
             fallback_args
-                .and_then(|a| targets::collect(a, false))
+                .and_then(|a| targets::collect(a, piped_item_template))
                 .map(|t| t.facts())
         });
         CallInput {
@@ -62,6 +67,24 @@ impl CallInput {
             .or_else(|| refs::collect(decoded_args, &|_| None, None).facts());
         CallInput { target, refs }
     }
+}
+
+/// Returns the single explicit `--account` selector shared by every call in `calls_args`, or `None` when any call uses
+/// the default account (no `--account`) or when two calls specify different `--account` values.
+pub fn single_account_selector<S: AsRef<[String]>>(calls_args: &[S]) -> Option<String> {
+    let first = calls_args.first()?;
+    let want = refs::plan(first.as_ref()).account?;
+    let clean = want.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    for args in &calls_args[1..] {
+        let other = refs::plan(args.as_ref()).account?;
+        if !other.trim().eq_ignore_ascii_case(clean) {
+            return None;
+        }
+    }
+    Some(clean.to_owned())
 }
 
 /// Which read-only `op` metadata command a pre-stage query runs.
@@ -464,12 +487,14 @@ fn match_candidates(
     unique
 }
 
-/// Evaluates all targets and references against the JSON `outputs` of `plan.queries` and the updated `accounts` list
-/// (Spec §4.4).
+/// Evaluates all targets and references against the JSON `outputs` of `plan.queries`, the updated `accounts` list, and
+/// any per-group `(account_selector, Account)` pairs learned during pre-stage (Spec §4.4 — needed when `--account` was
+/// an email address or custom shorthand not derivable from `(id, host)` in `account.json`).
 pub fn finish(
     plan: &Plan,
     outputs: &[String],
     accounts: &[Account],
+    learned: &[(Option<String>, Account)],
 ) -> (Vec<ResolvedCall>, Counts) {
     let parsed: Vec<(&Query, Vec<Candidate>)> = plan
         .queries
@@ -493,11 +518,15 @@ pub fn finish(
                            want_vault: Option<&str>,
                            want_item: &str|
      -> Outcome {
+        let key = account_key(acct_raw);
         let initial_account = account::pick(&plan.initial_accounts, acct_raw);
-        let account_id = account::pick(accounts, acct_raw).map(|a| a.id.clone());
+        let account_id = learned
+            .iter()
+            .find(|(g, _)| account_key(g.as_deref()) == key)
+            .map(|(_, a)| a.id.clone())
+            .or_else(|| account::pick(accounts, acct_raw).map(|a| a.id.clone()));
         let ids_ok = want_vault.is_some_and(targets::is_item_id) && targets::is_item_id(want_item);
         let was_complete = ids_ok && initial_account.is_some();
-        let key = account_key(acct_raw);
 
         // Find matching ItemList query for `(key, want_vault)` first (it may exist even for an ID-complete target when
         // another target in the same vault/account needed `op item list`, giving us the item's title for free!).
@@ -809,7 +838,7 @@ mod tests {
         let p = plan(&calls, &[]);
         assert_eq!(p.queries.len(), 1);
         let updated_accounts = vec![acct(A, "example.1password.com")];
-        let (resolved, counts) = finish(&p, &[json], &updated_accounts);
+        let (resolved, counts) = finish(&p, &[json], &updated_accounts, &[]);
         assert_eq!(
             (counts.matched, counts.missing, counts.ambiguous),
             (1, 1, 1)
@@ -870,7 +899,7 @@ mod tests {
         ];
         let p = plan(&calls, &accounts);
         assert_eq!(p.queries.len(), 1);
-        let (resolved, counts) = finish(&p, &["[]".into()], &accounts);
+        let (resolved, counts) = finish(&p, &["[]".into()], &accounts, &[]);
         assert_eq!(
             (counts.matched, counts.missing, counts.ambiguous),
             (0, 1, 0)
@@ -884,5 +913,111 @@ mod tests {
             }
         );
         assert_eq!(resolved[1].target.as_ref().unwrap().1, Outcome::NotFound);
+    }
+
+    #[test]
+    fn from_facts_does_not_reextract_target_on_piped_item_edit() {
+        let args = vec![
+            "item".to_owned(),
+            "edit".to_owned(),
+            "my-item".to_owned(),
+            "--vault".to_owned(),
+            "Private".to_owned(),
+        ];
+        let piped = CallInput::from_facts(&Facts::default(), Some(&args), true);
+        assert_eq!(piped.target, None);
+
+        let unpiped = CallInput::from_facts(&Facts::default(), Some(&args), false);
+        assert_eq!(
+            unpiped.target.as_ref().map(|t| t.item.as_str()),
+            Some("my-item")
+        );
+    }
+
+    #[test]
+    fn finish_links_email_and_custom_shorthand_accounts_from_learned_groups() {
+        let calls = vec![
+            CallInput {
+                target: Some(ItemTarget {
+                    kind: "item".into(),
+                    item: "deploy token".into(),
+                    vault: Some("Private".into()),
+                    account: Some("user@work.example.com".into()),
+                }),
+                refs: None,
+            },
+            CallInput {
+                target: Some(ItemTarget {
+                    kind: "item".into(),
+                    item: I2.into(),
+                    vault: Some(V1.into()),
+                    account: Some("corp".into()),
+                }),
+                refs: None,
+            },
+        ];
+        let p = plan(&calls, &[acct(A, "personal.1password.com")]);
+        assert_eq!(p.queries.len(), 2);
+        let list_json = format!(
+            r#"[{{"id":"{I1}","title":"deploy token","vault":{{"id":"{V1}","name":"Private"}}}}]"#
+        );
+        // `account.json` keeps only `(id, host)`, so neither `"user@work.example.com"` nor `"corp"` matches
+        // `"team.1password.eu"` via `account::pick` — `finish` must use the per-group learned `Account`.
+        let updated_accounts = vec![
+            acct(A, "personal.1password.com"),
+            acct(B, "team.1password.eu"),
+        ];
+        let learned = vec![
+            (
+                Some("user@work.example.com".into()),
+                acct(B, "team.1password.eu"),
+            ),
+            (Some("corp".into()), acct(B, "team.1password.eu")),
+        ];
+        let (resolved, counts) = finish(&p, &[list_json, "{}".into()], &updated_accounts, &learned);
+        assert_eq!(counts.matched, 2);
+        match &resolved[0].target.as_ref().unwrap().1 {
+            Outcome::Resolved { account_id, .. } => assert_eq!(account_id.as_deref(), Some(B)),
+            other => panic!("expected Resolved with B, got {other:?}"),
+        }
+        assert_eq!(
+            resolved[1].target.as_ref().unwrap().1,
+            Outcome::AccountLearned {
+                account_id: Some(B.into()),
+                vault_id: V1.into(),
+                item_id: I2.into(),
+            }
+        );
+    }
+
+    #[test]
+    fn single_account_selector_requires_all_calls_to_share_explicit_account() {
+        let s = |words: &[&str]| -> Vec<String> { words.iter().map(|w| (*w).to_owned()).collect() };
+        assert_eq!(
+            single_account_selector(&[s(&["vault", "list", "--account", "work"])]),
+            Some("work".into())
+        );
+        assert_eq!(
+            single_account_selector(&[
+                s(&["item", "get", "a", "--account", "work"]),
+                s(&["item", "get", "b", "--account=WORK"]),
+            ]),
+            Some("work".into())
+        );
+        assert_eq!(
+            single_account_selector(&[
+                s(&["item", "get", "a", "--account", "work"]),
+                s(&["item", "get", "b"]),
+            ]),
+            None
+        );
+        assert_eq!(
+            single_account_selector(&[
+                s(&["item", "get", "a", "--account", "work"]),
+                s(&["item", "get", "b", "--account", "personal"]),
+            ]),
+            None
+        );
+        assert_eq!(single_account_selector(&[s(&["vault", "list"])]), None);
     }
 }

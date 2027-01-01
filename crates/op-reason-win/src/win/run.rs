@@ -234,7 +234,7 @@ fn run_batch(p: &Payload, lang: Lang, out: &Out) -> i32 {
             .zip(&decoded_strs)
             .map(|(c, a)| CallInput::from_batch_call(c, a))
             .collect();
-        let acct = super::resolve::single_account_selector(&inputs);
+        let acct = crate::resolve::single_account_selector(&decoded_strs);
         let commands: Vec<String> = p.calls.iter().map(|c| c.command.clone()).collect();
         match super::resolve::prepare(
             &op,
@@ -568,9 +568,10 @@ fn call(p: &Payload, lang: Lang, out: &Out) -> i32 {
                         .iter()
                         .map(|a| a.to_string_lossy().into_owned())
                         .collect();
-                    let call_input = CallInput::from_facts(f, Some(&arg_strs));
+                    let call_input =
+                        CallInput::from_facts(f, Some(&arg_strs), p.stdin != stdin::NULL);
                     let acct =
-                        super::resolve::single_account_selector(std::slice::from_ref(&call_input));
+                        crate::resolve::single_account_selector(std::slice::from_ref(&arg_strs));
                     let next_cmd = vec![f.command.clone()];
                     match super::resolve::prepare(
                         &op,

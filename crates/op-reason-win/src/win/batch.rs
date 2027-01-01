@@ -74,7 +74,7 @@ pub(super) fn run_steps(
     };
     let mut guard = SignOut::new(close, || {
         let (signout, seen) = opexe::close_session_for(op, account);
-        app::remember_account(seen);
+        app::remember_account_for(seen, account.is_some());
         signout
     });
     let image = opexe::image_name(op);
@@ -554,7 +554,13 @@ pub(super) fn entry(lang: Lang, file: Option<OsString>) -> i32 {
             refs: o.refs.facts(),
         })
         .collect();
-    let acct = super::resolve::single_account_selector(&inputs);
+    let acct = crate::resolve::single_account_selector(
+        &book
+            .ones
+            .iter()
+            .map(|o| o.args.as_slice())
+            .collect::<Vec<_>>(),
+    );
     let resolved = match super::resolve::prepare(
         &op,
         &inputs,

@@ -116,8 +116,27 @@ pub fn parse(text: &str) -> Vec<Account> {
 
 /// The file's text: `seen` first, then the others without another entry of the same ID, at most [`KEEP`].
 pub fn render(old: &[Account], seen: &Account) -> String {
-    let mut list = vec![seen];
-    list.extend(old.iter().filter(|a| !a.id.eq_ignore_ascii_case(&seen.id)));
+    render_for(old, seen, false)
+}
+
+/// Like [`render`], but when `explicit_account` is true (the call specified `--account <acct>`), keeps an existing
+/// different default account at `old[0]` first and places `seen` right after it so subsequent calls without `--account`
+/// continue to resolve against the default account.
+pub fn render_for(old: &[Account], seen: &Account, explicit_account: bool) -> String {
+    let mut list: Vec<&Account> = Vec::with_capacity(KEEP + 1);
+    if explicit_account
+        && let Some(default_acct) = old.first()
+        && !default_acct.id.eq_ignore_ascii_case(&seen.id)
+    {
+        list.push(default_acct);
+        list.push(seen);
+        list.extend(old.iter().skip(1).filter(|a| {
+            !a.id.eq_ignore_ascii_case(&seen.id) && !a.id.eq_ignore_ascii_case(&default_acct.id)
+        }));
+    } else {
+        list.push(seen);
+        list.extend(old.iter().filter(|a| !a.id.eq_ignore_ascii_case(&seen.id)));
+    }
     let entries: Vec<String> = list
         .iter()
         .take(KEEP)
@@ -141,7 +160,12 @@ pub fn read(path: &Path) -> Vec<Account> {
 
 /// Puts `seen` first in the file (a temporary file renamed over it, so that a reader never sees half a file).
 pub fn remember(path: &Path, seen: &Account) -> io::Result<()> {
-    op_reason_core::settings::replace(path, &render(&read(path), seen))
+    remember_for(path, seen, false)
+}
+
+/// Like [`remember`], preserving an existing default account at index 0 when `explicit_account` is true.
+pub fn remember_for(path: &Path, seen: &Account, explicit_account: bool) -> io::Result<()> {
+    op_reason_core::settings::replace(path, &render_for(&read(path), seen, explicit_account))
 }
 
 /// The account for the links of a call. With `want` (the call's `--account`): the first whose ID, host or host's first
@@ -303,5 +327,30 @@ mod tests {
         );
         assert_eq!(from_account_get(r#"{"id":"short"}"#), None);
         assert_eq!(from_account_get("not json"), None);
+    }
+
+    #[test]
+    fn explicit_account_preserves_existing_default_account_first() {
+        let old = vec![acct(A, "personal.1password.com")];
+        let work = acct(B, "work.1password.eu");
+        // Explicit `--account work` must keep `A` at index 0 so default-account calls still pick `A`.
+        let kept = parse(&render_for(&old, &work, true));
+        assert_eq!(kept, vec![acct(A, "personal.1password.com"), work.clone()]);
+        assert_eq!(pick(&kept, None), Some(&kept[0]));
+        assert_eq!(pick(&kept, Some("work")), Some(&kept[1]));
+
+        // Explicit `--account` when file is empty, or matching existing index 0, updates index 0.
+        assert_eq!(parse(&render_for(&[], &work, true)), vec![work.clone()]);
+        let updated_default = acct(A, "renamed.1password.com");
+        assert_eq!(
+            parse(&render_for(&kept, &updated_default, true)),
+            vec![updated_default, work.clone()]
+        );
+
+        // Default-account call (`explicit_account = false`) promotes `seen` to index 0.
+        assert_eq!(
+            parse(&render_for(&old, &work, false)),
+            vec![work, acct(A, "personal.1password.com")]
+        );
     }
 }

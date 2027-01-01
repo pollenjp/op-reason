@@ -42,37 +42,6 @@ pub(super) struct Stopped {
     pub status: ResolveStatus,
 }
 
-/// Returns the single explicit `--account` selector used across `calls`, or `None` when none or multiple distinct
-/// selectors were used (for `opexe::close_session_for`).
-pub(super) fn single_account_selector(calls: &[CallInput]) -> Option<String> {
-    let mut found: Option<String> = None;
-    let mut consider = |acct: Option<&str>| -> bool {
-        let Some(clean) = acct.map(str::trim).filter(|a| !a.is_empty()) else {
-            return true;
-        };
-        match &found {
-            None => {
-                found = Some(clean.to_owned());
-                true
-            }
-            Some(prev) => prev.eq_ignore_ascii_case(clean),
-        }
-    };
-    for c in calls {
-        if let Some(t) = &c.target
-            && !consider(t.account.as_deref())
-        {
-            return None;
-        }
-        if let Some(r) = &c.refs
-            && !consider(r.account.as_deref())
-        {
-            return None;
-        }
-    }
-    found
-}
-
 /// Formats a `log::Resolve` JSON line matching `wrapper.rs::write_resolve`.
 pub(super) fn log_line(
     for_id: &str,
@@ -146,7 +115,11 @@ pub(super) fn prepare(
         .map(plan_mod::Query::display_command)
         .collect();
 
-    // Unconditional session-close guard on every return and panic path.
+    // Unconditional session-close guard on every return, panic, and console-close / logoff path (Spec §4.3 step 1).
+    let op_close = op.to_path_buf();
+    let close_guard = console::arm_pre_stage_close(Box::new(move || {
+        let _ = opexe::signout_all(&op_close);
+    }));
     let mut guard = SignOut::new(true, || opexe::signout_all(op));
 
     let image = opexe::image_name(op);
@@ -237,6 +210,7 @@ pub(super) fn prepare(
     drop(runs);
     let toast_shown = pending.map_or_else(|| "skipped".to_owned(), toast::Pending::result);
 
+    let mut learned: Vec<(Option<String>, account::Account)> = Vec::new();
     if !interrupted && exit_code == 0 && spawn_err.is_none() {
         for acct in &plan.account_groups {
             let from_get = plan.queries.iter().enumerate().find_map(|(idx, q)| {
@@ -246,12 +220,16 @@ pub(super) fn prepare(
                     .and_then(|s| account::from_account_get(s))
             });
             let from_whoami = opexe::whoami_account(op, acct.as_deref());
-            app::remember_account(from_whoami.or(from_get));
+            if let Some(seen) = from_whoami.or(from_get) {
+                app::remember_account_for(Some(seen.clone()), acct.is_some());
+                learned.push((acct.clone(), seen));
+            }
         }
     }
 
     // Mandatory session closure BEFORE any main window, main `op.exe`, or pre-approval holder starts.
     let signout = guard.finish();
+    drop(close_guard);
     let end_epoch = time::epoch_now().max(start.epoch);
 
     if interrupted {
@@ -335,7 +313,7 @@ pub(super) fn prepare(
     }
 
     let updated_accounts = app::read_accounts();
-    let (resolved_calls, counts) = plan_mod::finish(&plan, &outputs, &updated_accounts);
+    let (resolved_calls, counts) = plan_mod::finish(&plan, &outputs, &updated_accounts, &learned);
     let status = ResolveStatus {
         start: start.epoch,
         end: end_epoch,

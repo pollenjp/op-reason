@@ -25,10 +25,23 @@ static STATE: AtomicU8 = AtomicU8::new(NONE);
 
 /// Run once on console close (the system ends the process a few seconds after the handler returns).
 type CloseHook = Box<dyn FnOnce() + Send>;
+/// Optional pre-stage sign-out hook run before [`CLOSE_HOOK`] when the console closes during two-stage metadata
+/// resolution (Spec §4.3 step 1): ensures `op signout --all` runs even when no outer [`CLOSE_HOOK`] is installed (e.g.
+/// `--run` or `--pre-approve`) or when a non-default `--account` was signed in.
+static PRE_STAGE_CLOSE: Mutex<Option<CloseHook>> = Mutex::new(None);
 /// The handler runs the hook while holding this lock, and the main flow writes its own `end` while holding it with the
 /// hook removed ([`without_close_hook`]): exactly one of the two writes the record, and the process cannot end in the
 /// middle of the main flow's write.
 static CLOSE_HOOK: Mutex<Option<CloseHook>> = Mutex::new(None);
+
+/// Scoped guard that clears [`PRE_STAGE_CLOSE`] once the pre-stage has signed out on the normal return/unwind path.
+pub struct PreStageCloseGuard;
+
+impl Drop for PreStageCloseGuard {
+    fn drop(&mut self) {
+        *PRE_STAGE_CLOSE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
 
 unsafe extern "system" fn handler(ctrl: u32) -> BOOL {
     match ctrl {
@@ -42,6 +55,11 @@ unsafe extern "system" fn handler(ctrl: u32) -> BOOL {
         }
         CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => {
             STATE.store(CLOSE, Ordering::SeqCst);
+            let mut pre = PRE_STAGE_CLOSE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hook) = pre.take() {
+                hook();
+            }
+            drop(pre);
             let mut guard = CLOSE_HOOK.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(hook) = guard.take() {
                 hook();
@@ -59,6 +77,12 @@ pub fn install() {
     unsafe {
         let _ = SetConsoleCtrlHandler(Some(handler), true);
     }
+}
+
+/// Arms an unconditional pre-stage close hook until the returned guard is dropped.
+pub fn arm_pre_stage_close(hook: CloseHook) -> PreStageCloseGuard {
+    *PRE_STAGE_CLOSE.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    PreStageCloseGuard
 }
 
 /// Sets what to do when the console closes (write the `end` record).

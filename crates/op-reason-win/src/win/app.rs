@@ -109,8 +109,13 @@ pub(super) fn account_for(facts: &Facts) -> Option<String> {
 
 /// Keeps the account whoami reported at the end of a call; quiet when it cannot.
 pub(super) fn remember_account(seen: Option<Account>) {
+    remember_account_for(seen, false);
+}
+
+/// Like [`remember_account`], preserving an existing default account at index 0 when `explicit_account` is true.
+pub(super) fn remember_account_for(seen: Option<Account>, explicit_account: bool) {
     if let (Some(seen), Some(file)) = (seen, account_file()) {
-        let _ = account::remember(&file, &seen);
+        let _ = account::remember_for(&file, &seen, explicit_account);
     }
 }
 
@@ -666,7 +671,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
                 target: facts.target.clone(),
                 refs: facts.refs.clone(),
             };
-            let acct = super::resolve::single_account_selector(std::slice::from_ref(&call_input));
+            let acct = crate::resolve::single_account_selector(std::slice::from_ref(&op_text));
             match super::resolve::prepare(
                 &op,
                 std::slice::from_ref(&call_input),
@@ -890,7 +895,7 @@ pub(super) fn run_desktop_for(
     o.stderr = running.stderr_copy();
     o.signout = Some(if close {
         let (signout, seen) = opexe::close_session_for(op, account);
-        remember_account(seen);
+        remember_account_for(seen, account.is_some());
         signout
     } else {
         "skipped".to_owned()

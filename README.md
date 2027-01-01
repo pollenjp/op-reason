@@ -326,7 +326,7 @@ from a file or stdin.
 ```text
 Command: op item delete "deploy token" --vault Private
 Target item:
-    deploy token (kv2xr7c3fy6bqpuxl5ttm4wa3e, vault Private)                ← a link
+    deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)                     ← a link
 
 Command: op inject -i app.env.tpl -o .env
 References to read (10, from app.env.tpl):

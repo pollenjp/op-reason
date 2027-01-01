@@ -750,27 +750,51 @@ fn ref_lines_resolved(
         from.join(t.refs_sep)
     };
     let total = r.total.max(r.list.len());
+    let max_lines = refs::SHOWN * 2;
     let mut items: Vec<(String, Option<String>)> = Vec::new();
     let mut could_link = false;
-    for (text, out) in resolved_items {
+    let mut omitted_candidates: usize = 0;
+    for (idx, (text, out)) in resolved_items.iter().enumerate() {
         if matches!(
             out,
             Some(Outcome::Unlinked { could_link: true } | Outcome::AccountLearned { .. })
         ) {
             could_link = true;
         }
-        for line in format_ref_outcome(lang, text, out.as_ref()) {
-            if items.len() < refs::SHOWN * 2 {
-                items.push(line);
+        if let Some(Outcome::Ambiguous {
+            total: cand_total,
+            shown,
+            ..
+        }) = out
+        {
+            omitted_candidates += cand_total.saturating_sub(shown.len());
+        }
+        let remaining_primary = resolved_items.len().saturating_sub(idx + 1);
+        let mut lines = format_ref_outcome(lang, text, out.as_ref()).into_iter();
+        if let Some(primary) = lines.next()
+            && items.len() < max_lines
+        {
+            items.push(primary);
+        }
+        for sub in lines {
+            if items.len() + remaining_primary < max_lines {
+                items.push(sub);
+            } else {
+                omitted_candidates += 1;
             }
         }
     }
+    let omitted_refs = total.saturating_sub(resolved_items.len());
+    let more_count = if omitted_refs > 0 {
+        omitted_refs
+    } else {
+        omitted_candidates
+    };
     let hint =
         (could_link && items.iter().all(|(_, url)| url.is_none())).then(|| t.refs_hint.to_owned());
     RefLines {
         head: fill(t.refs, &[&total.to_string(), &from]),
-        more: (total > resolved_items.len())
-            .then(|| fill(t.refs_more, &[&(total - resolved_items.len()).to_string()])),
+        more: (more_count > 0).then(|| fill(t.refs_more, &[&more_count.to_string()])),
         hint,
         items,
     }
@@ -779,8 +803,10 @@ fn ref_lines_resolved(
 fn step_links_for(lang: Lang, call: &ResolvedCall) -> (Vec<StepLink>, Option<String>) {
     let t = table(lang);
     let rw = resolve_words(lang);
+    let max_lines = refs::SHOWN * 2;
+    let ref_primary_count = call.refs.as_ref().map_or(0, |(_, items)| items.len());
     let mut links = Vec::new();
-    let mut more = None;
+    let mut omitted_candidates: usize = 0;
     if let Some((tgt, out)) = &call.target {
         match out {
             Outcome::Ambiguous {
@@ -795,37 +821,63 @@ fn step_links_for(lang: Lang, call: &ResolvedCall) -> (Vec<StepLink>, Option<Str
                     ),
                     url: None,
                 });
+                omitted_candidates += total.saturating_sub(shown.len());
                 for c in shown {
-                    links.push(StepLink {
-                        text: format!("  ↳ {}", candidate_text(c)),
-                        url: candidate_url(account_id.as_deref(), c),
-                    });
-                }
-                if *total > shown.len() {
-                    more = Some(fill(t.refs_more, &[&(total - shown.len()).to_string()]));
+                    if links.len() + ref_primary_count < max_lines {
+                        links.push(StepLink {
+                            text: format!("  ↳ {}", candidate_text(c)),
+                            url: candidate_url(account_id.as_deref(), c),
+                        });
+                    } else {
+                        omitted_candidates += 1;
+                    }
                 }
             }
             _ => {
                 let block = target_lines_resolved(lang, tgt, out);
                 for (text, url) in block.items {
-                    links.push(StepLink { text, url });
+                    if links.len() + ref_primary_count < max_lines {
+                        links.push(StepLink { text, url });
+                    }
                 }
             }
         }
     }
+    let mut omitted_refs: usize = 0;
     if let Some((r, items)) = &call.refs {
-        for (text, out) in items {
-            for (line, url) in format_ref_outcome(lang, text, out.as_ref()) {
-                if links.len() < refs::SHOWN * 2 {
+        for (idx, (text, out)) in items.iter().enumerate() {
+            if let Some(Outcome::Ambiguous {
+                total: cand_total,
+                shown,
+                ..
+            }) = out
+            {
+                omitted_candidates += cand_total.saturating_sub(shown.len());
+            }
+            let remaining_primary = items.len().saturating_sub(idx + 1);
+            let mut lines = format_ref_outcome(lang, text, out.as_ref()).into_iter();
+            if let Some((line, url)) = lines.next()
+                && links.len() < max_lines
+            {
+                links.push(StepLink { text: line, url });
+            }
+            for (line, url) in lines {
+                if links.len() + remaining_primary < max_lines {
                     links.push(StepLink { text: line, url });
+                } else {
+                    omitted_candidates += 1;
                 }
             }
         }
         let total = r.total.max(r.list.len());
-        if more.is_none() && total > items.len() {
-            more = Some(fill(t.refs_more, &[&(total - items.len()).to_string()]));
-        }
+        omitted_refs = total.saturating_sub(items.len());
     }
+    let more_count = if omitted_refs > 0 {
+        omitted_refs
+    } else {
+        omitted_candidates
+    };
+    let more = (more_count > 0).then(|| fill(t.refs_more, &[&more_count.to_string()]));
     (links, more)
 }
 
@@ -2324,5 +2376,83 @@ mod tests {
                 .iter()
                 .any(|n| n.contains("signout --all"))
         );
+    }
+
+    #[test]
+    fn ambiguous_candidates_never_hide_subsequent_references_and_note_omitted_lines() {
+        use crate::resolve::{Candidate, Outcome, ResolvedCall};
+        use op_reason_core::contract::{RefSource, Refs};
+
+        let make_ambig = |tag: char| {
+            let shown: Vec<Candidate> = (0..8)
+                .map(|k| Candidate {
+                    vault_id: "abcdefghijklmnopqrstuvwxyz".into(),
+                    vault_name: "Private".into(),
+                    item_id: format!("{tag}{k:025}"),
+                    title: "dup".into(),
+                })
+                .collect();
+            Outcome::Ambiguous {
+                account_id: Some(ACCOUNT.into()),
+                total: 8,
+                shown,
+            }
+        };
+        let third_ref = "op://Production/prod-db/password";
+        let r = Refs {
+            total: 3,
+            from: vec![RefSource {
+                kind: "file".into(),
+                name: Some("tpl.env".into()),
+            }],
+            list: vec![
+                "op://Private/dup/one".into(),
+                "op://Private/dup/two".into(),
+                third_ref.into(),
+            ],
+            account: None,
+        };
+        let resolved = ResolvedCall {
+            target: None,
+            refs: Some((
+                r.clone(),
+                vec![
+                    ("op://Private/dup/one".into(), Some(make_ambig('a'))),
+                    ("op://Private/dup/two".into(), Some(make_ambig('b'))),
+                    (third_ref.into(), Some(Outcome::NotFound)),
+                ],
+            )),
+        };
+        let mut f = facts();
+        f.refs = Some(r);
+
+        let both = Both::build_resolved(&f, &resolved);
+        let en_refs = both.en.refs.as_ref().unwrap();
+        assert_eq!(en_refs.items.len(), 16);
+        assert!(
+            en_refs.items.iter().any(|(t, _)| t.contains(third_ref)),
+            "third reference must remain visible: {:?}",
+            en_refs.items
+        );
+        assert_eq!(en_refs.more.as_deref(), Some("and 3 more"));
+        assert_eq!(
+            both.ja.refs.as_ref().unwrap().more.as_deref(),
+            Some("ほか 3 件")
+        );
+
+        let steps = vec![BatchStep {
+            reason: None,
+            command: "op inject -i tpl.env".into(),
+            effect: Effect::Read,
+        }];
+        let batch_both = Both::build_batch_resolved(&f, &steps, &[resolved], &[StepState::Running]);
+        let step0 = &batch_both.en.view.steps.as_ref().unwrap().items[0];
+        assert_eq!(step0.links.len(), 16);
+        assert!(
+            step0.links.iter().any(|l| l.text.contains(third_ref)),
+            "third reference must remain visible in batch step: {:?}",
+            step0.links
+        );
+        assert_eq!(step0.more.as_deref(), Some("and 3 more"));
     }
 }

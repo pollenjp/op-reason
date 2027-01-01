@@ -319,7 +319,7 @@ JSON の escape (`\u202e`) で書きます。JSON として読めば値は元の
 ```text
 コマンド: op item delete "deploy token" --vault Private
 対象の項目:
-    deploy token (kv2xr7c3fy6bqpuxl5ttm4wa3e, vault Private)                ← リンク
+    deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)                     ← リンク
 
 コマンド: op inject -i app.env.tpl -o .env
 読む参照 (10 件・app.env.tpl から):
