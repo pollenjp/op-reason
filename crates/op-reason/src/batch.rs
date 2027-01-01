@@ -433,6 +433,7 @@ fn run_batch(shared: Arc<Mutex<Ctx>>, from_stdin: bool) -> i32 {
         command: args::clip(&first, 300, "…"),
         notes,
         refs: merged.facts(),
+        target: None,
     };
     let status_file = run_dir.join("status.json");
     let op_win = launch::wslpath_w(&op_exe);
@@ -470,6 +471,8 @@ fn run_batch(shared: Arc<Mutex<Ctx>>, from_stdin: bool) -> i32 {
                 reason: args::clip(&o.reason, 200, "…"),
                 own: o.own,
                 command: args::clip(&o.display, 300, "…"),
+                target: None,
+                refs: None,
             })
             .collect(),
         who: None,

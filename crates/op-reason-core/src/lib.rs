@@ -12,6 +12,8 @@
 //!   [`settings`]: the settings chosen in the window or CLI
 //! - [`result`]: the result of a call from the status, the exit code and `op`'s stderr
 //! - [`refs`]: the `op://` references a call reads (the reference table keeps the PowerShell entry in step)
+//! - [`targets`]: the target item of an `op item` or `op document` call (the target table keeps the PowerShell entry
+//!   in step)
 //! - [`stdin`]: what `op.exe` gets on stdin (`NUL` when op would read an empty item template)
 //! - [`ssh`]: the SSH relay's portable parts (the agent protocol, the roots of calls, decisions, records);
 //!   [`sha256`]: the digest of its key fingerprints
@@ -38,4 +40,5 @@ pub mod sha256;
 pub mod sound;
 pub mod ssh;
 pub mod stdin;
+pub mod targets;
 pub mod time;

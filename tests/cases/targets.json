@@ -1,0 +1,339 @@
+{
+  "cases": [
+    {
+      "name": "item get by 26-char IDs",
+      "args": ["item", "get", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "j7m4k2n9p5q8r3s6t1u0vwxyza"],
+      "expect": {
+        "kind": "item",
+        "item": "kv2xr7c3fy6bqpuxl5ttm4wa3e",
+        "vault": "j7m4k2n9p5q8r3s6t1u0vwxyza",
+        "account": null
+      }
+    },
+    {
+      "name": "item delete by name without vault",
+      "args": ["item", "delete", "deploy token", "--archive"],
+      "expect": {
+        "kind": "item",
+        "item": "deploy token",
+        "vault": null,
+        "account": null
+      }
+    },
+    {
+      "name": "items plural alias with vault= and account=",
+      "args": ["--account=work", "items", "delete", "old key", "--vault=Shared"],
+      "expect": {
+        "kind": "item",
+        "item": "old key",
+        "vault": "Shared",
+        "account": "work"
+      }
+    },
+    {
+      "name": "uppercase ITEM GET normalized to singular item",
+      "args": ["ITEM", "GET", "deploy token", "--fields", "label=password", "--vault", "Private"],
+      "expect": {
+        "kind": "item",
+        "item": "deploy token",
+        "vault": "Private",
+        "account": null
+      }
+    },
+    {
+      "name": "item edit with flags before target and assignments after",
+      "args": ["item", "edit", "--title", "New Title", "--tags", "a,b", "--url", "https://example.com", "--favorite=true", "--generate-password=20,letters", "deploy token", "notesPlain=secret", "--vault", "Private"],
+      "expect": {
+        "kind": "item",
+        "item": "deploy token",
+        "vault": "Private",
+        "account": null
+      }
+    },
+    {
+      "name": "item edit with --template and explicit target ID",
+      "args": ["item", "edit", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--template", "item.json", "--vault", "Private"],
+      "expect": {
+        "kind": "item",
+        "item": "kv2xr7c3fy6bqpuxl5ttm4wa3e",
+        "vault": "Private",
+        "account": null
+      }
+    },
+    {
+      "name": "item move uses --current-vault and skips --destination-vault",
+      "args": ["item", "move", "--destination-vault", "Archive", "--current-vault", "Private", "deploy token"],
+      "expect": {
+        "kind": "item",
+        "item": "deploy token",
+        "vault": "Private",
+        "account": null
+      }
+    },
+    {
+      "name": "item move with = flag forms",
+      "args": ["item", "move", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--current-vault=j7m4k2n9p5q8r3s6t1u0vwxyza", "--destination-vault=Shared"],
+      "expect": {
+        "kind": "item",
+        "item": "kv2xr7c3fy6bqpuxl5ttm4wa3e",
+        "vault": "j7m4k2n9p5q8r3s6t1u0vwxyza",
+        "account": null
+      }
+    },
+    {
+      "name": "item move ignores --vault flag (not valid for move)",
+      "args": ["item", "move", "deploy token", "--vault", "Wrong"],
+      "expect": {
+        "kind": "item",
+        "item": "deploy token",
+        "vault": null,
+        "account": null
+      }
+    },
+    {
+      "name": "item share with --emails --expires-in --view-once",
+      "args": ["item", "share", "--emails", "alice@example.com", "--expires-in", "1h", "--view-once", "deploy token", "--vault", "Shared"],
+      "expect": {
+        "kind": "item",
+        "item": "deploy token",
+        "vault": "Shared",
+        "account": null
+      }
+    },
+    {
+      "name": "flags between noun and verb and global value flags before noun",
+      "args": ["--config", "/tmp/op", "--format", "json", "--encoding", "utf-8", "--session", "tok", "item", "--vault", "Private", "get", "my-item", "--account", "first", "--account", "second"],
+      "expect": {
+        "kind": "item",
+        "item": "my-item",
+        "vault": "Private",
+        "account": "second"
+      }
+    },
+    {
+      "name": "document get with -fo short flag group before target",
+      "args": ["document", "get", "-fo", "out.pdf", "--file-mode", "0600", "tax-2026", "--vault", "Private"],
+      "expect": {
+        "kind": "document",
+        "item": "tax-2026",
+        "vault": "Private",
+        "account": null
+      }
+    },
+    {
+      "name": "document get with attached -o=out.pdf",
+      "args": ["documents", "get", "-o=out.pdf", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "j7m4k2n9p5q8r3s6t1u0vwxyza"],
+      "expect": {
+        "kind": "document",
+        "item": "kv2xr7c3fy6bqpuxl5ttm4wa3e",
+        "vault": "j7m4k2n9p5q8r3s6t1u0vwxyza",
+        "account": null
+      }
+    },
+    {
+      "name": "document edit with target and replacement file path",
+      "args": ["document", "edit", "--file-name", "cert.pem", "--title", "TLS Cert", "tls-cert", "./new-cert.pem", "--vault", "Shared"],
+      "expect": {
+        "kind": "document",
+        "item": "tls-cert",
+        "vault": "Shared",
+        "account": null
+      }
+    },
+    {
+      "name": "document edit with target and stdin content (- as 4th positional)",
+      "args": ["document", "edit", "tls-cert", "-", "--vault", "Shared"],
+      "expect": {
+        "kind": "document",
+        "item": "tls-cert",
+        "vault": "Shared",
+        "account": null
+      }
+    },
+    {
+      "name": "document delete with --archive",
+      "args": ["document", "delete", "old-doc", "--archive", "--vault", "Private"],
+      "expect": {
+        "kind": "document",
+        "item": "old-doc",
+        "vault": "Private",
+        "account": null
+      }
+    },
+    {
+      "name": "invisible and bidi characters are shown as <U+XXXX> and trimmed",
+      "args": ["item", "delete", " deploy\u202etoken\n", "--vault", " Pri\u200bvate ", "--account", "ex\u2066ample"],
+      "expect": {
+        "kind": "item",
+        "item": "deploy<U+202E>token",
+        "vault": "Pri<U+200B>vate",
+        "account": "ex<U+2066>ample"
+      }
+    },
+    {
+      "name": "excluded: item create",
+      "args": ["item", "create", "--category", "Login", "--title", "New", "--vault", "Private"],
+      "expect": null
+    },
+    {
+      "name": "excluded: item list",
+      "args": ["item", "list", "--vault", "Private", "--format", "json"],
+      "expect": null
+    },
+    {
+      "name": "excluded: item template get",
+      "args": ["item", "template", "get", "Login"],
+      "expect": null
+    },
+    {
+      "name": "excluded: document create",
+      "args": ["document", "create", "cert.pem", "--vault", "Private"],
+      "expect": null
+    },
+    {
+      "name": "excluded: document list",
+      "args": ["document", "list", "--vault", "Private"],
+      "expect": null
+    },
+    {
+      "name": "excluded: stdin target (-) on item get",
+      "args": ["item", "get", "-", "--vault", "Private"],
+      "expect": null
+    },
+    {
+      "name": "excluded: stdin target (-) on item edit before field=value assignment",
+      "args": ["item", "edit", "-", "password=supersecret", "--vault", "Private"],
+      "expect": null
+    },
+    {
+      "name": "excluded: stdin target (-) on document delete",
+      "args": ["document", "delete", "-"],
+      "expect": null
+    },
+    {
+      "name": "excluded: share link https:// on item get",
+      "args": ["item", "get", "https://share.1password.com/s#example"],
+      "expect": null
+    },
+    {
+      "name": "excluded: share link HTTP:// uppercase on item get",
+      "args": ["item", "get", "HTTP://share.1password.com/s#example"],
+      "expect": null
+    },
+    {
+      "name": "excluded: item edit field=value assignment when - was omitted for piped stdin",
+      "args": ["item", "edit", "password=supersecret", "--vault", "Private"],
+      "expect": null
+    },
+    {
+      "name": "excluded: item edit when pipedTemplate is true even if target has no =",
+      "args": ["item", "edit", "kv2xr7c3fy6bqpuxl5ttm4wa3e", "--vault", "Private"],
+      "pipedTemplate": true,
+      "expect": null
+    },
+    {
+      "name": "excluded: missing target argument",
+      "args": ["item", "delete", "--vault", "Private"],
+      "expect": null
+    },
+    {
+      "name": "excluded: target appears only after --",
+      "args": ["item", "delete", "--vault", "Private", "--", "my-item"],
+      "expect": null
+    },
+    {
+      "name": "flags after -- do not override vault or account",
+      "args": ["item", "get", "my-item", "--vault", "Private", "--", "--vault", "Other", "--account", "other"],
+      "expect": {
+        "kind": "item",
+        "item": "my-item",
+        "vault": "Private",
+        "account": null
+      }
+    },
+    {
+      "name": "excluded: op read / vault / user / group / whoami",
+      "args": ["read", "op://Private/deploy/token"],
+      "expect": null
+    },
+    {
+      "name": "excluded: vault get",
+      "args": ["vault", "get", "Private"],
+      "expect": null
+    }
+  ],
+  "refs": [
+    {
+      "ref": "op://abcdefghijklmnopqrstuvwxyz/0123456789abcdefghijklmnop/password",
+      "vault": "abcdefghijklmnopqrstuvwxyz",
+      "item": "0123456789abcdefghijklmnop",
+      "ids": true
+    },
+    {
+      "ref": "op://Private/deploy token/password",
+      "vault": "Private",
+      "item": "deploy token",
+      "ids": false
+    },
+    {
+      "ref": "op://Private/deploy token/section/totp?attribute=otp",
+      "vault": "Private",
+      "item": "deploy token",
+      "ids": false
+    },
+    {
+      "ref": "op://Private/deploy?attribute=otp",
+      "vault": "Private",
+      "item": "deploy",
+      "ids": false
+    },
+    {
+      "ref": "op://abcdefghijklmnopqrstuvwxyz/deploy token/password",
+      "vault": "abcdefghijklmnopqrstuvwxyz",
+      "item": "deploy token",
+      "ids": false
+    },
+    {
+      "ref": "op://Private/0123456789abcdefghijklmnop/password",
+      "vault": "Private",
+      "item": "0123456789abcdefghijklmnop",
+      "ids": false
+    },
+    {
+      "ref": "op://$VAULT/deploy/password",
+      "vault": null,
+      "item": null,
+      "ids": false
+    },
+    {
+      "ref": "op://Private/${ITEM}/password",
+      "vault": null,
+      "item": null,
+      "ids": false
+    },
+    {
+      "ref": "op://Private/deploy/${FIELD:-password}",
+      "vault": null,
+      "item": null,
+      "ids": false
+    },
+    {
+      "ref": "op://Private/",
+      "vault": null,
+      "item": null,
+      "ids": false
+    },
+    {
+      "ref": "op:///item/field",
+      "vault": null,
+      "item": null,
+      "ids": false
+    },
+    {
+      "ref": "op://onlyvault",
+      "vault": null,
+      "item": null,
+      "ids": false
+    }
+  ]
+}

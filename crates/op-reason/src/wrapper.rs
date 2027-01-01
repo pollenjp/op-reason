@@ -640,6 +640,7 @@ fn run_call(call: Arc<Call>, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         command: args::clip(&call.display, 300, "…"),
         notes,
         refs: collected.as_ref().and_then(refs::Collected::facts),
+        target: None,
     });
     // The runner needs both Windows paths: with an empty status path it could not leave the trace that keeps the
     // fallback from running op.exe a second time

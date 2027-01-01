@@ -589,6 +589,8 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
                 reason: args::clip(b.reason_of(i), 200, "…"),
                 own: c.own.is_some(),
                 command: args::clip(&args::display(&masked), 300, "…"),
+                target: None,
+                refs: None,
             }
         })
         .collect();
@@ -639,6 +641,7 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
         command: args::clip(&ctx.display, 300, "…"),
         notes: Vec::new(),
         refs: batch::merge_refs(&each).facts(),
+        target: None,
     };
     let until = start.epoch + hold::seconds(plan.minutes, &|k| std::env::var(k).ok());
     let hold_plan = plan_for(

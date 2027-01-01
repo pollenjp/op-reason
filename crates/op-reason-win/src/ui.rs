@@ -1014,6 +1014,7 @@ mod tests {
                 holder_reason: Some("why".into()),
             }],
             refs: None,
+            target: None,
         }
     }
 

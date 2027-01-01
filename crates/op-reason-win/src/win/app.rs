@@ -625,6 +625,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         command: args::clip(&ctx.display, 300, "…"),
         notes: Vec::new(),
         refs: collected.as_ref().and_then(refs::Collected::facts),
+        target: None,
     };
     let mut o = Outcome::default();
     let how = How {

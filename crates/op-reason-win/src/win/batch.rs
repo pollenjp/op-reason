@@ -525,6 +525,7 @@ pub(super) fn entry(lang: Lang, file: Option<OsString>) -> i32 {
         command: args::clip(&first, 300, "…"),
         notes: Vec::new(),
         refs: merged.facts(),
+        target: None,
     };
     let steps: Vec<BatchStep> = book
         .ones

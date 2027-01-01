@@ -370,6 +370,7 @@ fn declare(lang: Lang, file: OsString) -> i32 {
         command: args::clip(&ones[0].display, 300, "…"),
         notes,
         refs: merged.facts(),
+        target: None,
     };
     let status_file = run_dir.join("status.json");
     let op_win = launch::wslpath_w(&op_exe);
@@ -412,6 +413,8 @@ fn declare(lang: Lang, file: OsString) -> i32 {
                 reason: args::clip(&o.reason, 200, "…"),
                 own: o.own,
                 command: args::clip(&o.display, 300, "…"),
+                target: None,
+                refs: None,
             })
             .collect(),
         who: Some(who(call.session.as_deref())),

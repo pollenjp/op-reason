@@ -125,6 +125,48 @@ pub struct BatchCall {
     pub own: bool,
     /// The masked command, up to 300 characters.
     pub command: String,
+    /// The target item of this call (`op item` / `op document`), when it has one (design
+    /// `2027-01-01-item-links-design.md` §6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ItemTarget>,
+    /// The `op://` references this call reads, when it has any (§6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<Refs>,
+}
+
+/// The target item of an argument-targeted `op` call (`op item` / `op document`, design
+/// `2027-01-01-item-links-design.md` §3.2 and §6.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemTarget {
+    /// `item` or `document`.
+    pub kind: String,
+    /// `<itemName>` or `<itemID>`.
+    pub item: String,
+    /// `--vault` (or `--current-vault` for `op item move`), when given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
+    /// The call's last `--account` value (the payload only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+impl ItemTarget {
+    /// Each text as one line that shows what it holds ([`crate::invisible::line`]).
+    pub fn shown(&self) -> ItemTarget {
+        use crate::invisible::line;
+        let ItemTarget {
+            kind,
+            item,
+            vault,
+            account,
+        } = self;
+        ItemTarget {
+            kind: line(kind),
+            item: line(item),
+            vault: vault.as_deref().map(line),
+            account: account.as_deref().map(line),
+        }
+    }
 }
 
 /// Facts the launcher builds the window and toast texts from.
@@ -148,6 +190,10 @@ pub struct Facts {
     /// The `op://` references the call reads, when there are any (design `2026-11-17-refs-in-window-design.md` §3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refs: Option<Refs>,
+    /// The target item of an `op item` / `op document` call, when there is one (design
+    /// `2027-01-01-item-links-design.md` §6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ItemTarget>,
 }
 
 impl Facts {
@@ -168,6 +214,7 @@ impl Facts {
             command,
             notes,
             refs,
+            target,
         } = self;
         let FactsCaller {
             kind,
@@ -218,6 +265,7 @@ impl Facts {
                     account: opt(account),
                 },
             ),
+            target: target.as_ref().map(ItemTarget::shown),
         }
     }
 }
@@ -523,6 +571,7 @@ mod tests {
                 list: vec![format!("op://v/i/{rlo}f")],
                 account: None,
             }),
+            target: None,
         };
         let s = f.shown();
         let json = serde_json::to_string(&s).unwrap();
@@ -657,6 +706,7 @@ mod tests {
                     list: vec!["op://v/i/f".into(), "op://金庫/項目/欄".into()],
                     account: Some("my".into()),
                 }),
+                target: None,
             }),
             calls: Vec::new(),
             who: None,
@@ -687,12 +737,16 @@ mod tests {
                     reason: "片付ける".into(),
                     own: false,
                     command: "op item get".into(),
+                    target: None,
+                    refs: None,
                 },
                 BatchCall {
                     args64: vec!["aXRlbQ==".into()],
                     reason: "古い方を消す".into(),
                     own: true,
                     command: "op item delete x".into(),
+                    target: None,
+                    refs: None,
                 },
             ],
             ..Payload::default()
