@@ -17,6 +17,70 @@ pub enum Icon {
     Lock,
     /// The SSH relay: a key on the caution color.
     Key,
+    /// An automatic pre-stage metadata lookup: a magnifying glass on the accent color.
+    Lookup,
+}
+
+/// Geometry of [`Icon::Lookup`] (a magnifying glass) inside a 28×28 DIP header tile at `(x, y)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LookupGlass {
+    pub cx: f32,
+    pub cy: f32,
+    pub r: f32,
+    pub lens_stroke: f32,
+    pub handle_start: (f32, f32),
+    pub handle_end: (f32, f32),
+    pub handle_stroke: f32,
+}
+
+/// Places [`Icon::Lookup`] centered inside the 28×28 DIP tile starting at `(x, y)`.
+pub fn lookup_glass(x: f32, y: f32) -> LookupGlass {
+    LookupGlass {
+        cx: x + 12.2,
+        cy: y + 12.2,
+        r: 5.2,
+        lens_stroke: 2.2,
+        handle_start: (x + 15.9, y + 15.9),
+        handle_end: (x + 21.5, y + 21.5),
+        handle_stroke: 2.4,
+    }
+}
+
+/// One reassurance point in the pre-stage window's top calm banner: a bold `lead` followed by `detail`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalmPoint {
+    pub lead: String,
+    pub detail: String,
+}
+
+impl CalmPoint {
+    /// Returns the concatenated line and the UTF-16 code-unit length of `lead` for DirectWrite bold/color ranges.
+    pub fn text_and_lead_utf16(&self) -> (String, u32) {
+        let lead_u16 = self.lead.encode_utf16().count() as u32;
+        (format!("{}{}", self.lead, self.detail), lead_u16)
+    }
+}
+
+/// Dedicated visual hierarchy of `op-reason.exe`'s automatic pre-stage metadata lookup window: header pill badge,
+/// top calm reassurance banner (replacing the bottom yellow `!` warning), and low-emphasis bottom card summarizing the
+/// main request that triggered the lookup (not run yet).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreStage {
+    /// Header pill badge next to `op-reason` (`"AUTO"` / `"自動前段"`).
+    pub badge: String,
+    /// Three concise reassurance lines in the top calm banner.
+    pub calm: Vec<CalmPoint>,
+    /// Heading of the subdued bottom card (`"Triggered by (not run yet)"` /
+    /// `"きっかけになった本命リクエスト (まだ実行されません)"`).
+    pub trigger_head: String,
+    /// Compact main reason line inside the bottom card (`"Reason: …"` / `"理由: …"`).
+    pub trigger_reason: String,
+    /// Compact caller and place summary line inside the bottom card, with the caller dot kind.
+    pub trigger_context: (Option<ChipKind>, String),
+    /// Upcoming main command preview lines (`op item delete …`, or `[1/N] …` for a batch/pre-approval).
+    pub trigger_commands: Vec<String>,
+    /// Format template (`{0}` = omitted count) when a tall batch preview is clipped on a short screen.
+    pub trigger_more: String,
 }
 
 /// The reason, or the words that stand in its place.
@@ -341,6 +405,15 @@ pub struct View {
     pub band: Band,
     /// The red line with the shield (empty: none).
     pub footer: String,
+    /// Dedicated pre-stage metadata lookup layout parts (`Some` only on `build_resolve` windows).
+    pub pre_stage: Option<PreStage>,
+}
+
+impl View {
+    /// Whether this view represents the automatic pre-stage metadata lookup window.
+    pub fn is_pre_stage(&self) -> bool {
+        self.pre_stage.is_some()
+    }
 }
 
 /// `YYYY-MM-DD HH:MM:SS` as the time and the date; another form as it is, without a date.
@@ -1651,6 +1724,39 @@ mod tests {
             pill_hit(&r, Lang::En, 500.0, 112.0),
             None,
             "past the right edge"
+        );
+    }
+
+    #[test]
+    fn lookup_icon_geometry_and_calm_point_utf16_split() {
+        let icon = Icon::Lookup;
+        assert_ne!(icon, Icon::Lock);
+        assert_ne!(icon, Icon::Key);
+
+        let g = lookup_glass(10.0, 20.0);
+        // Lens and handle fit cleanly inside a 28x28 tile at (10, 20) with >= 4.5 DIP margin.
+        assert!(g.cx - g.r >= 10.0 + 4.5);
+        assert!(g.cy - g.r >= 20.0 + 4.5);
+        assert!(g.handle_end.0 <= 10.0 + 28.0 - 4.5);
+        assert!(g.handle_end.1 <= 20.0 + 28.0 - 4.5);
+        // Handle starts near the lens perimeter and extends down-right.
+        let dx = g.handle_start.0 - g.cx;
+        let dy = g.handle_start.1 - g.cy;
+        let dist = (dx * dx + dy * dy).sqrt();
+        assert!((dist - g.r).abs() < 0.6, "dist={dist}, r={}", g.r);
+        assert!(g.handle_end.0 > g.handle_start.0 + 3.0);
+        assert!(g.handle_end.1 > g.handle_start.1 + 3.0);
+
+        let pt = CalmPoint {
+            lead: "秘密値は読みません".into(),
+            detail: " (項目名・ID のみ / 読み取り専用)".into(),
+        };
+        let (full, lead_u16) = pt.text_and_lead_utf16();
+        assert_eq!(full, "秘密値は読みません (項目名・ID のみ / 読み取り専用)");
+        let units: Vec<u16> = full.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16_lossy(&units[..lead_u16 as usize]),
+            "秘密値は読みません"
         );
     }
 }

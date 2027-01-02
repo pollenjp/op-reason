@@ -348,8 +348,11 @@ References to read (10, from app.env.tpl):
   omitted, or `account.json` does not yet hold the account, `op-reason.exe` automatically runs a read-only metadata
   lookup stage first — `op item list [--vault <vault>] [--account <account>] --include-archive --format json` (which
   never returns secret field values), or `op account get [--account <account>] --format json` when only the account ID
-  is missing. Its window states that it is a read-only lookup of item names and IDs and previews the main command(s)
-  that will ask next; right after it finishes, `op-reason.exe` learns the account via `op whoami`, **closes the CLI
+  is missing. Its dedicated teal-styled window (**Internal lookup for item links**, marked with a magnifying-glass icon
+  and an **AUTO** badge, retreating to slate when `colors.normal.preset` is `teal`) puts a reassurance banner at the top
+  (not returned to the caller, no secret values read, signs out immediately), highlights the internal lookup command
+  running now, and tucks the main request's reason and command preview into a subdued **Triggered by (not run yet)**
+  card below; right after it finishes, `op-reason.exe` learns the account via `op whoami`, **closes the CLI
   session with `op signout --all`** so that the lookup approval can never carry over to the main command, and opens the
   main approval window with the resolved link and title (`not found` when nothing matched; `N matches` and up to eight
   candidate links when a title matched more than one item; `approved (metadata)` in `op-reason-log`). If the lookup is

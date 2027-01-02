@@ -280,33 +280,68 @@ For each incomplete target `(acct, want_vault, want_item)`:
 
 ### 5.1 Pre-stage resolution window (`op-reason.exe` only)
 
+To make it unmistakable in 0.2 seconds that an auto-inserted metadata lookup is **not** executing the caller's main
+command (nor returning anything to the caller), the pre-stage window uses a dedicated teal visual style and an inverted
+information hierarchy:
+
 ```text
-┌ [op-reason] 1Password CLI metadata lookup                          HH:MM:SS ▾ ┐
-│             op-reason · step 1 of 2: read-only metadata for item links        │
-├───────────────────────────────────────────────────────────────────────────────┤
-│ Reason                                                                        │
-│ Clean up the duplicate deploy token                                           │
-│ [● Claude Code (pid 42)] [□ owner/repo · main] [~/work]                       │
-│                                                                               │
-│ Metadata command to run now (read-only; signs out before the main approval)   │
-│ ① ┌─────────────────────────────────────────────────────────────────────────┐ │
-│   │ op item list --vault Private --include-archive --format json            │ │
-│   └─────────────────────────────────────────────────────────────────────────┘ │
-│                                                                               │
-│ Next (asks for its own approval after sign-out)                               │
-│   ▪ op item delete "deploy token" --vault Private                             │
-│                                                                               │
-│ (!) Approving this step only reads item names and IDs; op-reason closes the   │
-│     session with op signout --all before running the command above            │
-│ [ screen sketch: 1Password's prompt usually opens in the middle of screen ]   │
-│ [shield] Deny any 1Password approval prompt without this window  [EN | 日本語] │
-└───────────────────────────────────────────────────────────────────────────────┘
+┌ [🔍] [op-reason] [AUTO]                                             HH:MM:SS ▾ ┐
+│      Internal lookup for item links                                YYYY-MM-DD   │
+│      Auto-inserted by op-reason · not returned to caller                        │
+├─────────────────────────────────────────────────────────────────────────────────┤
+│ ╭─ [🛡✓] ─────────────────────────────────────────────────────────────────────╮ │
+│ │  ✓ Not returned to the caller (used only by op-reason to build item links)  │ │
+│ │  ✓ No secret values are read (item names and IDs only, read-only)           │ │
+│ │  ✓ Signs out immediately (op signout --all); the main command asks for its  │ │
+│ │    own approval                                                             │ │
+│ ╰─────────────────────────────────────────────────────────────────────────────╯ │
+│                                                                                 │
+│ Internal command running now                                                    │
+│ ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ │
+│ ┃ op item list --vault Private --include-archive --format json                ┃ │
+│ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ │
+│                                                                                 │
+│ ╭╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╮ │
+│ ╎ Triggered by (not run yet)                                                  ╎ │
+│ ╎ Reason: Clean up the duplicate deploy token                                 ╎ │
+│ ╎ ● Claude Code (pid 42) · owner/repo · main · ~/work                         ╎ │
+│ ╎ ─────────────────────────────────────────────────────────────────────────── ╎ │
+│ ╎ ▪ op item delete "deploy token" --vault Private                             ╎ │
+│ ╰╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╯ │
+│                                                                                 │
+│ [ screen sketch: 1Password's prompt usually opens in the middle of screen ]     │
+│ [shield] Deny any 1Password approval prompt without this window    [EN | 日本語] │
+└─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Uses `ResolveWords` in `ui.rs` (English and Japanese; language switch works live just like every other `op-reason.exe`
-  window).
-- For `--batch` and `--pre-approve`, the "Next" preview lists every main call in order:
-  `[1/N] <masked command>`, `[2/N] <masked command>`, … (all calls, up to `MAX_CALLS` = 10).
+- **Dedicated palette and outer accent frame**:
+  - Uses `TEAL_DARK` / `TEAL_LIGHT` (`theme::resolve_for_window`), plus a 2 DIP solid `Accent` outer client border and
+    Windows 11 DWM `DWMWA_BORDER_COLOR` in `palette.accent`.
+  - If the user set `colors.normal.preset` to `"teal"`, the pre-stage window automatically retreats to `SLATE_DARK` /
+    `SLATE_LIGHT` so it remains visually distinct from normal approval windows.
+  - When `OPREASON_TEST_WINDOW=1` is active, `TEST` mode's magenta palette, `[TEST]` badge, and dashed border keep
+    priority for test safety.
+- **Distinct header**:
+  - `look::Icon::Lookup` draws a magnifying glass on the `accent` tile (`on_accent` stroke).
+  - An outlined teal pill badge **`AUTO`** (EN) / **`自動前段`** (JA) sits next to `op-reason` (WCAG-AA >= 4.5:1 in both
+    dark and light).
+  - Title / caption: `Internal lookup for item links` / `リンク表示のための内部取得`; subtitle:
+    `Auto-inserted by op-reason · not returned to caller` / `op-reason が自動で実行 · 呼び出し元には返りません`.
+- **Top calm reassurance banner (no bottom yellow `!` warning)**:
+  - Placed at the very top of the body in emerald/teal calm colors (`calm_bg`, `calm_border`, `calm_title`,
+    `calm_text`, `calm_icon`, all WCAG-AA >= 4.5:1) with a shield-check icon and three check-marked points: not
+    returned to caller, no secret values read, and immediate `op signout --all` before the main approval.
+- **Inverted information hierarchy**:
+  - The caller's main `Reason` is **never** shown in 17pt bold at the top of the pre-stage window.
+  - Below the calm banner sits the primary focus: **Internal command running now** / **今実行する内部コマンド**, with
+    the `op item list …` or `op account get …` box framed in `Accent` (full-width 12pt monospace when a single query
+    runs; numbered state badges when multiple queries run across vaults/accounts).
+  - Below that sits a recessed, dashed-border secondary card (**Triggered by (not run yet)** /
+    **きっかけになった本命リクエスト (まだ実行されません)**) holding the main reason (`Reason: …` / `理由: …`), a
+    compact caller/place summary line, and the upcoming main command preview (`[1/N] <masked command>` for batches and
+    pre-approvals, gracefully clipped on short screens).
+  - The 1Password prompt guide band, anti-spoofing red footer, and live language switch (`ResolveWords` in `ui.rs`)
+    remain at the bottom.
 
 ### 5.2 Single-call main window (`op-reason.exe` and `launcher/launcher.ps1`)
 
@@ -498,7 +533,7 @@ forward-compatible:
   - `tests/windows/launcher.test.ps1` and `tests/windows/entry.test.ps1`: PowerShell entry + launcher `ui.target` and
     link click.
   - `.github/scripts/windows-exe-shots.ps1`: screenshots of single-call item link, batch with per-step resolved item
-    links and titles, and the pre-stage metadata lookup window.
+    links and titles, and the dedicated teal pre-stage lookup window in dark (JA and EN) and light (JA).
   - `go tool make-readme-svgs --check` and `go tool release-notes`: verify zero drift on checked needles and changelog.
 
 ## 10. Manual verification (`docs/manual-verification.md` / `.ja.md`)
@@ -533,3 +568,4 @@ Add a section `L1`–`L5` for real 1Password desktop app verification on Windows
 | Run pre-stage in the declaring `op-reason.exe` before spawning `op-reason.exe --hold`, passing resolved step links in `HoldPlan` | Keeps the holder process focused on holding only the main pre-approval session, and displays links in both Ask and Held windows |
 | Separate `Texts.target` (`ui.target`) from `Texts.refs` (`ui.refs`) on single calls, and move batch/pre-approve links onto `Step.links` (`ui.steps.items[i].links`) | Preserves full backward compatibility of `ui.refs` on single `op://` calls while placing batch/pre-approve links directly under each step's command box as requested |
 | Record pre-stage as `event: "resolve"` in `log.jsonl` (relayed from `--run` via `Status.resolve`) and classify pre-stage failures in `result::classify` | Records metadata lookups transparently on both Windows and WSL without secret values, while hooks watching `end.result` still see `denied` / `timeout` |
+| Style the pre-stage window with `TEAL_DARK` / `TEAL_LIGHT` (retreating to `SLATE_DARK` / `SLATE_LIGHT` when `colors.normal.preset` is `"teal"`, while keeping `TEST` priority under `OPREASON_TEST_WINDOW=1`), `Icon::Lookup`, `AUTO` / `自動前段` badge, top calm banner, and a recessed dashed-border `Triggered by (not run yet)` card | Prevents confusing an auto-inserted read-only internal lookup with a destructive main command, while preserving preset contrast and test-mode safety |

@@ -117,8 +117,8 @@ function Restore-AppTheme {
 $u = { param($s) [regex]::Unescape($s) }
 $TitleJa = & $u '1Password CLI \u306e\u627f\u8a8d\u306e\u4f9d\u983c'
 $TitleEn = '1Password CLI approval request'
-$ResolveTitleJa = & $u '1Password CLI \u306e\u9805\u76ee ID \u306e\u53d6\u5f97'
-$ResolveTitleEn = '1Password CLI metadata lookup'
+$ResolveTitleJa = & $u '\u30ea\u30f3\u30af\u8868\u793a\u306e\u305f\u3081\u306e\u5185\u90e8\u53d6\u5f97'
+$ResolveTitleEn = 'Internal lookup for item links'
 
 $Exe = (Resolve-Path $Exe).Path
 $FakeOp = (Resolve-Path $FakeOp).Path
@@ -428,9 +428,9 @@ try {
   $e = Start-Proc $Exe @('--pre-approve', 'end') @{}
   $e.WaitForExit()
 }
-# the window of an op call with references in the light mode
+# the window of an op call with references, and the pre-stage lookup window, in the light mode
 Set-AppTheme light
-foreach ($s in @($scenes | Where-Object { $_.name -eq '09-exe-refs-links-ja' })) { Invoke-Scene $s "$($s.name)-light" }
+foreach ($s in @($scenes | Where-Object { $_.name -in @('09-exe-refs-links-ja', '27-exe-resolve-prestage-ja') })) { Invoke-Scene $s "$($s.name)-light" }
 Set-AppTheme dark
 
 # Clicks the Japanese name at the right end of the window's language switch with the real mouse: 26 DIPs left of the client area's

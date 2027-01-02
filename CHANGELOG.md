@@ -12,11 +12,13 @@
   with zero extra commands and a single approval. When an item or vault is given by name, `--vault` is omitted, or the
   account ID is not yet in `account.json`, `op-reason.exe` automatically runs a read-only metadata pre-stage first
   (minimal coalesced `op item list [--vault <v>] [--account <a>] --include-archive --format json`, or
-  `op account get [--account <a>] --format json` when only the account ID is missing) in a dedicated window that
-  previews the upcoming main command(s), records the learned account via `op whoami`, and unconditionally closes the
-  CLI session with `op signout --all` (refusing to start the main phase if any query fails or `signout --all` does not
-  succeed) before opening the main approval window with resolved links and item titles (`not found` on 0 matches; up to
-  8 candidate links on duplicate titles; `event: "resolve"` / `approved (metadata)` in `op-reason-log`).
+  `op account get [--account <a>] --format json` when only the account ID is missing) in a dedicated teal-styled
+  pre-stage window (`Internal lookup for item links` / `リンク表示のための内部取得`, with a magnifying-glass icon,
+  `AUTO` / `自動前段` badge, top calm reassurance banner, and subdued `Triggered by (not run yet)` card; retreating to
+  slate when `colors.normal.preset` is `teal`), records the learned account via `op whoami`, and unconditionally closes
+  the CLI session with `op signout --all` (refusing to start the main phase if any query fails or `signout --all` does
+  not succeed) before opening the main approval window with resolved links and item titles (`not found` on 0 matches; up
+  to 8 candidate links on duplicate titles; `event: "resolve"` / `approved (metadata)` in `op-reason-log`).
 
 ## 0.15.0 — 2026-12-28
 

@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 
 use crate::account;
 use crate::look::{
-    self, Band, Chip, ChipKind, Icon, Reason, Sketch, Step, StepLink, StepState, Steps, View,
+    self, Band, CalmPoint, Chip, ChipKind, Icon, PreStage, Reason, Sketch, Step, StepLink,
+    StepState, Steps, View,
 };
 use crate::resolve::{Candidate, Outcome, ResolvedCall};
 
@@ -217,6 +218,11 @@ impl Both {
             Lang::En => &self.en,
             Lang::Ja => &self.ja,
         }
+    }
+
+    /// Whether these texts belong to the automatic pre-stage metadata lookup window.
+    pub fn is_pre_stage(&self) -> bool {
+        self.en.view.is_pre_stage() || self.ja.view.is_pre_stage()
     }
 }
 
@@ -505,39 +511,69 @@ pub fn build_batch(
     t
 }
 
-/// The words of `op-reason.exe`'s pre-stage metadata lookup window (design `2027-01-01-item-links-design.md` §5.1).
+/// The words of `op-reason.exe`'s automatic pre-stage metadata lookup window (design
+/// `2027-01-01-item-links-design.md` §5.1).
 #[derive(Debug)]
 pub struct ResolveWords {
+    pub badge: &'static str,
     pub title: &'static str,
     pub subtitle: &'static str,
+    pub calm: [(&'static str, &'static str); 3],
     pub label: &'static str,
-    pub next_one: &'static str,
-    pub next_many: &'static str,
-    pub note: &'static str,
+    pub trigger_head: &'static str,
+    pub trigger_reason: &'static str,
+    pub trigger_more: &'static str,
     pub not_found: &'static str,
     pub target_ambiguous: &'static str,
     pub ref_ambiguous: &'static str,
 }
 
 pub const RESOLVE_EN: ResolveWords = ResolveWords {
-    title: "1Password CLI metadata lookup",
-    subtitle: "op-reason · step 1 of 2: read-only metadata for item links",
-    label: "Metadata command to run now (read-only; signs out before the main approval)",
-    next_one: "Next (asks for its own approval after sign-out)",
-    next_many: "Next ({0} calls; asks for their own approval after sign-out)",
-    note: "Approving this step only reads item names and IDs; op-reason closes the session with op signout --all before running the command above",
+    badge: "AUTO",
+    title: "Internal lookup for item links",
+    subtitle: "Auto-inserted by op-reason · not returned to caller",
+    calm: [
+        (
+            "Not returned to the caller",
+            " (used only by op-reason to build item links)",
+        ),
+        (
+            "No secret values are read",
+            " (item names and IDs only, read-only)",
+        ),
+        (
+            "Signs out immediately (op signout --all);",
+            " the main command asks for its own approval",
+        ),
+    ],
+    label: "Internal command running now",
+    trigger_head: "Triggered by (not run yet)",
+    trigger_reason: "Reason: {0}",
+    trigger_more: "… and {0} more",
     not_found: "{0} — not found",
     target_ambiguous: "Target item ({0} matches)",
     ref_ambiguous: "{0} — {1} matches",
 };
 
 pub const RESOLVE_JA: ResolveWords = ResolveWords {
-    title: "1Password CLI の項目 ID の取得",
-    subtitle: "op-reason · 前段 (1/2): リンク用の項目 ID を取得 (読み取り専用)",
-    label: "今打つメタデータ取得コマンド (読み取り専用・取得後に sign out してから本命へ進みます)",
-    next_one: "このあと本命の承認を求めるコマンド (sign out 後に改めて確認)",
-    next_many: "このあと本命の承認を求める呼び出し ({0} 件・sign out 後に改めて確認)",
-    note: "ここで許可しても項目名と ID を読むだけです。直後に op signout --all でセッションを閉じてから、上の本命コマンドへ進みます",
+    badge: "自動前段",
+    title: "リンク表示のための内部取得",
+    subtitle: "op-reason が自動で実行 · 呼び出し元には返りません",
+    calm: [
+        (
+            "呼び出し元には渡りません",
+            " (op-reason のリンク表示にだけ使用)",
+        ),
+        ("秘密値は読みません", " (項目名・ID のみ / 読み取り専用)"),
+        (
+            "取得直後に自動で op signout --all",
+            " (本命は改めて承認が出ます)",
+        ),
+    ],
+    label: "今実行する内部コマンド",
+    trigger_head: "きっかけになった本命リクエスト (まだ実行されません)",
+    trigger_reason: "理由: {0}",
+    trigger_more: "… ほか {0} 件",
     not_found: "{0} — 見つかりません",
     target_ambiguous: "対象の項目 ({0} 件一致)",
     ref_ambiguous: "{0} — {1} 件一致",
@@ -997,6 +1033,8 @@ pub fn build_resolve(
     let mut t = build(f, lang, None);
     t.title = rw.title.to_owned();
     t.target = None;
+    t.refs = None;
+    t.view.icon = Icon::Lookup;
     t.view.subtitle = rw.subtitle.to_owned();
     t.view.steps = Some(Steps {
         label: rw.label.to_owned(),
@@ -1013,32 +1051,47 @@ pub fn build_resolve(
             })
             .collect(),
     });
-    let head = if next_commands.len() <= 1 {
-        rw.next_one.to_owned()
-    } else {
-        fill(rw.next_many, &[&next_commands.len().to_string()])
+    let reason_value = match &t.view.reason {
+        Reason::Given(r) => r.clone(),
+        Reason::Missing(m) => m.clone(),
     };
+    let dot_kind = t.view.chips.first().map(|c| c.kind);
+    let context_summary = t
+        .view
+        .chips
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
     let of = next_commands.len();
-    let preview: Vec<(String, Option<String>)> = next_commands
+    let trigger_commands: Vec<String> = next_commands
         .iter()
         .enumerate()
         .map(|(i, cmd)| {
             let clean = invisible::line(cmd);
-            let line = if of <= 1 {
+            if of <= 1 {
                 clean
             } else {
                 format!("[{}/{of}] {clean}", i + 1)
-            };
-            (line, None)
+            }
         })
         .collect();
-    t.refs = (!preview.is_empty()).then_some(RefLines {
-        head,
-        items: preview,
-        more: None,
-        hint: None,
+    t.view.pre_stage = Some(PreStage {
+        badge: rw.badge.to_owned(),
+        calm: rw
+            .calm
+            .iter()
+            .map(|(lead, detail)| CalmPoint {
+                lead: (*lead).to_owned(),
+                detail: (*detail).to_owned(),
+            })
+            .collect(),
+        trigger_head: rw.trigger_head.to_owned(),
+        trigger_reason: fill(rw.trigger_reason, &[&reason_value]),
+        trigger_context: (dot_kind, context_summary),
+        trigger_commands,
+        trigger_more: rw.trigger_more.to_owned(),
     });
-    t.view.notes.push(rw.note.to_owned());
     if let Some(first_q) = queries.first() {
         let f_shown = f.shown();
         let short = caller_short(Some(&f_shown), lang);
@@ -1370,6 +1423,7 @@ fn view(f: &Facts, lang: Lang) -> View {
             alert: false,
         },
         footer: t.footer.to_owned(),
+        pre_stage: None,
     }
 }
 
@@ -2363,18 +2417,102 @@ mod tests {
             &[StepState::Running],
             &["op item delete \"deploy token\" --vault Private".into()],
         );
-        assert!(pre.en.title.contains("metadata"));
-        assert!(pre.ja.title.contains("項目 ID"));
+        assert!(!both.en.view.is_pre_stage());
+        assert!(pre.en.view.is_pre_stage());
+        assert!(pre.ja.view.is_pre_stage());
+        assert_eq!(pre.en.view.icon, Icon::Lookup);
+        assert_eq!(pre.ja.view.icon, Icon::Lookup);
+        assert_eq!(pre.en.title, "Internal lookup for item links");
+        assert_eq!(pre.ja.title, "リンク表示のための内部取得");
         assert_eq!(
-            pre.en.refs.as_ref().unwrap().items[0].0,
-            "op item delete \"deploy token\" --vault Private"
+            pre.en.view.subtitle,
+            "Auto-inserted by op-reason · not returned to caller"
+        );
+        assert_eq!(
+            pre.ja.view.subtitle,
+            "op-reason が自動で実行 · 呼び出し元には返りません"
         );
         assert!(
-            pre.en
-                .view
-                .notes
-                .iter()
-                .any(|n| n.contains("signout --all"))
+            pre.en.refs.is_none() && pre.ja.refs.is_none(),
+            "main preview moves into the subdued trigger card instead of bottom refs"
+        );
+
+        let mut clean_f = f.clone();
+        clean_f.notes.clear();
+        clean_f.reason = "古いデプロイ用の API token の項目を消す".into();
+        let pre_clean = Both::build_resolve(
+            &clean_f,
+            &["op item list --vault Private --include-archive --format json".into()],
+            &[StepState::Running],
+            &[
+                "op item get \"deploy token\" --vault Private".into(),
+                "op item delete \"deploy token\" --vault Private".into(),
+            ],
+        );
+        assert!(
+            pre_clean.en.view.notes.is_empty() && pre_clean.ja.view.notes.is_empty(),
+            "yellow '!' warning note is replaced by the top calm banner"
+        );
+        assert_eq!(
+            pre_clean.en.view.steps.as_ref().unwrap().label,
+            "Internal command running now"
+        );
+        assert_eq!(
+            pre_clean.ja.view.steps.as_ref().unwrap().label,
+            "今実行する内部コマンド"
+        );
+
+        let ps_en = pre_clean.en.view.pre_stage.as_ref().expect("en pre_stage");
+        let ps_ja = pre_clean.ja.view.pre_stage.as_ref().expect("ja pre_stage");
+        assert_eq!(ps_en.badge, "AUTO");
+        assert_eq!(ps_ja.badge, "自動前段");
+        assert_eq!(ps_en.calm.len(), 3);
+        assert_eq!(ps_ja.calm.len(), 3);
+        assert!(ps_en.calm[0].lead.contains("Not returned to the caller"));
+        assert!(ps_en.calm[1].lead.contains("No secret values are read"));
+        assert!(ps_en.calm[2].lead.contains("op signout --all"));
+        assert!(ps_ja.calm[0].lead.contains("呼び出し元には渡りません"));
+        assert!(ps_ja.calm[1].lead.contains("秘密値は読みません"));
+        assert!(ps_ja.calm[2].lead.contains("op signout --all"));
+        assert_eq!(ps_en.trigger_head, "Triggered by (not run yet)");
+        assert_eq!(
+            ps_ja.trigger_head,
+            "きっかけになった本命リクエスト (まだ実行されません)"
+        );
+        assert_eq!(
+            ps_ja.trigger_reason,
+            "理由: 古いデプロイ用の API token の項目を消す"
+        );
+        assert_eq!(ps_en.trigger_context.0, Some(ChipKind::Claude));
+        assert!(ps_en.trigger_context.1.contains("Claude Code (pid 42)"));
+        assert_eq!(
+            ps_en.trigger_commands,
+            vec![
+                "[1/2] op item get \"deploy token\" --vault Private",
+                "[2/2] op item delete \"deploy token\" --vault Private",
+            ]
+        );
+
+        // Missing reason and invisible characters in pre-stage inputs are safely formatted.
+        let mut rlo_f = clean_f;
+        rlo_f.reason = String::new();
+        let pre_empty_reason = Both::build_resolve(
+            &rlo_f,
+            &["op account get --account team\u{202E} --format json".into()],
+            &[StepState::Running],
+            &["op item delete \u{200B}tok".into()],
+        );
+        let ps_empty_en = pre_empty_reason.en.view.pre_stage.as_ref().unwrap();
+        let ps_empty_ja = pre_empty_reason.ja.view.pre_stage.as_ref().unwrap();
+        assert_eq!(ps_empty_en.trigger_reason, "Reason: no reason given");
+        assert_eq!(ps_empty_ja.trigger_reason, "理由: 理由なし");
+        assert_eq!(
+            ps_empty_en.trigger_commands,
+            vec!["op item delete <U+200B>tok"]
+        );
+        assert_eq!(
+            pre_empty_reason.en.view.steps.as_ref().unwrap().items[0].code,
+            "op account get --account team<U+202E> --format json"
         );
     }
 

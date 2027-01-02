@@ -891,6 +891,7 @@ fn view(f: &Facts, phase: Phase, lang: Lang) -> View {
         status,
         band,
         footer,
+        pre_stage: None,
     }
 }
 

@@ -258,8 +258,9 @@ Desktop calls show clickable links to the 1Password items they target or read in
   - Otherwise, `op-reason.exe` (single desktop calls that did not pass in a holder and do not have `lock: skipped`,
     batches, and declaring `--pre-approve` calls) runs a read-only pre-stage before the main phase: minimal coalesced
     `op item list [--vault <v>] [--account <a>] --include-archive --format json` calls (or
-    `op account get [--account <a>] --format json` when only the account ID is missing), shown in a dedicated metadata
-    window that lists both the lookup command(s) and the upcoming main command(s).
+    `op account get [--account <a>] --format json` when only the account ID is missing), shown in a dedicated
+    teal-styled pre-stage window (`Icon::Lookup`, `AUTO` / `自動前段` badge, top calm banner, and subdued
+    `Triggered by (not run yet)` card; retreating to `SLATE_*` when `colors.normal.preset` is `teal`).
   - **Session isolation gate**: right after the lookup queries, `op-reason.exe` records learned `(id, host)` pairs via
     `op whoami [--account <a>] --format json` into `account.json`, then **unconditionally runs `op signout --all`**
     (also covered by `SignOut` drop guard) and refuses to start the main `op.exe` or `op-reason.exe --hold` unless

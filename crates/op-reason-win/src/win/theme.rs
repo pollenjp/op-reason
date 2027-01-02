@@ -41,11 +41,16 @@ pub fn current() -> Theme {
 
 /// Reads `settings.json` fresh and resolves the effective palette for `(theme, test_mode)`.
 pub fn configured_palette(theme: Theme, test_mode: bool) -> Palette {
+    configured_palette_for(theme, test_mode, false)
+}
+
+/// Reads `settings.json` fresh and resolves the effective palette for `(theme, test_mode, pre_stage)`.
+pub fn configured_palette_for(theme: Theme, test_mode: bool, pre_stage: bool) -> Palette {
     let text = app::settings_file()
         .and_then(|f| std::fs::read(f).ok())
         .map(|b| String::from_utf8_lossy(&b).into_owned());
     let values = settings::values(text.as_deref());
-    theme::resolve(theme, test_mode, &values.colors)
+    theme::resolve_for_window(theme, test_mode, pre_stage, &values.colors)
 }
 
 /// A color as Windows' COLORREF (`0x00BBGGRR`).
