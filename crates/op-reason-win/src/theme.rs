@@ -113,7 +113,7 @@ pub struct Palette {
     pub accent: Rgb,
     /// On the accent: the app badge label, Allow's text, the lock.
     pub on_accent: Rgb,
-    /// The relay's tile, "no reason given", the bar, "the tray", the notes' mark.
+    /// The relay's tile, "no reason given", the bar, "the tray", the notes' mark, and "not found" emphasis.
     pub caution: Rgb,
     /// On the caution color: the key, the "!" of a note.
     pub on_caution: Rgb,

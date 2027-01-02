@@ -363,7 +363,10 @@ information hierarchy:
         empty, and `<item_id>` alone if `title` is empty), linked.
       - From `op account get` (IDs were already on the command line): `"<item_id> (vault <vault_id>)"`, linked.
     - **0 matches**: `"<item> (vault <vault>) — not found"` (or `"<item> — not found"` when `--vault` was omitted;
-      Japanese `"… — 見つかりません"`), plain text.
+      Japanese `"… — 見つかりません"`), no link: the item/vault prefix stays normal text (`Ink::Text`, normal weight),
+      while the trailing `"— not found"` / `"— 見つかりません"` suffix is styled bold in `palette.caution` (yellow in
+      dark mode, deep amber in light mode, WCAG-AA >= 4.5:1) alongside a `palette.caution` 6×6 square marker so missing
+      items stand out from ordinary unlinked rows such as `op://$VAR`.
     - **Multiple (`N`) matches**: head `"Target item (N matches)"` / `"対象の項目 (N 件一致)"`, listing up to 8 linked
       candidate lines `"<title> · <vault_name> (<item_id>)"` (and `refs_more` `"and M more"` / `"ほか M 件"` if `N > 8`).
 - **`References to read` block** (`Texts.refs` for `op://` calls):
@@ -371,17 +374,22 @@ information hierarchy:
   - When `op-reason.exe` resolved name-based `op://` references in the pre-stage:
     - **1 match**: `"<op://…> — <title>"` (linked; if the reference already had an item ID rather than a name and was
       resolved via `op item list`, include `— <title>` when non-empty; via `op account get`, keep `"<op://…>"` linked).
-    - **0 matches**: `"<op://…> — not found"` / `"<op://…> — 見つかりません"`, plain text.
+    - **0 matches**: `"<op://…> — not found"` / `"<op://…> — 見つかりません"`, no link: `<op://…>` stays normal text
+      while `"— not found"` / `"— 見つかりません"` is styled bold in `palette.caution` with a `palette.caution` square
+      marker.
     - **Multiple (`N`) matches**: `"<op://…> — N matches"` / `"<op://…> — N 件一致"` (plain text), followed immediately
       by candidate link lines `"  ↳ <title> · <vault_name> (<item_id>)"` (capped so the block stays bounded, with
       `"and M more"` for any remaining candidates/references).
 
 ### 5.3 Batch (`--batch`) and pre-approval (`--pre-approve`) main windows
 
-- Each `look::Step` gains `links: Vec<StepLink>` (`text: String`, `url: Option<String>`) and `more: Option<String>`.
-- In `window.rs::steps`, directly underneath each step's command box (indented at `tx`, aligned with the step's box),
-  draw each `StepLink` with the 6×6 square and `&fonts.m11` layout (accent + underline + `Label.link` when `url` is
-  `Some`, hit-tested by `State::link_at` just like `Texts.refs`), followed by `step.more` in `Ink::Secondary` when set.
+- Each `look::Step` gains `links: Vec<StepLink>` (`text: String`, `url: Option<String>`,
+  `caution_suffix: Option<String>`) and `more: Option<String>` (`RefLines.items` shares `StepLink`).
+- In `window.rs::steps` and single-call `target` / `refs`, `Builder::link_row` draws each `StepLink` with the 6×6
+  square and `&fonts.m11` layout: accent + underline + `Label.link` when `url` is `Some` (hit-tested by
+  `State::link_at`), normal `Ink::Text` for plain lines, and bold `Ink::Caution` on the trailing `caution_suffix` UTF-16
+  range (re-measuring layout height after `SetFontWeight` so wrapped lines never overlap) with an `Ink::Caution` square
+  marker (dimmed to `Ink::Tertiary` on `StepState::NotRun` steps), followed by `step.more` in `Ink::Secondary` when set.
 - What goes into step `k`'s `links`:
   - If step `k` has an `ItemTarget`: its formatted target line(s) (1 link, not-found line, or `"N matches:"` + up to 8
     candidate links + `more`), using the exact same formatting as §5.2.
@@ -532,8 +540,9 @@ forward-compatible:
        calls.
   - `tests/windows/launcher.test.ps1` and `tests/windows/entry.test.ps1`: PowerShell entry + launcher `ui.target` and
     link click.
-  - `.github/scripts/windows-exe-shots.ps1`: screenshots of single-call item link, batch with per-step resolved item
-    links and titles, and the dedicated teal pre-stage lookup window in dark (JA and EN) and light (JA).
+  - `.github/scripts/windows-exe-shots.ps1`: screenshots of single-call item link, missing-item caution emphasis
+    (single-call JA and batch EN, dark and light), batch with per-step resolved item links and titles, and the
+    dedicated teal pre-stage lookup window in dark (JA and EN) and light (JA).
   - `go tool make-readme-svgs --check` and `go tool release-notes`: verify zero drift on checked needles and changelog.
 
 ## 10. Manual verification (`docs/manual-verification.md` / `.ja.md`)

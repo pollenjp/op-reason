@@ -314,12 +314,45 @@ pub enum StepState {
     NotRun,
 }
 
-/// One target item or reference line shown directly below a batch or pre-approval step's command box (design
-/// `2027-01-01-item-links-design.md` §5.3).
+/// One target item or reference line shown under the command box (single call) or a batch / pre-approval step's
+/// command box (design `2027-01-01-item-links-design.md` §5.2–§5.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepLink {
     pub text: String,
     pub url: Option<String>,
+    /// Trailing emphasis text (e.g. `"— not found"` / `"— 見つかりません"`) drawn bold in the caution color while the
+    /// preceding item/vault text stays normal weight and color.
+    pub caution_suffix: Option<String>,
+}
+
+impl StepLink {
+    /// A plain or clickable link line with no caution suffix.
+    pub fn new(text: String, url: Option<String>) -> Self {
+        Self {
+            text,
+            url,
+            caution_suffix: None,
+        }
+    }
+
+    /// Builds a line (`"{base} {suffix}"`) whose trailing `suffix` is emphasized bold in the caution color.
+    pub fn with_caution_suffix(base: &str, suffix: &str) -> Self {
+        Self {
+            text: format!("{base} {suffix}"),
+            url: None,
+            caution_suffix: (!suffix.is_empty()).then(|| suffix.to_owned()),
+        }
+    }
+
+    /// Returns `(start_utf16, len_utf16)` of `caution_suffix` inside `self.text` for DirectWrite partial styling, or
+    /// `None` when no non-empty suffix is set or `self.text` does not end with it.
+    pub fn caution_utf16_range(&self) -> Option<(u32, u32)> {
+        let suffix = self.caution_suffix.as_deref().filter(|s| !s.is_empty())?;
+        let prefix = self.text.strip_suffix(suffix)?;
+        let start = u32::try_from(prefix.encode_utf16().count()).ok()?;
+        let len = u32::try_from(suffix.encode_utf16().count()).ok()?;
+        Some((start, len))
+    }
 }
 
 /// One call of a batch in the window's list.
@@ -1758,5 +1791,81 @@ mod tests {
             String::from_utf16_lossy(&units[..lead_u16 as usize]),
             "秘密値は読みません"
         );
+    }
+
+    #[test]
+    fn step_link_caution_utf16_range_handles_ascii_japanese_emoji_and_edge_cases() {
+        let slice_utf16 = |link: &StepLink| -> Option<String> {
+            let (start, len) = link.caution_utf16_range()?;
+            let units: Vec<u16> = link.text.encode_utf16().collect();
+            let s = start as usize;
+            let e = s + len as usize;
+            assert_eq!(
+                e,
+                units.len(),
+                "caution suffix must reach end of UTF-16 text"
+            );
+            Some(String::from_utf16_lossy(&units[s..e]))
+        };
+
+        // ASCII target + English suffix
+        let en =
+            StepLink::with_caution_suffix("no-such-item-check-i4 (vault Private)", "— not found");
+        assert_eq!(en.text, "no-such-item-check-i4 (vault Private) — not found");
+        assert_eq!(en.caution_utf16_range(), Some((38, 11)));
+        assert_eq!(slice_utf16(&en).as_deref(), Some("— not found"));
+
+        // Mixed ASCII + Japanese vault label + Japanese suffix
+        let ja = StepLink::with_caution_suffix(
+            "no-such-item-check-i5 (保管庫 Private)",
+            "— 見つかりません",
+        );
+        assert_eq!(
+            ja.text,
+            "no-such-item-check-i5 (保管庫 Private) — 見つかりません"
+        );
+        assert_eq!(ja.caution_utf16_range(), Some((36, 9)));
+        assert_eq!(slice_utf16(&ja).as_deref(), Some("— 見つかりません"));
+
+        // Non-BMP emoji (surrogate pairs: 2 UTF-16 units each) + Japanese
+        let emoji = StepLink::with_caution_suffix("🔑 prod-key 🚀 (保管庫 🏦)", "— 見つかりません");
+        assert_eq!(slice_utf16(&emoji).as_deref(), Some("— 見つかりません"));
+
+        // op:// reference with not-found suffix
+        let ref_nf =
+            StepLink::with_caution_suffix("op://Private/missing-item/password", "— not found");
+        assert_eq!(slice_utf16(&ref_nf).as_deref(), Some("— not found"));
+
+        // Item name itself containing the suffix phrase: only the trailing status suffix is highlighted
+        let tricky =
+            StepLink::with_caution_suffix("item — not found (vault Private)", "— not found");
+        let (start, len) = tricky.caution_utf16_range().unwrap();
+        let units: Vec<u16> = tricky.text.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16_lossy(&units[..start as usize]),
+            "item — not found (vault Private) "
+        );
+        assert_eq!(
+            String::from_utf16_lossy(&units[start as usize..(start + len) as usize]),
+            "— not found"
+        );
+
+        // Plain / linked lines have no caution range even if their text ends with the words
+        let plain = StepLink::new("op://$ENV/item — not found".into(), None);
+        assert_eq!(plain.caution_utf16_range(), None);
+
+        // Mismatched or empty caution_suffix fails closed without panicking
+        let bad = StepLink {
+            text: "some item".into(),
+            url: None,
+            caution_suffix: Some("— not found".into()),
+        };
+        assert_eq!(bad.caution_utf16_range(), None);
+        let empty = StepLink {
+            text: "some item".into(),
+            url: None,
+            caution_suffix: Some(String::new()),
+        };
+        assert_eq!(empty.caution_utf16_range(), None);
     }
 }

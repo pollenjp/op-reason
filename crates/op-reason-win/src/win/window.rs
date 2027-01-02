@@ -763,6 +763,88 @@ impl Builder<'_> {
         Ok(h)
     }
 
+    /// Draws one target-item or `op://` reference row (leading 6×6 square + `&fonts.m11` layout): clickable links are
+    /// underlined in `Ink::Accent`, plain lines stay `Ink::Text`, and a trailing caution suffix (such as
+    /// `"— not found"` / `"— 見つかりません"`) is emphasized bold in `Ink::Caution` with a matching `Ink::Caution`
+    /// square (re-measuring layout height after applying bold so wrapped lines never overlap). When `faint` is true
+    /// (`StepState::NotRun`), the whole row dims to `Ink::Tertiary`. Returns the laid-out text height.
+    fn link_row(
+        &mut self,
+        item: &look::StepLink,
+        (x, y): (f32, f32),
+        text_w: f32,
+        faint: bool,
+    ) -> Result<f32> {
+        let fonts = self.f;
+        let ink = if faint {
+            Ink::Tertiary
+        } else if item.url.is_some() {
+            Ink::Accent
+        } else {
+            Ink::Text
+        };
+        let (layout, _, mut h) = fonts.text(&fonts.m11, &item.text, text_w)?;
+        let mut tints = Vec::new();
+        let caution = if item.url.is_none() {
+            item.caution_utf16_range()
+        } else {
+            None
+        };
+        if item.url.is_some() {
+            let length = item.text.encode_utf16().count() as u32;
+            // SAFETY: a valid layout; the range is its whole text.
+            unsafe {
+                layout.SetUnderline(
+                    true,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length,
+                    },
+                )?;
+            }
+        } else if !faint && let Some((start, length)) = caution {
+            // SAFETY: a valid layout; `(start, length)` is an exact UTF-16 suffix of `item.text`.
+            unsafe {
+                layout.SetFontWeight(
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: start,
+                        length,
+                    },
+                )?;
+                let mut m = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut m)?;
+                h = m.height;
+            }
+            tints.push((start, length, Ink::Caution));
+        }
+        self.labels.push(Label {
+            layout,
+            x: x + REF_INDENT,
+            y,
+            h,
+            ink,
+            tints,
+            link: item.url.clone(),
+            clip: None,
+        });
+        let line = h.min(REF_SIZE * 1.4);
+        let sq_ink = if faint {
+            Ink::Tertiary
+        } else if caution.is_some() {
+            Ink::Caution
+        } else {
+            Ink::CodePath
+        };
+        self.rect(
+            rect(x + 2.0, y + (line - 6.0) / 2.0, 6.0, 6.0),
+            1.5,
+            Some((sq_ink, 1.0)),
+            None,
+        );
+        Ok(h)
+    }
+
     fn rect(&mut self, r: Rect, radius: f32, fill: Option<(Ink, f32)>, stroke: Option<(Ink, f32)>) {
         self.parts.push(Part::Box {
             r,
@@ -1386,37 +1468,7 @@ impl Builder<'_> {
                 y += 4.0;
                 let link_w = (right - tx - REF_INDENT).max(60.0);
                 for item in &step.links {
-                    let ink = if faint {
-                        Ink::Tertiary
-                    } else if item.url.is_some() {
-                        Ink::Accent
-                    } else {
-                        Ink::Secondary
-                    };
-                    let (idx, _, h) =
-                        self.label(&fonts.m11, &item.text, (tx + REF_INDENT, y), link_w, ink)?;
-                    if let Some(url) = &item.url {
-                        let length = item.text.encode_utf16().count() as u32;
-                        // SAFETY: a valid layout; the range is its whole text.
-                        unsafe {
-                            self.labels[idx].layout.SetUnderline(
-                                true,
-                                DWRITE_TEXT_RANGE {
-                                    startPosition: 0,
-                                    length,
-                                },
-                            )?;
-                        }
-                        self.labels[idx].link = Some(url.clone());
-                    }
-                    let line = h.min(REF_SIZE * 1.4);
-                    let sq_ink = if faint { Ink::Tertiary } else { Ink::CodePath };
-                    self.rect(
-                        rect(tx + 2.0, y + (line - 6.0) / 2.0, 6.0, 6.0),
-                        1.5,
-                        Some((sq_ink, 1.0)),
-                        None,
-                    );
+                    let h = self.link_row(item, (tx, y), link_w, faint)?;
                     y += h + 2.0;
                 }
                 if let Some(more) = &step.more {
@@ -2496,40 +2548,8 @@ fn build(
             y += 12.0;
             let (_, _, h) = b.label(&fonts.f10, &r.head, (x0, y), width, Ink::Secondary)?;
             y += h + 4.0;
-            for (text, url) in &r.items {
-                let ink = if url.is_some() {
-                    Ink::Accent
-                } else {
-                    Ink::Text
-                };
-                let (i, _, h) = b.label(
-                    &fonts.m11,
-                    text,
-                    (x0 + REF_INDENT, y),
-                    width - REF_INDENT,
-                    ink,
-                )?;
-                if url.is_some() {
-                    let length = text.encode_utf16().count() as u32;
-                    // SAFETY: a valid layout; the range is its whole text.
-                    unsafe {
-                        b.labels[i].layout.SetUnderline(
-                            true,
-                            DWRITE_TEXT_RANGE {
-                                startPosition: 0,
-                                length,
-                            },
-                        )?;
-                    }
-                    b.labels[i].link = url.clone();
-                }
-                let line = h.min(REF_SIZE * 1.4);
-                b.rect(
-                    rect(x0 + 2.0, y + (line - 6.0) / 2.0, 6.0, 6.0),
-                    1.5,
-                    Some((Ink::CodePath, 1.0)),
-                    None,
-                );
+            for item in &r.items {
+                let h = b.link_row(item, (x0, y), width - REF_INDENT, false)?;
                 y += h + 2.0;
             }
             for line in [&r.more, &r.hint].into_iter().flatten() {
@@ -4902,5 +4922,321 @@ mod tests {
             tight.height,
             full.height
         );
+    }
+
+    #[test]
+    fn not_found_suffix_uses_bold_caution_across_single_batch_and_wrapping() {
+        use crate::resolve::{Candidate, Outcome, ResolvedCall};
+        use crate::ui::BatchStep;
+        use op_reason_core::batch::Effect;
+        use op_reason_core::contract::{
+            Facts as CoreFacts, FactsCaller, ItemTarget, Place, RefSource, Refs,
+        };
+
+        let weight_at = |layout: &IDWriteTextLayout, pos: u32| -> DWRITE_FONT_WEIGHT {
+            let mut w = DWRITE_FONT_WEIGHT_NORMAL;
+            // SAFETY: valid layout and stack out parameter; `pos` is inside the layout's UTF-16 text.
+            unsafe {
+                layout
+                    .GetFontWeight(pos, &mut w, None)
+                    .expect("GetFontWeight")
+            };
+            w
+        };
+        let metrics_of = |layout: &IDWriteTextLayout| -> DWRITE_TEXT_METRICS {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            // SAFETY: valid layout and stack out parameter.
+            unsafe { layout.GetMetrics(&mut m).expect("GetMetrics") };
+            m
+        };
+        let has_square = |layout: &Layout, ink: Ink| {
+            layout.parts.iter().any(|p| {
+                matches!(
+                    p,
+                    Part::Box {
+                        r,
+                        fill: Some((fill_ink, _)),
+                        stroke: None,
+                        ..
+                    } if *fill_ink == ink
+                        && (r.right - r.left - 6.0).abs() < 0.1
+                        && (r.bottom - r.top - 6.0).abs() < 0.1
+                )
+            })
+        };
+
+        let long_item = "🔑 very-long-missing-item-name-for-wrap-check-🚀";
+        let r = Refs {
+            total: 2,
+            from: vec![RefSource {
+                kind: "file".into(),
+                name: Some("app.env.tpl".into()),
+            }],
+            list: vec![
+                "op://$APP_ENV/sentry/dsn".into(),
+                "op://Private/missing-secret/token".into(),
+            ],
+            account: None,
+        };
+        let core_facts = CoreFacts {
+            time: "2027-01-02 21:00:00".into(),
+            caller: FactsCaller {
+                kind: "claude".into(),
+                pid: Some(4242),
+                session: Some("demo".into()),
+                detail: Some("Windows Terminal".into()),
+            },
+            herdr: None,
+            place: Place {
+                repo: Some("pollenjp/op-reason".into()),
+                branch: Some("feat/item-links".into()),
+                cwd: "~\\work\\op-reason".into(),
+            },
+            reason: "見つからない項目の強調描画を確認する".into(),
+            command: format!("op item delete \"{long_item}\" --vault Private"),
+            notes: Vec::new(),
+            refs: Some(r.clone()),
+            target: Some(ItemTarget {
+                kind: "item".into(),
+                item: long_item.into(),
+                vault: Some("Private".into()),
+                account: None,
+            }),
+        };
+        let single_resolved = ResolvedCall {
+            target: Some((
+                ItemTarget {
+                    kind: "item".into(),
+                    item: long_item.into(),
+                    vault: Some("Private".into()),
+                    account: None,
+                },
+                Outcome::NotFound,
+            )),
+            refs: Some((
+                r,
+                vec![
+                    ("op://$APP_ENV/sentry/dsn".into(), None),
+                    (
+                        "op://Private/missing-secret/token".into(),
+                        Some(Outcome::NotFound),
+                    ),
+                ],
+            )),
+        };
+        let single = Both::build_resolved(&core_facts, &single_resolved);
+
+        // SAFETY: DirectWrite factory for layout measurement.
+        let fonts = unsafe {
+            Fonts::new(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).expect("DirectWrite"))
+                .expect("fonts")
+        };
+
+        // Narrow width forces wrapping on the long emoji+Japanese+ASCII NotFound target line without losing range/height.
+        let ja_target_range = single.ja.target.as_ref().unwrap().items[0]
+            .caution_utf16_range()
+            .expect("ja target range");
+        let ja_ref_range = single.ja.refs.as_ref().unwrap().items[1]
+            .caution_utf16_range()
+            .expect("ja ref range");
+        let narrow_ja = lay_out(
+            &fonts,
+            &single.ja,
+            Lang::Ja,
+            220.0,
+            true,
+            10_000.0,
+            false,
+            false,
+        )
+        .expect("narrow ja layout");
+        let caution_labels: Vec<&Label> = narrow_ja
+            .labels
+            .iter()
+            .filter(|l| {
+                l.tints.iter().any(|&(_, _, ink)| ink == Ink::Caution) && l.ink == Ink::Text
+            })
+            .collect();
+        assert_eq!(
+            caution_labels.len(),
+            2,
+            "target NotFound and op:// NotFound (and NOT op://$APP_ENV) get caution tints"
+        );
+        assert_eq!(
+            caution_labels[0].tints,
+            vec![(ja_target_range.0, ja_target_range.1, Ink::Caution)]
+        );
+        assert_eq!(
+            caution_labels[1].tints,
+            vec![(ja_ref_range.0, ja_ref_range.1, Ink::Caution)]
+        );
+        let m_wrapped = metrics_of(&caution_labels[0].layout);
+        assert!(
+            m_wrapped.lineCount >= 2,
+            "narrow width wraps long NotFound line: lineCount={}",
+            m_wrapped.lineCount
+        );
+        assert!(
+            (caution_labels[0].h - m_wrapped.height).abs() < 0.01,
+            "Label.h matches re-measured height after bold: {} vs {}",
+            caution_labels[0].h,
+            m_wrapped.height
+        );
+        assert_eq!(
+            weight_at(&caution_labels[0].layout, 0),
+            DWRITE_FONT_WEIGHT_NORMAL,
+            "item name stays normal weight"
+        );
+        assert_eq!(
+            weight_at(&caution_labels[0].layout, ja_target_range.0 - 1),
+            DWRITE_FONT_WEIGHT_NORMAL,
+            "space before suffix stays normal weight"
+        );
+        assert_eq!(
+            weight_at(&caution_labels[0].layout, ja_target_range.0),
+            DWRITE_FONT_WEIGHT_BOLD,
+            "em-dash starts bold range"
+        );
+        assert_eq!(
+            weight_at(
+                &caution_labels[0].layout,
+                ja_target_range.0 + ja_target_range.1 - 1
+            ),
+            DWRITE_FONT_WEIGHT_BOLD,
+            "last char of suffix stays bold"
+        );
+        assert!(
+            has_square(&narrow_ja, Ink::Caution),
+            "NotFound row uses Ink::Caution marker"
+        );
+        assert!(
+            has_square(&narrow_ja, Ink::CodePath),
+            "plain op://$APP_ENV row keeps Ink::CodePath marker"
+        );
+
+        // Batch: step 1 linked, step 2 Waiting NotFound (bold caution), step 3 NotRun NotFound (faint Tertiary).
+        let batch_steps = vec![
+            BatchStep {
+                reason: None,
+                command: "op item get \"deploy token\" --vault Private".into(),
+                effect: Effect::Read,
+            },
+            BatchStep {
+                reason: None,
+                command: "op item delete \"no-such-item-check-i5\" --vault Private".into(),
+                effect: Effect::Delete,
+            },
+            BatchStep {
+                reason: None,
+                command: "op item delete \"skipped-missing\" --vault Private".into(),
+                effect: Effect::Delete,
+            },
+        ];
+        let batch_resolved = vec![
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "deploy token".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::Resolved {
+                        account_id: Some("ABCDEFGHIJKLMNOPQRSTUVWXYZ".into()),
+                        candidate: Candidate {
+                            vault_id: "abcdefghijklmnopqrstuvwxyz".into(),
+                            vault_name: "Private".into(),
+                            item_id: "0123456789abcdefghijklmnop".into(),
+                            title: "deploy token".into(),
+                        },
+                    },
+                )),
+                refs: None,
+            },
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "no-such-item-check-i5".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::NotFound,
+                )),
+                refs: None,
+            },
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "skipped-missing".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::NotFound,
+                )),
+                refs: None,
+            },
+        ];
+        let batch = Both::build_batch_resolved(
+            &core_facts,
+            &batch_steps,
+            &batch_resolved,
+            &[StepState::Done, StepState::Running, StepState::NotRun],
+        );
+        let batch_en = lay_out(
+            &fonts,
+            &batch.en,
+            Lang::En,
+            476.0,
+            true,
+            10_000.0,
+            false,
+            false,
+        )
+        .expect("batch en layout");
+        let en_nf_range = batch.en.view.steps.as_ref().unwrap().items[1].links[0]
+            .caution_utf16_range()
+            .expect("batch step 2 range");
+        let batch_caution: Vec<&Label> = batch_en
+            .labels
+            .iter()
+            .filter(|l| {
+                l.ink != Ink::BandText && l.tints.iter().any(|&(_, _, ink)| ink == Ink::Caution)
+            })
+            .collect();
+        assert_eq!(
+            batch_caution.len(),
+            1,
+            "only active NotFound step (not NotRun step) gets bold caution suffix"
+        );
+        assert_eq!(batch_caution[0].ink, Ink::Text);
+        assert_eq!(
+            batch_caution[0].tints,
+            vec![(en_nf_range.0, en_nf_range.1, Ink::Caution)]
+        );
+        assert_eq!(
+            weight_at(&batch_caution[0].layout, 0),
+            DWRITE_FONT_WEIGHT_NORMAL
+        );
+        assert_eq!(
+            weight_at(&batch_caution[0].layout, en_nf_range.0),
+            DWRITE_FONT_WEIGHT_BOLD
+        );
+
+        // Smoke-paint real Direct2D window for both JA single-call and EN batch with NotFound rows.
+        let w = Window::create_with_test_mode(&single, Lang::Ja, false, Box::new(|_| {}), false)
+            .expect("single not-found window");
+        w.draw_without_gpu();
+        w.show();
+        pump_for(Duration::from_millis(60));
+        assert!(w.painted(), "Direct2D painted single-call NotFound window");
+
+        let wb = Window::create_with_test_mode(&batch, Lang::En, false, Box::new(|_| {}), false)
+            .expect("batch not-found window");
+        wb.draw_without_gpu();
+        wb.show();
+        pump_for(Duration::from_millis(60));
+        assert!(wb.painted(), "Direct2D painted batch NotFound window");
     }
 }

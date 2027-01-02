@@ -383,6 +383,9 @@ pub struct HoldStepLink {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Trailing emphasis text (e.g. `"— not found"` / `"— 見つかりません"`) styled bold in the caution color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caution_suffix: Option<String>,
 }
 
 /// The rendered target/reference lines of one step of a pre-approval in English and Japanese (`HoldPlan.steps`).
@@ -715,19 +718,52 @@ mod tests {
         assert!(old.steps.is_empty());
         let mut plan = old;
         plan.steps.push(HoldStepLinks {
-            en: vec![HoldStepLink {
-                text: "deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)".into(),
-                url: Some("onepassword://view-item?a=ABCDEFGHIJKLMNOPQRSTUVWXYZ&v=abcdefghijklmnopqrstuvwxyz&i=kv2xr7c3fy6bqpuxl5ttm4wa3e".into()),
-            }],
+            en: vec![
+                HoldStepLink {
+                    text: "deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)".into(),
+                    url: Some("onepassword://view-item?a=ABCDEFGHIJKLMNOPQRSTUVWXYZ&v=abcdefghijklmnopqrstuvwxyz&i=kv2xr7c3fy6bqpuxl5ttm4wa3e".into()),
+                    caution_suffix: None,
+                },
+                HoldStepLink {
+                    text: "missing-item (vault Private) — not found".into(),
+                    url: None,
+                    caution_suffix: Some("— not found".into()),
+                },
+            ],
             en_more: None,
-            ja: vec![HoldStepLink {
-                text: "deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)".into(),
-                url: Some("onepassword://view-item?a=ABCDEFGHIJKLMNOPQRSTUVWXYZ&v=abcdefghijklmnopqrstuvwxyz&i=kv2xr7c3fy6bqpuxl5ttm4wa3e".into()),
-            }],
+            ja: vec![
+                HoldStepLink {
+                    text: "deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)".into(),
+                    url: Some("onepassword://view-item?a=ABCDEFGHIJKLMNOPQRSTUVWXYZ&v=abcdefghijklmnopqrstuvwxyz&i=kv2xr7c3fy6bqpuxl5ttm4wa3e".into()),
+                    caution_suffix: None,
+                },
+                HoldStepLink {
+                    text: "missing-item (保管庫 Private) — 見つかりません".into(),
+                    url: None,
+                    caution_suffix: Some("— 見つかりません".into()),
+                },
+            ],
             ja_more: None,
         });
         let json = serde_json::to_string(&plan).unwrap();
         let back: HoldPlan = serde_json::from_str(&json).unwrap();
         assert_eq!(back, plan);
+        // Legacy HoldStepLink JSON without `caution_suffix` still deserializes cleanly with `None`.
+        let legacy: HoldStepLink =
+            serde_json::from_str(r#"{"text":"op://$ENV/db/password"}"#).unwrap();
+        assert_eq!(
+            legacy,
+            HoldStepLink {
+                text: "op://$ENV/db/password".into(),
+                url: None,
+                caution_suffix: None,
+            }
+        );
+        assert!(
+            !serde_json::to_string(&legacy)
+                .unwrap()
+                .contains("caution_suffix"),
+            "None caution_suffix is omitted from JSON"
+        );
     }
 }

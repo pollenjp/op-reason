@@ -344,6 +344,16 @@ $reasonDeleteJa = & $u '\u53e4\u3044\u30c7\u30d7\u30ed\u30a4\u7528\u306e API tok
 $idDeleteArgs = @('--reason', $reasonDeleteJa, 'item', 'delete', 'kv2xr7c3fy6bqpuxl5ttm4wa3e', '--vault', 'abcdefghijklmnopqrstuvwxyz')
 $namedDeleteArgsJa = @('--reason', $reasonDeleteJa, 'item', 'delete', 'deploy token', '--vault', 'Private')
 $namedDeleteArgsEn = @('--reason', 'Delete the duplicate deploy token item', 'item', 'delete', 'deploy token', '--vault', 'Private')
+$missingDeleteArgsJa = @('--reason', $reasonDeleteJa, 'item', 'delete', 'no-such-item', '--vault', 'Private')
+$batchNotFoundEn = Join-Path $work 'batch-notfound-en.json'
+Set-Content -LiteralPath $batchNotFoundEn -Encoding utf8NoBOM -Value (ConvertTo-Json -Depth 6 -InputObject ([ordered]@{
+  reason = 'Inspect resolved link and missing items before deleting'
+  calls  = @(
+    [ordered]@{ args = @('item', 'get', 'deploy token', '--vault', 'Private', '--fields', 'notesPlain') },
+    [ordered]@{ args = @('item', 'delete', 'missing-deploy-token', '--vault', 'Private'); reason = 'Delete the missing item' },
+    [ordered]@{ args = @('read', 'op://Private/missing-secret/token'); reason = 'Read a missing reference' }
+  )
+}))
 $scenes = @(
   @{ name = '01-exe-claude-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = @('--reason', $reasonJa) + $readArgs },
   @{ name = '02-entry-claude-ja'; title = $TitleJa; entry = $true; env = $claudeEnv; args = @('--reason', $reasonJa) + $readArgs },
@@ -370,7 +380,11 @@ $scenes = @(
   @{ name = '27-exe-resolve-prestage-en'; title = $ResolveTitleEn;
      env = (@{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000'; FAKE_RESOLVE_SLEEP_MS = '4000'; FAKE_SLEEP_MS = '100' } + $resolveMetaEnv);
      args = $namedDeleteArgsEn },
-  @{ name = '28-exe-item-link-resolved-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = $namedDeleteArgsJa }
+  @{ name = '28-exe-item-link-resolved-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = $namedDeleteArgsJa },
+  @{ name = '29-exe-item-link-notfound-ja'; title = $TitleJa; env = ($claudeEnv + $resolveMetaEnv); args = $missingDeleteArgsJa },
+  @{ name = '30-exe-batch-notfound-en'; title = $TitleEn;
+     env = (@{ OPREASON_LANG = 'en'; WT_SESSION = '00000000-0000-0000-0000-000000000000'; FAKE_SLEEP_MS = '2000' } + $resolveMetaEnv);
+     args = @('--batch', $batchNotFoundEn) }
 )
 # Minimize the runner's own windows (its console shows job logs), so that the screen shot shows only our window.
 (New-Object -ComObject Shell.Application).MinimizeAll()
@@ -428,9 +442,9 @@ try {
   $e = Start-Proc $Exe @('--pre-approve', 'end') @{}
   $e.WaitForExit()
 }
-# the window of an op call with references, and the pre-stage lookup window, in the light mode
+# the window of an op call with references, the pre-stage lookup window, and the not-found emphasis scenes in light mode
 Set-AppTheme light
-foreach ($s in @($scenes | Where-Object { $_.name -in @('09-exe-refs-links-ja', '27-exe-resolve-prestage-ja') })) { Invoke-Scene $s "$($s.name)-light" }
+foreach ($s in @($scenes | Where-Object { $_.name -in @('09-exe-refs-links-ja', '27-exe-resolve-prestage-ja', '29-exe-item-link-notfound-ja', '30-exe-batch-notfound-en') })) { Invoke-Scene $s "$($s.name)-light" }
 Set-AppTheme dark
 
 # Clicks the Japanese name at the right end of the window's language switch with the real mouse: 26 DIPs left of the client area's
