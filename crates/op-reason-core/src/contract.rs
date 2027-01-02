@@ -125,6 +125,48 @@ pub struct BatchCall {
     pub own: bool,
     /// The masked command, up to 300 characters.
     pub command: String,
+    /// The target item of this call (`op item` / `op document`), when it has one (design
+    /// `2027-01-01-item-links-design.md` §6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ItemTarget>,
+    /// The `op://` references this call reads, when it has any (§6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<Refs>,
+}
+
+/// The target item of an argument-targeted `op` call (`op item` / `op document`, design
+/// `2027-01-01-item-links-design.md` §3.2 and §6.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemTarget {
+    /// `item` or `document`.
+    pub kind: String,
+    /// `<itemName>` or `<itemID>`.
+    pub item: String,
+    /// `--vault` (or `--current-vault` for `op item move`), when given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
+    /// The call's last `--account` value (the payload only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+impl ItemTarget {
+    /// Each text as one line that shows what it holds ([`crate::invisible::line`]).
+    pub fn shown(&self) -> ItemTarget {
+        use crate::invisible::line;
+        let ItemTarget {
+            kind,
+            item,
+            vault,
+            account,
+        } = self;
+        ItemTarget {
+            kind: line(kind),
+            item: line(item),
+            vault: vault.as_deref().map(line),
+            account: account.as_deref().map(line),
+        }
+    }
 }
 
 /// Facts the launcher builds the window and toast texts from.
@@ -148,6 +190,10 @@ pub struct Facts {
     /// The `op://` references the call reads, when there are any (design `2026-11-17-refs-in-window-design.md` §3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refs: Option<Refs>,
+    /// The target item of an `op item` / `op document` call, when there is one (design
+    /// `2027-01-01-item-links-design.md` §6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ItemTarget>,
 }
 
 impl Facts {
@@ -168,6 +214,7 @@ impl Facts {
             command,
             notes,
             refs,
+            target,
         } = self;
         let FactsCaller {
             kind,
@@ -218,6 +265,7 @@ impl Facts {
                     account: opt(account),
                 },
             ),
+            target: target.as_ref().map(ItemTarget::shown),
         }
     }
 }
@@ -388,6 +436,43 @@ pub struct Status {
     /// A call that ran in a holder (a pass), or the first call of a pre-approval: what the holder said.
     #[serde(default)]
     pub hold: Option<StatusHold>,
+    /// Pre-stage metadata resolution (`op item list` / `op account get`), when `op-reason.exe` ran one before the main
+    /// call (design `2027-01-01-item-links-design.md` §6.2).
+    #[serde(default)]
+    pub resolve: Option<ResolveStatus>,
+}
+
+/// What the pre-stage metadata resolution did (`status.resolve`, design `2027-01-01-item-links-design.md` §6.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveStatus {
+    /// When the pre-stage started and ended (UNIX seconds).
+    #[serde(default)]
+    pub start: i64,
+    #[serde(default)]
+    pub end: i64,
+    /// Each pre-stage command's masked arguments (without `op`).
+    #[serde(default)]
+    pub commands: Vec<Vec<String>>,
+    /// `approved`, `denied`, `timeout`, `failed` or `interrupted`.
+    #[serde(default)]
+    pub result: String,
+    /// Exit code of the pre-stage (`0` when every pre-stage command and `signout --all` succeeded).
+    #[serde(default)]
+    pub exit: i32,
+    #[serde(default)]
+    pub window: String,
+    #[serde(default)]
+    pub toast: String,
+    #[serde(default)]
+    pub others: i64,
+    #[serde(default)]
+    pub signout: String,
+    #[serde(default)]
+    pub matched: usize,
+    #[serde(default)]
+    pub missing: usize,
+    #[serde(default)]
+    pub ambiguous: usize,
 }
 
 /// The status's `hold` (design `2026-12-06-batch-approval-design.md` §4).
@@ -523,6 +608,7 @@ mod tests {
                 list: vec![format!("op://v/i/{rlo}f")],
                 account: None,
             }),
+            target: None,
         };
         let s = f.shown();
         let json = serde_json::to_string(&s).unwrap();
@@ -657,6 +743,7 @@ mod tests {
                     list: vec!["op://v/i/f".into(), "op://金庫/項目/欄".into()],
                     account: Some("my".into()),
                 }),
+                target: None,
             }),
             calls: Vec::new(),
             who: None,
@@ -687,12 +774,16 @@ mod tests {
                     reason: "片付ける".into(),
                     own: false,
                     command: "op item get".into(),
+                    target: None,
+                    refs: None,
                 },
                 BatchCall {
                     args64: vec!["aXRlbQ==".into()],
                     reason: "古い方を消す".into(),
                     own: true,
                     command: "op item delete x".into(),
+                    target: None,
+                    refs: None,
                 },
             ],
             ..Payload::default()
@@ -735,5 +826,24 @@ mod tests {
             serde_json::from_str(r#"{"total":1,"list":["op://a/b/c"],"later":true}"#).unwrap();
         assert_eq!(refs.from, Vec::new());
         assert_eq!(refs.account, None);
+    }
+
+    #[test]
+    fn status_resolve_parses_when_present_and_defaults_to_none() {
+        let st = Status::parse(
+            r#"{"started":false,"exit":1,"resolve":{"start":10,"end":12,"commands":[["item","list","--vault","Private","--include-archive","--format","json"]],"result":"denied","exit":1,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":0,"missing":0,"ambiguous":0}}"#,
+        )
+        .unwrap();
+        let r = st.resolve.unwrap();
+        assert_eq!((r.start, r.end, r.exit), (10, 12, 1));
+        assert_eq!(r.result, "denied");
+        assert_eq!(r.signout, "ok");
+        assert_eq!(r.commands.len(), 1);
+        assert_eq!(
+            Status::parse(r#"{"started":true,"exit":0}"#)
+                .unwrap()
+                .resolve,
+            None
+        );
     }
 }

@@ -113,7 +113,7 @@ pub struct Palette {
     pub accent: Rgb,
     /// On the accent: the app badge label, Allow's text, the lock.
     pub on_accent: Rgb,
-    /// The relay's tile, "no reason given", the bar, "the tray", the notes' mark.
+    /// The relay's tile, "no reason given", the bar, "the tray", the notes' mark, and "not found" emphasis.
     pub caution: Rgb,
     /// On the caution color: the key, the "!" of a note.
     pub on_caution: Rgb,
@@ -149,6 +149,26 @@ pub struct Palette {
     pub test_pill_bg: Rgb,
     /// The `TEST` badge pill text in test mode.
     pub test_pill_fg: Rgb,
+    /// The `AUTO` / `自動前段` badge pill background in pre-stage windows.
+    pub auto_pill_bg: Rgb,
+    /// The `AUTO` / `自動前段` badge pill text in pre-stage windows.
+    pub auto_pill_fg: Rgb,
+    /// The `AUTO` / `自動前段` badge pill border in pre-stage windows.
+    pub auto_pill_border: Rgb,
+    /// The top calm reassurance banner background in pre-stage windows.
+    pub calm_bg: Rgb,
+    /// The top calm reassurance banner border in pre-stage windows.
+    pub calm_border: Rgb,
+    /// The top calm reassurance banner bold lead text in pre-stage windows.
+    pub calm_title: Rgb,
+    /// The top calm reassurance banner supporting text in pre-stage windows.
+    pub calm_text: Rgb,
+    /// The top calm reassurance banner shield and check-mark icon in pre-stage windows.
+    pub calm_icon: Rgb,
+    /// The low-emphasis secondary card background in pre-stage windows.
+    pub sub_card_bg: Rgb,
+    /// The low-emphasis secondary card border in pre-stage windows.
+    pub sub_card_border: Rgb,
 }
 
 /// 1Password-aligned blue dark palette (op-reason default).
@@ -188,6 +208,16 @@ pub const BLUE_DARK: Palette = Palette {
     tree: Rgb::hex(0x5b7aa3),
     test_pill_bg: Rgb::hex(0x4a1259),
     test_pill_fg: Rgb::hex(0xf5d0fe),
+    auto_pill_bg: Rgb::hex(0x0d3b35),
+    auto_pill_fg: Rgb::hex(0x99f6e4),
+    auto_pill_border: Rgb::hex(0x2dd4bf),
+    calm_bg: Rgb::hex(0x113328),
+    calm_border: Rgb::hex(0x268c74),
+    calm_title: Rgb::hex(0xd1fae5),
+    calm_text: Rgb::hex(0x8ce8c8),
+    calm_icon: Rgb::hex(0x34d399),
+    sub_card_bg: Rgb::hex(0x0c1524),
+    sub_card_border: Rgb::hex(0x264269),
 };
 
 /// 1Password-aligned blue light palette (op-reason default).
@@ -227,6 +257,16 @@ pub const BLUE_LIGHT: Palette = Palette {
     tree: Rgb::hex(0x96b3d6),
     test_pill_bg: Rgb::hex(0xf5d0fe),
     test_pill_fg: Rgb::hex(0x701a75),
+    auto_pill_bg: Rgb::hex(0xccfbf1),
+    auto_pill_fg: Rgb::hex(0x0f524d),
+    auto_pill_border: Rgb::hex(0x0d9488),
+    calm_bg: Rgb::hex(0xe3faf2),
+    calm_border: Rgb::hex(0x34b399),
+    calm_title: Rgb::hex(0x064e3b),
+    calm_text: Rgb::hex(0x0f5c4a),
+    calm_icon: Rgb::hex(0x0b6e55),
+    sub_card_bg: Rgb::hex(0xecf3fc),
+    sub_card_border: Rgb::hex(0xb0ccf2),
 };
 
 /// Warm amber / gold dark palette.
@@ -266,6 +306,16 @@ pub const AMBER_DARK: Palette = Palette {
     tree: Rgb::hex(0x8c714d),
     test_pill_bg: Rgb::hex(0x4a1259),
     test_pill_fg: Rgb::hex(0xf5d0fe),
+    auto_pill_bg: Rgb::hex(0x0d3b35),
+    auto_pill_fg: Rgb::hex(0x99f6e4),
+    auto_pill_border: Rgb::hex(0x2dd4bf),
+    calm_bg: Rgb::hex(0x113328),
+    calm_border: Rgb::hex(0x268c74),
+    calm_title: Rgb::hex(0xd1fae5),
+    calm_text: Rgb::hex(0x8ce8c8),
+    calm_icon: Rgb::hex(0x34d399),
+    sub_card_bg: Rgb::hex(0x1a140e),
+    sub_card_border: Rgb::hex(0x594428),
 };
 
 /// Warm amber / gold light palette.
@@ -305,6 +355,16 @@ pub const AMBER_LIGHT: Palette = Palette {
     tree: Rgb::hex(0xc2a87e),
     test_pill_bg: Rgb::hex(0xf5d0fe),
     test_pill_fg: Rgb::hex(0x701a75),
+    auto_pill_bg: Rgb::hex(0xccfbf1),
+    auto_pill_fg: Rgb::hex(0x0f524d),
+    auto_pill_border: Rgb::hex(0x0d9488),
+    calm_bg: Rgb::hex(0xe3faf2),
+    calm_border: Rgb::hex(0x34b399),
+    calm_title: Rgb::hex(0x064e3b),
+    calm_text: Rgb::hex(0x0f5c4a),
+    calm_icon: Rgb::hex(0x0b6e55),
+    sub_card_bg: Rgb::hex(0xf7efe2),
+    sub_card_border: Rgb::hex(0xd6bc92),
 };
 
 /// Cool teal dark palette.
@@ -344,6 +404,16 @@ pub const TEAL_DARK: Palette = Palette {
     tree: Rgb::hex(0x4f8a7d),
     test_pill_bg: Rgb::hex(0x4a1259),
     test_pill_fg: Rgb::hex(0xf5d0fe),
+    auto_pill_bg: Rgb::hex(0x0d3b35),
+    auto_pill_fg: Rgb::hex(0x99f6e4),
+    auto_pill_border: Rgb::hex(0x2dd4bf),
+    calm_bg: Rgb::hex(0x113328),
+    calm_border: Rgb::hex(0x268c74),
+    calm_title: Rgb::hex(0xd1fae5),
+    calm_text: Rgb::hex(0x8ce8c8),
+    calm_icon: Rgb::hex(0x34d399),
+    sub_card_bg: Rgb::hex(0x0c1b18),
+    sub_card_border: Rgb::hex(0x26544b),
 };
 
 /// Cool teal light palette.
@@ -383,6 +453,16 @@ pub const TEAL_LIGHT: Palette = Palette {
     tree: Rgb::hex(0x83b8ac),
     test_pill_bg: Rgb::hex(0xf5d0fe),
     test_pill_fg: Rgb::hex(0x701a75),
+    auto_pill_bg: Rgb::hex(0xccfbf1),
+    auto_pill_fg: Rgb::hex(0x0f524d),
+    auto_pill_border: Rgb::hex(0x0d9488),
+    calm_bg: Rgb::hex(0xe3faf2),
+    calm_border: Rgb::hex(0x34b399),
+    calm_title: Rgb::hex(0x064e3b),
+    calm_text: Rgb::hex(0x0f5c4a),
+    calm_icon: Rgb::hex(0x0b6e55),
+    sub_card_bg: Rgb::hex(0xeaf6f3),
+    sub_card_border: Rgb::hex(0x99d1c5),
 };
 
 /// Deep purple dark palette.
@@ -422,6 +502,16 @@ pub const PURPLE_DARK: Palette = Palette {
     tree: Rgb::hex(0x7c6da3),
     test_pill_bg: Rgb::hex(0x4a1259),
     test_pill_fg: Rgb::hex(0xf5d0fe),
+    auto_pill_bg: Rgb::hex(0x0d3b35),
+    auto_pill_fg: Rgb::hex(0x99f6e4),
+    auto_pill_border: Rgb::hex(0x2dd4bf),
+    calm_bg: Rgb::hex(0x113328),
+    calm_border: Rgb::hex(0x268c74),
+    calm_title: Rgb::hex(0xd1fae5),
+    calm_text: Rgb::hex(0x8ce8c8),
+    calm_icon: Rgb::hex(0x34d399),
+    sub_card_bg: Rgb::hex(0x151121),
+    sub_card_border: Rgb::hex(0x47396b),
 };
 
 /// Deep purple light palette.
@@ -461,6 +551,16 @@ pub const PURPLE_LIGHT: Palette = Palette {
     tree: Rgb::hex(0xa293cc),
     test_pill_bg: Rgb::hex(0xf5d0fe),
     test_pill_fg: Rgb::hex(0x701a75),
+    auto_pill_bg: Rgb::hex(0xccfbf1),
+    auto_pill_fg: Rgb::hex(0x0f524d),
+    auto_pill_border: Rgb::hex(0x0d9488),
+    calm_bg: Rgb::hex(0xe3faf2),
+    calm_border: Rgb::hex(0x34b399),
+    calm_title: Rgb::hex(0x064e3b),
+    calm_text: Rgb::hex(0x0f5c4a),
+    calm_icon: Rgb::hex(0x0b6e55),
+    sub_card_bg: Rgb::hex(0xf1edfe),
+    sub_card_border: Rgb::hex(0xc2b5f2),
 };
 
 /// Neutral Windows 11 dark palette (legacy look).
@@ -500,6 +600,16 @@ pub const SLATE_DARK: Palette = Palette {
     tree: Rgb::hex(0x5d5d5d),
     test_pill_bg: Rgb::hex(0x4a1259),
     test_pill_fg: Rgb::hex(0xf5d0fe),
+    auto_pill_bg: Rgb::hex(0x0d3b35),
+    auto_pill_fg: Rgb::hex(0x99f6e4),
+    auto_pill_border: Rgb::hex(0x2dd4bf),
+    calm_bg: Rgb::hex(0x113328),
+    calm_border: Rgb::hex(0x268c74),
+    calm_title: Rgb::hex(0xd1fae5),
+    calm_text: Rgb::hex(0x8ce8c8),
+    calm_icon: Rgb::hex(0x34d399),
+    sub_card_bg: Rgb::hex(0x181818),
+    sub_card_border: Rgb::hex(0x3a3a3a),
 };
 
 /// Neutral Windows 11 light palette (legacy look).
@@ -539,6 +649,16 @@ pub const SLATE_LIGHT: Palette = Palette {
     tree: Rgb::hex(0xb4b4b4),
     test_pill_bg: Rgb::hex(0xf5d0fe),
     test_pill_fg: Rgb::hex(0x701a75),
+    auto_pill_bg: Rgb::hex(0xccfbf1),
+    auto_pill_fg: Rgb::hex(0x0f524d),
+    auto_pill_border: Rgb::hex(0x0d9488),
+    calm_bg: Rgb::hex(0xe3faf2),
+    calm_border: Rgb::hex(0x34b399),
+    calm_title: Rgb::hex(0x064e3b),
+    calm_text: Rgb::hex(0x0f5c4a),
+    calm_icon: Rgb::hex(0x0b6e55),
+    sub_card_bg: Rgb::hex(0xf2f2f2),
+    sub_card_border: Rgb::hex(0xc8c8c8),
 };
 
 /// Magenta / purple dark palette (test-mode default, shared with ask-reason).
@@ -578,6 +698,16 @@ pub const TEST_DARK: Palette = Palette {
     tree: Rgb::hex(0x996eb8),
     test_pill_bg: Rgb::hex(0x4a1259),
     test_pill_fg: Rgb::hex(0xf5d0fe),
+    auto_pill_bg: Rgb::hex(0x0d3b35),
+    auto_pill_fg: Rgb::hex(0x99f6e4),
+    auto_pill_border: Rgb::hex(0x2dd4bf),
+    calm_bg: Rgb::hex(0x113328),
+    calm_border: Rgb::hex(0x268c74),
+    calm_title: Rgb::hex(0xd1fae5),
+    calm_text: Rgb::hex(0x8ce8c8),
+    calm_icon: Rgb::hex(0x34d399),
+    sub_card_bg: Rgb::hex(0x1d1024),
+    sub_card_border: Rgb::hex(0x8642c7),
 };
 
 /// Magenta / purple light palette (test-mode default, shared with ask-reason).
@@ -617,6 +747,16 @@ pub const TEST_LIGHT: Palette = Palette {
     tree: Rgb::hex(0xb88bc7),
     test_pill_bg: Rgb::hex(0xf5d0fe),
     test_pill_fg: Rgb::hex(0x701a75),
+    auto_pill_bg: Rgb::hex(0xccfbf1),
+    auto_pill_fg: Rgb::hex(0x0f524d),
+    auto_pill_border: Rgb::hex(0x0d9488),
+    calm_bg: Rgb::hex(0xe3faf2),
+    calm_border: Rgb::hex(0x34b399),
+    calm_title: Rgb::hex(0x064e3b),
+    calm_text: Rgb::hex(0x0f5c4a),
+    calm_icon: Rgb::hex(0x0b6e55),
+    sub_card_bg: Rgb::hex(0xf6ebff),
+    sub_card_border: Rgb::hex(0xcfa3f7),
 };
 
 /// The default dark look (1Password blue).
@@ -667,6 +807,29 @@ pub fn resolve(theme: Theme, test_mode: bool, cfg: &ColorsConfig) -> Palette {
     p
 }
 
+/// Resolves the effective palette for a window, giving the automatic pre-stage metadata lookup window its dedicated
+/// `TEAL_DARK` / `TEAL_LIGHT` palette (automatically retreating to `SLATE_DARK` / `SLATE_LIGHT` when the user set
+/// `colors.normal.preset` to `teal`), while preserving `TEST` mode priority when `test_mode` is enabled.
+pub fn resolve_for_window(
+    theme: Theme,
+    test_mode: bool,
+    pre_stage: bool,
+    cfg: &ColorsConfig,
+) -> Palette {
+    if test_mode {
+        return resolve(theme, true, cfg);
+    }
+    if pre_stage {
+        let preset = if cfg.normal.effective_preset(ColorMode::Normal) == ColorPreset::Teal {
+            ColorPreset::Slate
+        } else {
+            ColorPreset::Teal
+        };
+        return preset_palette(preset, theme, ColorMode::Normal).clone();
+    }
+    resolve(theme, false, cfg)
+}
+
 /// Reads the current color of one of the 11 customizable roles from `p`.
 pub fn role_color(p: &Palette, role: ColorRole) -> Rgb {
     match role {
@@ -694,7 +857,15 @@ fn shift_surface(c: Rgb) -> Rgb {
 /// Applies user role overrides to `p`, keeping derived contrast colors readable.
 pub fn apply_overrides(p: &mut Palette, ov: &RoleOverrides) {
     if let Some(c) = ov.get(ColorRole::Background) {
-        p.background = Rgb::from_hex_color(c);
+        let rgb = Rgb::from_hex_color(c);
+        p.background = rgb;
+        let shift = |v: u8, delta: i16| (i16::from(v) + delta).clamp(0, 255) as u8;
+        let delta = if rgb.is_dark() { -8 } else { -10 };
+        p.sub_card_bg = Rgb(
+            shift(rgb.0, delta),
+            shift(rgb.1, delta),
+            shift(rgb.2, delta),
+        );
     }
     if let Some(c) = ov.get(ColorRole::HeaderBg) {
         p.header_bg = Rgb::from_hex_color(c);
@@ -788,6 +959,18 @@ pub const TEXT_PAIRS: &[(&str, Pair)] = &[
     }),
     ("Allow's / app badge label", |p| (p.on_accent, p.accent)),
     ("TEST badge label", |p| (p.test_pill_fg, p.test_pill_bg)),
+    ("AUTO / pre-stage badge label", |p| {
+        (p.auto_pill_fg, p.auto_pill_bg)
+    }),
+    ("the calm banner's bold lead", |p| (p.calm_title, p.calm_bg)),
+    ("the calm banner's detail", |p| (p.calm_text, p.calm_bg)),
+    ("the calm banner's icon", |p| (p.calm_icon, p.calm_bg)),
+    ("the secondary card's text", |p| {
+        (p.secondary, p.sub_card_bg)
+    }),
+    ("the secondary card's tertiary line", |p| {
+        (p.tertiary, p.sub_card_bg)
+    }),
     ("the terminal button's label", |p| (p.accent, p.surface)),
     ("Deny's label", |p| (p.critical, p.surface)),
     ("the band's title", |p| (p.band_title, p.band_bg)),
@@ -878,6 +1061,91 @@ mod tests {
             Rgb::hex(0x000000),
             "bright caution gets black text"
         );
+    }
+
+    #[test]
+    fn pre_stage_uses_teal_falls_back_to_slate_when_normal_is_teal_and_respects_test_mode() {
+        let empty = ColorsConfig::default();
+        assert_eq!(
+            resolve_for_window(Theme::Dark, false, false, &empty),
+            BLUE_DARK
+        );
+        assert_eq!(
+            resolve_for_window(Theme::Light, false, false, &empty),
+            BLUE_LIGHT
+        );
+        assert_eq!(
+            resolve_for_window(Theme::Dark, false, true, &empty),
+            TEAL_DARK
+        );
+        assert_eq!(
+            resolve_for_window(Theme::Light, false, true, &empty),
+            TEAL_LIGHT
+        );
+
+        // Any non-teal normal preset keeps TEAL for the pre-stage window, ignoring normal role overrides.
+        let mut amber = ColorsConfig::default();
+        amber.normal.preset = Some(ColorPreset::Amber);
+        amber
+            .normal
+            .dark
+            .set(ColorRole::Background, Some(HexColor(0x10, 0x10, 0x10)));
+        assert_eq!(
+            resolve_for_window(Theme::Dark, false, true, &amber),
+            TEAL_DARK
+        );
+        assert_eq!(
+            resolve_for_window(Theme::Light, false, true, &amber),
+            TEAL_LIGHT
+        );
+
+        // When the user configured `colors.normal.preset = "teal"`, fall back to SLATE so the two windows stay distinct.
+        let mut teal = ColorsConfig::default();
+        teal.normal.preset = Some(ColorPreset::Teal);
+        let normal_dark = resolve_for_window(Theme::Dark, false, false, &teal);
+        let pre_dark = resolve_for_window(Theme::Dark, false, true, &teal);
+        assert_eq!(normal_dark, TEAL_DARK);
+        assert_eq!(pre_dark, SLATE_DARK);
+        assert_ne!(normal_dark.background, pre_dark.background);
+
+        let normal_light = resolve_for_window(Theme::Light, false, false, &teal);
+        let pre_light = resolve_for_window(Theme::Light, false, true, &teal);
+        assert_eq!(normal_light, TEAL_LIGHT);
+        assert_eq!(pre_light, SLATE_LIGHT);
+        assert_ne!(normal_light.background, pre_light.background);
+
+        // OPREASON_TEST_WINDOW=1 keeps the TEST mode palette priority even on pre-stage windows.
+        assert_eq!(
+            resolve_for_window(Theme::Dark, true, true, &empty),
+            TEST_DARK
+        );
+        assert_eq!(
+            resolve_for_window(Theme::Light, true, true, &teal),
+            TEST_LIGHT
+        );
+
+        // Explicit WCAG-AA >= 4.5:1 check across TEAL and SLATE fallback in both Dark and Light for all pre-stage pairs.
+        for (label, p) in [
+            ("TEAL_DARK", &TEAL_DARK),
+            ("TEAL_LIGHT", &TEAL_LIGHT),
+            ("SLATE_DARK", &SLATE_DARK),
+            ("SLATE_LIGHT", &SLATE_LIGHT),
+        ] {
+            for (pair_name, fg, bg) in [
+                ("AUTO pill", p.auto_pill_fg, p.auto_pill_bg),
+                ("calm banner bold lead", p.calm_title, p.calm_bg),
+                ("calm banner detail", p.calm_text, p.calm_bg),
+                ("calm banner icon", p.calm_icon, p.calm_bg),
+                ("sub-card secondary", p.secondary, p.sub_card_bg),
+                ("sub-card tertiary", p.tertiary, p.sub_card_bg),
+            ] {
+                let c = contrast(fg, bg);
+                assert!(
+                    c >= 4.5,
+                    "{label}: {pair_name} contrast is {c:.2}:1 ({fg:?} on {bg:?})"
+                );
+            }
+        }
     }
 
     #[test]

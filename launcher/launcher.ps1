@@ -111,6 +111,8 @@ function Get-Texts([string]$lang) {
       refsSep       = '、'
       refsMore      = 'ほか {0} 件'
       refsHint      = '項目へのリンクは、承認が通った呼び出しを 1 回終えると付きます (そのとき、op が既定で使うアカウントの ID を覚えます)'
+      target        = '対象の項目'
+      targetVault   = '{0} (保管庫 {1})'
       holderLine    = '{0} {1} 理由「{2}」 {3}'
       unknown       = '(分からない)'
       waiting       = 'op-reason: launcher: ほかの op-reason の呼び出しの承認待ちが終わるのを待っています (最大 {0} 秒)。'
@@ -145,6 +147,8 @@ function Get-Texts([string]$lang) {
     refsSep       = ', '
     refsMore      = 'and {0} more'
     refsHint      = 'Links to the items appear once an approved call has finished (op-reason then learns the ID of the account op uses by default)'
+    target        = 'Target item'
+    targetVault   = '{0} (vault {1})'
     holderLine    = '{0} {1} reason "{2}" {3}'
     unknown       = '(unknown)'
     waiting       = 'op-reason: launcher: waiting for another op-reason call to finish its approval (up to {0} seconds).'
@@ -376,20 +380,42 @@ function Build-RefLines($refs, $T, [string]$account) {
   return [ordered]@{ head = ($T.refs -f $total, $fromText); items = $items.ToArray(); more = $more; hint = $hint }
 }
 
-# The texts as the status records them: the block of references says linked, not the URL.
+# The block of the target item (op-reason.exe's target_lines_plain in crates/op-reason-win/src/ui.rs): the head, one
+# item line (with vault when given), linked when both item and vault are 26-char IDs and the account is known, and the
+# hint when both are 26-char IDs but no account is known.
+function Build-TargetLines($target, $T, [string]$account) {
+  $item = (Get-Shown $target.item).Trim(' ')
+  if (-not $item) { return $null }
+  $vault = ''
+  if ($null -ne $target.vault) { $vault = (Get-Shown $target.vault).Trim(' ') }
+  $text = $item
+  if ($vault) { $text = ($T.targetVault -f $item, $vault) }
+  $couldLink = ($vault -cmatch '^[a-z0-9]{26}\z' -and $item -cmatch '^[a-z0-9]{26}\z')
+  $url = $null
+  if ($couldLink -and $account) { $url = Get-ItemUrl $account $vault $item }
+  $hint = $null
+  if ($couldLink -and -not $url) { $hint = $T.refsHint }
+  return [ordered]@{ head = $T.target; items = @([ordered]@{ text = $text; url = $url }); more = $null; hint = $hint }
+}
+
+function Convert-RefBlock($b) {
+  return [ordered]@{
+    head  = $b.head
+    items = @(@($b.items) | ForEach-Object { [ordered]@{ text = $_.text; linked = [bool]$_.url } })
+    more  = $b.more
+    hint  = $b.hint
+  }
+}
+
+# The texts as the status records them: target and refs blocks say linked, not the URL.
 function Get-StatusUi($ui) {
-  if ($null -eq $ui -or -not $ui.Contains('refs')) { return $ui }
+  if ($null -eq $ui -or (-not $ui.Contains('refs') -and -not $ui.Contains('target'))) { return $ui }
   $copy = [ordered]@{}
   foreach ($k in @($ui.Keys)) {
-    if ($k -ne 'refs' -and $k -ne 'refsAt') { $copy[$k] = $ui[$k] }
+    if ($k -ne 'target' -and $k -ne 'refs' -and $k -ne 'refsAt') { $copy[$k] = $ui[$k] }
   }
-  $r = $ui.refs
-  $copy.refs = [ordered]@{
-    head  = $r.head
-    items = @(@($r.items) | ForEach-Object { [ordered]@{ text = $_.text; linked = [bool]$_.url } })
-    more  = $r.more
-    hint  = $r.hint
-  }
+  if ($ui.Contains('target')) { $copy.target = Convert-RefBlock $ui.target }
+  if ($ui.Contains('refs')) { $copy.refs = Convert-RefBlock $ui.refs }
   return $copy
 }
 
@@ -434,6 +460,10 @@ function Build-Ui($facts, [string]$lang, [string]$account) {
   [void]$lines.Add(@($T.reason, $reason))
   [void]$lines.Add(@($T.command, $command))
   $refsAt = $lines.Count
+  $target = $null
+  if ($null -ne $facts.target) {
+    $target = Build-TargetLines $facts.target $T $account
+  }
   $refs = $null
   if ($null -ne $facts.refs -and @(@($facts.refs.list) | Where-Object { $null -ne $_ }).Count -gt 0) {
     $refs = Build-RefLines $facts.refs $T $account
@@ -456,6 +486,10 @@ function Build-Ui($facts, [string]$lang, [string]$account) {
     footer = $T.footer
     others = $T.others
     toast  = $toast
+  }
+  if ($null -ne $target) {
+    $ui.target = $target
+    $ui.refsAt = $refsAt
   }
   if ($null -ne $refs) {
     $ui.refs = $refs
@@ -807,10 +841,13 @@ function New-ApprovalWindow($ui) {
   $panel.Margin = New-Object System.Windows.Thickness(14, 10, 14, 12)
   [void]$panel.Children.Add((New-TextLine ([string]$ui.title) 16 $true $null))
   $refsAt = -1
-  if ($ui.Contains('refs')) { $refsAt = [int]$ui.refsAt }
+  if ($ui.Contains('target') -or $ui.Contains('refs')) { $refsAt = [int]$ui.refsAt }
   $k = 0
   foreach ($line in @($ui.lines)) {
-    if ($k -eq $refsAt) { Add-RefLines $panel $ui.refs }
+    if ($k -eq $refsAt) {
+      if ($ui.Contains('target')) { Add-RefLines $panel $ui.target }
+      if ($ui.Contains('refs')) { Add-RefLines $panel $ui.refs }
+    }
     $k++
     $tb = New-TextLine '' 0 $false $null
     $label = New-Object System.Windows.Documents.Run ([string]$line[0] + ': ')
@@ -819,7 +856,10 @@ function New-ApprovalWindow($ui) {
     [void]$tb.Inlines.Add((New-Object System.Windows.Documents.Run ([string]$line[1])))
     [void]$panel.Children.Add($tb)
   }
-  if ($refsAt -ge $k) { Add-RefLines $panel $ui.refs }
+  if ($refsAt -ge $k) {
+    if ($ui.Contains('target')) { Add-RefLines $panel $ui.target }
+    if ($ui.Contains('refs')) { Add-RefLines $panel $ui.refs }
+  }
   $others = New-TextLine ([string]$ui.others) 0 $true ([System.Windows.Media.Brushes]::DarkOrange)
   $others.Visibility = [System.Windows.Visibility]::Collapsed
   [void]$panel.Children.Add($others)
@@ -1099,7 +1139,15 @@ try {
     $ui = $null
     if ($mode -eq 'desktop' -and $null -ne $payload.facts) {
       $account = $null
-      if ($null -ne $payload.facts.refs) { $account = Select-Account @(Read-Accounts) ([string]$payload.facts.refs.account) }
+      if ($null -ne $payload.facts.target -or $null -ne $payload.facts.refs) {
+        $wantAcct = ''
+        if ($null -ne $payload.facts.target -and $payload.facts.target.account) {
+          $wantAcct = [string]$payload.facts.target.account
+        } elseif ($null -ne $payload.facts.refs -and $payload.facts.refs.account) {
+          $wantAcct = [string]$payload.facts.refs.account
+        }
+        $account = Select-Account @(Read-Accounts) $wantAcct
+      }
       $ui = Build-Ui $payload.facts $lang $account
       $script:status.ui = Get-StatusUi $ui
     }

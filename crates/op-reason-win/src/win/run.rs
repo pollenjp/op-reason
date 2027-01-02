@@ -22,6 +22,7 @@ use super::app::{self, How, Outcome};
 use super::{batch, console, hold, holder, mutex, opexe, toast};
 use crate::look::StepState;
 use crate::payload::{self, Status};
+use crate::resolve::CallInput;
 use crate::ui::{self, BatchStep};
 
 const EXIT_INTERRUPTED: i32 = 130;
@@ -223,41 +224,74 @@ fn run_batch(p: &Payload, lang: Lang, out: &Out) -> i32 {
         if close {
             hold::end_living(&op);
         }
+        let decoded_strs: Vec<Vec<String>> = calls
+            .iter()
+            .map(|a| a.iter().map(|s| s.to_string_lossy().into_owned()).collect())
+            .collect();
+        let inputs: Vec<CallInput> = p
+            .calls
+            .iter()
+            .zip(&decoded_strs)
+            .map(|(c, a)| CallInput::from_batch_call(c, a))
+            .collect();
+        let acct = crate::resolve::single_account_selector(&decoded_strs);
         let commands: Vec<String> = p.calls.iter().map(|c| c.command.clone()).collect();
-        let texts = |states: &[StepState]| {
-            ui::Both::build_batch(&facts, &steps, states, account.as_deref())
-        };
-        let mut so_far: Vec<CallStatus> = Vec::new();
-        let done = {
-            let st = &mut st;
-            batch::run_steps(
-                &op,
-                &calls,
-                &commands,
-                &texts,
-                lang,
-                opexe::Env::AsIs,
-                close,
-                &mut |i, cs| {
-                    so_far.truncate(i);
-                    so_far.push(cs.clone());
-                    st.started = true;
-                    st.calls = Some(so_far.clone());
-                    out.write(st);
-                },
-            )
-        };
-        st.started = done.calls.iter().any(|c| c.started);
-        st.exit = st.started.then_some(done.code);
-        if done.interrupted {
-            st.error = "interrupted".into();
+        match super::resolve::prepare(
+            &op,
+            &inputs,
+            &facts,
+            &commands,
+            lang,
+            opexe::Env::AsIs,
+            close,
+        ) {
+            Ok(prepared) => {
+                st.resolve = prepared.status;
+                let resolved = prepared.calls;
+                st.ui = Some(ui::build_batch_resolved(&facts, &steps, &resolved, &[], lang).json());
+                let texts = |states: &[StepState]| {
+                    ui::Both::build_batch_resolved(&facts, &steps, &resolved, states)
+                };
+                let mut so_far: Vec<CallStatus> = Vec::new();
+                let done = {
+                    let st = &mut st;
+                    batch::run_steps(
+                        &op,
+                        &calls,
+                        &commands,
+                        &texts,
+                        lang,
+                        opexe::Env::AsIs,
+                        close,
+                        acct.as_deref(),
+                        &mut |i, cs| {
+                            so_far.truncate(i);
+                            so_far.push(cs.clone());
+                            st.started = true;
+                            st.calls = Some(so_far.clone());
+                            out.write(st);
+                        },
+                    )
+                };
+                st.started = done.calls.iter().any(|c| c.started);
+                st.exit = st.started.then_some(done.code);
+                if done.interrupted {
+                    st.error = "interrupted".into();
+                }
+                st.window = done.window;
+                st.toast = done.toast;
+                st.others = done.others;
+                st.signout = done.signout;
+                st.calls = Some(done.calls.into_iter().filter(|c| c.started).collect());
+                done.code
+            }
+            Err(stopped) => {
+                let stopped = *stopped;
+                st.resolve = Some(stopped.status);
+                st.error = stopped.error;
+                stopped.code
+            }
         }
-        st.window = done.window;
-        st.toast = done.toast;
-        st.others = done.others;
-        st.signout = done.signout;
-        st.calls = Some(done.calls.into_iter().filter(|c| c.started).collect());
-        done.code
     };
     if held.is_some()
         && let Some(dir) = &app::state_dir()
@@ -286,9 +320,11 @@ fn run_pre_approve(p: &Payload, lang: Lang, out: &Out) -> i32 {
     let (Some(h), Some(who), Some(facts)) = (&p.hold, &p.who, &p.facts) else {
         return out.fail(st, "a pre-approval without its end".to_owned(), 1);
     };
-    if let Err(e) = payload::batch_args(p) {
-        return out.fail(st, e, 1);
-    }
+    let calls = match payload::batch_args(p) {
+        Ok(c) => c,
+        Err(e) => return out.fail(st, e, 1),
+    };
+    let close = p.lock != "skipped";
     let held = match lock(p, lang, out, &mut st) {
         Ok(h) => h,
         Err(code) => return code,
@@ -301,7 +337,7 @@ fn run_pre_approve(p: &Payload, lang: Lang, out: &Out) -> i32 {
         contract::EXIT_MISSING
     } else {
         let id = op_reason_core::log::new_id(&time::now());
-        let plan = hold::plan_for(
+        let mut plan = hold::plan_for(
             &id,
             who.clone(),
             facts.place.cwd.clone(),
@@ -315,36 +351,69 @@ fn run_pre_approve(p: &Payload, lang: Lang, out: &Out) -> i32 {
             Some(h.caller.clone()),
             h.session.clone(),
         );
-        hold::end_living(&op);
-        match hold::declare(&plan) {
-            Ok((ended, answer)) => {
-                st.started = true;
-                st.exit = Some(ended.exit);
-                st.window = ended.window.clone();
-                st.others = ended.others;
-                st.signout = if ended.held {
-                    "held".to_owned()
-                } else {
-                    ended.signout.clone()
-                };
-                st.stderr_match = Some(stderr_word(ended.stderr_match.as_deref()));
-                st.hold = Some(StatusHold {
-                    id: answer.id,
-                    n: 1,
-                    of: answer.of,
-                    reason: answer.reason,
-                    passed: false,
-                    held: ended.held,
-                    until: ended.until,
-                    left: ended.left,
-                    why: ended.why,
-                });
-                ended.exit
+        if close {
+            hold::end_living(&op);
+        }
+        let decoded_strs: Vec<Vec<String>> = calls
+            .iter()
+            .map(|a| a.iter().map(|s| s.to_string_lossy().into_owned()).collect())
+            .collect();
+        let inputs: Vec<CallInput> = p
+            .calls
+            .iter()
+            .zip(&decoded_strs)
+            .map(|(c, a)| CallInput::from_batch_call(c, a))
+            .collect();
+        let commands: Vec<String> = p.calls.iter().map(|c| c.command.clone()).collect();
+        match super::resolve::prepare(
+            &op,
+            &inputs,
+            facts,
+            &commands,
+            lang,
+            opexe::Env::AsIs,
+            close,
+        ) {
+            Ok(prepared) => {
+                st.resolve = prepared.status;
+                plan.steps = ui::hold_step_links(&prepared.calls);
+                match hold::declare(&plan) {
+                    Ok((ended, answer)) => {
+                        st.started = true;
+                        st.exit = Some(ended.exit);
+                        st.window = ended.window.clone();
+                        st.others = ended.others;
+                        st.signout = if ended.held {
+                            "held".to_owned()
+                        } else {
+                            ended.signout.clone()
+                        };
+                        st.stderr_match = Some(stderr_word(ended.stderr_match.as_deref()));
+                        st.hold = Some(StatusHold {
+                            id: answer.id,
+                            n: 1,
+                            of: answer.of,
+                            reason: answer.reason,
+                            passed: false,
+                            held: ended.held,
+                            until: ended.until,
+                            left: ended.left,
+                            why: ended.why,
+                        });
+                        ended.exit
+                    }
+                    Err(e) => {
+                        say(&messages::hold_cannot_start(lang, &e));
+                        st.error = e;
+                        1
+                    }
+                }
             }
-            Err(e) => {
-                say(&messages::hold_cannot_start(lang, &e));
-                st.error = e;
-                1
+            Err(stopped) => {
+                let stopped = *stopped;
+                st.resolve = Some(stopped.status);
+                st.error = stopped.error;
+                stopped.code
             }
         }
     };
@@ -490,10 +559,65 @@ fn call(p: &Payload, lang: Lang, out: &Out) -> i32 {
                 out.write(&st);
                 return ended.exit;
             }
+        } else if p.mode == "desktop" && held.is_some() {
+            hold::end_living(&op);
         }
         let mut o = Outcome::default();
         let code = match p.mode.as_str() {
-            "desktop" => app::run_desktop(&op, &args, how, lang, texts.as_ref(), close, &mut o),
+            "desktop" => {
+                if let Some(f) = &p.facts {
+                    let arg_strs: Vec<String> = args
+                        .iter()
+                        .map(|a| a.to_string_lossy().into_owned())
+                        .collect();
+                    let call_input =
+                        CallInput::from_facts(f, Some(&arg_strs), p.stdin != stdin::NULL);
+                    let acct =
+                        crate::resolve::single_account_selector(std::slice::from_ref(&arg_strs));
+                    let next_cmd = vec![f.command.clone()];
+                    match super::resolve::prepare(
+                        &op,
+                        std::slice::from_ref(&call_input),
+                        f,
+                        &next_cmd,
+                        lang,
+                        opexe::Env::AsIs,
+                        close,
+                    ) {
+                        Ok(prepared) => {
+                            st.resolve = prepared.status;
+                            let resolved_texts = ui::Both::build_resolved(f, &prepared.calls[0]);
+                            st.ui = Some(resolved_texts.get(lang).json());
+                            app::run_desktop_for(
+                                &op,
+                                &args,
+                                how,
+                                lang,
+                                Some(&resolved_texts),
+                                close,
+                                acct.as_deref(),
+                                &mut o,
+                            )
+                        }
+                        Err(stopped) => {
+                            let stopped = *stopped;
+                            st.resolve = Some(stopped.status);
+                            o.error = stopped.error;
+                            o.window = Some("skipped".to_owned());
+                            o.toast = Some("skipped".to_owned());
+                            o.signout = Some(
+                                st.resolve
+                                    .as_ref()
+                                    .map(|r| r.signout.clone())
+                                    .unwrap_or_else(|| "skipped".to_owned()),
+                            );
+                            stopped.code
+                        }
+                    }
+                } else {
+                    app::run_desktop(&op, &args, how, lang, texts.as_ref(), close, &mut o)
+                }
+            }
             "help" => app::run_plain(&op, &args, how, Mode::Help, lang, close, &mut o),
             _ => app::run_plain(&op, &args, how, Mode::Service, lang, false, &mut o),
         };

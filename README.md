@@ -270,7 +270,7 @@ behavior, and the 4 px countdown bar on relay windows while hiding buttons and t
 shows the reason first, in large
 letters; the caller (Claude Code with its process id, or a person), herdr's workspace and pane, the repository with its
 branch, and the directory as chips; the command in a monospace box, the program and the file names in color; the
-references the call reads ([below](#the-references-a-call-reads)); a band with a small picture of the screen that marks
+target item and the references the call reads ([below](#the-references-a-call-reads)); a band with a small picture of the screen that marks
 where 1Password's prompt usually opens (the middle of the screen) and where it waits when it does not (1Password's icon
 in the tray at the bottom right, under ^ when hidden); and the red line that tells you to deny prompts that come without
 the window. It defaults to a 1Password-aligned blue palette (dark or light, following Windows' app mode under Settings →
@@ -316,31 +316,50 @@ value as it was, and the file never shows them; the table shows `<U+202E>`. The 
 
 ### The references a call reads
 
-The window lists the `op://` references the call reads, under the command line: those in the arguments, those in the
-template of `op inject` (its `-i` file, or the template on stdin) and those in the `--env-file`s of `op run`. It shows
-eight of them and then "and N more"; the log keeps all, and `op-reason-log` adds their number to the command when they
-came from a file or stdin.
+The window shows clickable links to the 1Password item a call targets (`op item get`, `edit`, `delete`, `move`, `share`
+and `op document get`, `edit`, `delete`, including `items` / `documents` and `--current-vault` on `item move`) and to
+the `op://` references it reads (those in the arguments, those in the template of `op inject` — its `-i` file or stdin —
+and those in the `--env-file`s of `op run`), right under the command box. It shows up to eight items or references and
+then "and N more"; the log keeps all references, and `op-reason-log` adds their number to the command when they came
+from a file or stdin.
 
 ```text
+Command: op item delete "deploy token" --vault Private
+Target item:
+    deploy token · Private (kv2xr7c3fy6bqpuxl5ttm4wa3e)                     ← a link
+
 Command: op inject -i app.env.tpl -o .env
 References to read (10, from app.env.tpl):
     op://abcdefghijklmnopqrstuvwxyz/0123456789abcdefghijklmnop/password    ← a link
-    op://Private/proxmox/token
+    op://Private/proxmox/token — deploy token                              ← resolved & linked
     …
     and 2 more
 ```
 
-- A reference whose vault and item are IDs (26 lowercase letters or digits, as `op item get … --format json` and a
-  private link show them) is a link: press and release on it, and the 1Password app comes to the front with the item
-  open, while the approval prompt stays in front of it and can still be answered. op-reason's window never takes the
-  focus. While 1Password is locked, a click changes nothing. References with names or variables (`$APP_ENV`) stay
-  plain text.
-- The link needs the account ID. At the end of each approved call op-reason already runs `op whoami`; it now reads the
-  account ID and the sign-in address from its JSON output and keeps only those two in
-  `%LOCALAPPDATA%\op-reason\account.json`. So **the first call has no links** (the window says why), and later calls
-  link the references of the account `op` uses by default. With `--account`, the account must be one that whoami
-  reported before (by its ID, its sign-in address or the first part of the address). Delete the file to forget the
-  accounts.
+- Press and release on a link, and the 1Password app comes to the front with that item open, while the approval prompt
+  stays in front of it and can still be answered. op-reason's window never takes the focus. While 1Password is locked,
+  a click changes nothing. References with variables (`$APP_ENV`, `${…}`), share links (`https://…`), stdin targets
+  (`-`) and `item create` / `item list` are not linked.
+- **Fast path when all IDs are present**: each link needs three IDs — the account ID (kept with its sign-in host in
+  `%LOCALAPPDATA%\op-reason\account.json` from `op whoami --format json`), the 26-character vault ID and the
+  26-character item ID. When all three are already known, op-reason links the item at once with **no extra command and
+  one approval**, in both `op-reason.exe` and the `launcher.ps1` fallback.
+- **Automatic two-stage metadata lookup (`op-reason.exe`)**: when an item or vault is given by name, `--vault` is
+  omitted, or `account.json` does not yet hold the account, `op-reason.exe` automatically runs a read-only metadata
+  lookup stage first — `op item list [--vault <vault>] [--account <account>] --include-archive --format json` (which
+  never returns secret field values), or `op account get [--account <account>] --format json` when only the account ID
+  is missing. Its dedicated teal-styled window (**Internal lookup for item links**, marked with a magnifying-glass icon
+  and an **AUTO** badge, retreating to slate when `colors.normal.preset` is `teal`) puts a reassurance banner at the top
+  (not returned to the caller, no secret values read, signs out immediately), highlights the internal lookup command
+  running now, and tucks the main request's reason and command preview into a subdued **Triggered by (not run yet)**
+  card below; right after it finishes, `op-reason.exe` learns the account via `op whoami`, **closes the CLI
+  session with `op signout --all`** so that the lookup approval can never carry over to the main command, and opens the
+  main approval window with the resolved link and title (`not found` when nothing matched; `N matches` and up to eight
+  candidate links when a title matched more than one item; `approved (metadata)` in `op-reason-log`). If the lookup is
+  denied, times out or fails, the main command does not run.
+- **PowerShell fallback (`launcher.ps1`)**: the fallback does not run the two-stage lookup; it links items and
+  references whose vault and item are 26-character IDs once `account.json` knows the account (and explains why before
+   the first approved call). Delete `account.json` (or click **Forget** in Settings) to forget remembered accounts.
 - From WSL the template on stdin is read by op-reason first (op gets the same bytes); the PowerShell entry (the Smart
   App Control fallback) does not read stdin, so there only the arguments and files are listed.
 
@@ -366,10 +385,13 @@ op-reason --batch calls.json        # or the file on stdin: op-reason --batch - 
 - `reason` says what the calls are for, together; a call may add a `reason` of its own. `args` are op's arguments,
   without `op`. Up to 10 calls; an unknown field, `--reason` among the arguments and `op inject` without `-i` are
   refused before anything runs (exit 2).
-- One `op-reason.exe` runs them in order, as one call: one window lists every call (its own reason, its command, and
+- One `op-reason.exe` runs them in order, as one call: one window lists every call (its own reason, its command, any
+  target item or `op://` reference links directly under that step's command box, and
   **deletes** or **changes** for a call that deletes or changes something), 1Password asks once, for the first call,
   and op-reason signs out once at the end, also after a failure, Ctrl+C or an error. The approval binds to that one
-  process and ends with it.
+  process and ends with it. When any step uses item or vault names, omits `--vault`, or uses an account not yet in
+  `account.json`, `op-reason.exe` resolves all steps together in one read-only metadata lookup stage first and signs
+  out (`op signout --all`) before asking for the batch itself.
 - The batch stops at the first call that fails, a denied prompt too: the rest are not run, so a denial never brings
   another prompt. The exit code is that call's; a last line on stderr says what ran.
 - Each call's output follows a header line on stdout, `==> [n/N] <the command> <==`, such as
@@ -405,7 +427,9 @@ op-reason --pre-approve ahead.json
 }
 ```
 
-- The first call runs at once, with a window that lists every call and says until when the others may run; 1Password
+- The first call runs at once, with a window that lists every call (including each step's target item or `op://`
+  reference links under its command box; resolved ahead of time in one read-only metadata stage with `op signout --all`
+  when any step lacks full IDs) and says until when the others may run; 1Password
   asks once, for it. Then `op --reason "delete the first copy" item delete kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private`
   runs without a window, once, if it is exactly as written in the file, from the same caller (the same Claude Code
   session, or the same shell) in the same directory, before the time ends. A line on stderr says it ran so.
@@ -1092,7 +1116,9 @@ go test ./...                                # unit tests for the Go tools (READ
   the Windows MSI installer:
   [docs/superpowers/specs/2026-12-07-windows-installer-design.md](docs/superpowers/specs/2026-12-07-windows-installer-design.md);
   the relay's remembered answers, listed and forgotten from the settings:
-  [docs/superpowers/specs/2026-12-10-forget-answers-design.md](docs/superpowers/specs/2026-12-10-forget-answers-design.md).
+  [docs/superpowers/specs/2026-12-10-forget-answers-design.md](docs/superpowers/specs/2026-12-10-forget-answers-design.md);
+  target item links and automatic two-stage metadata resolution:
+  [docs/superpowers/specs/2027-01-01-item-links-design.md](docs/superpowers/specs/2027-01-01-item-links-design.md).
 - What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 - Where to read what: [docs/README.md](docs/README.md).
 

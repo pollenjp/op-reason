@@ -31,7 +31,7 @@ use op_reason_core::hold::{
 use op_reason_core::lang::Lang;
 use op_reason_core::log::{self, BatchMark, Watch};
 use op_reason_core::result::{self, StderrMatch};
-use op_reason_core::{base64, messages, refs, time};
+use op_reason_core::{base64, messages, refs, targets, time};
 use serde_json::Value;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
@@ -46,6 +46,7 @@ use super::opexe::{self, Found};
 use super::relay::pipe;
 use super::{console, holder, mutex, procs, toast, window};
 use crate::look::StepState;
+use crate::resolve::CallInput;
 use crate::ui::{self, BatchStep, Button, HoldPhase};
 
 /// How long the declaring call waits for the holder's pipe.
@@ -314,6 +315,7 @@ pub(super) fn plan_for(
         log_dir,
         caller,
         session,
+        steps: Vec::new(),
     }
 }
 
@@ -574,6 +576,16 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
     };
     // The first call: its records are those of one call, with the pre-approval's mark in its end
     let start = time::now();
+    let each: Vec<refs::Collected> = b
+        .calls
+        .iter()
+        .map(|c| refs::collect(&c.args, &refs::read_file, None))
+        .collect();
+    let each_targets: Vec<Option<targets::Collected>> = b
+        .calls
+        .iter()
+        .map(|c| targets::collect(&c.args, false))
+        .collect();
     let calls: Vec<BatchCall> = b
         .calls
         .iter()
@@ -589,13 +601,10 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
                 reason: args::clip(b.reason_of(i), 200, "…"),
                 own: c.own.is_some(),
                 command: args::clip(&args::display(&masked), 300, "…"),
+                target: each_targets[i].as_ref().map(targets::Collected::facts),
+                refs: each[i].facts(),
             }
         })
-        .collect();
-    let each: Vec<refs::Collected> = b
-        .calls
-        .iter()
-        .map(|c| refs::collect(&c.args, &refs::read_file, None))
         .collect();
     if held.is_some()
         && let Some(dir) = &ctx.state_dir
@@ -609,6 +618,7 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
         );
     }
     let first_refs = each[0].log();
+    let first_target = each_targets[0].as_ref().map(targets::Collected::log);
     let append = |line: String| {
         if let Some(dir) = &ctx.state_dir {
             log::append(dir, &line);
@@ -628,6 +638,7 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
         reason: &args::clip(&ctx.reason, 500, "…"),
         args: &ctx.masked,
         refs: first_refs.as_ref(),
+        target: first_target.as_ref(),
         batch: None,
     }));
     let facts = Facts {
@@ -639,9 +650,10 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
         command: args::clip(&ctx.display, 300, "…"),
         notes: Vec::new(),
         refs: batch::merge_refs(&each).facts(),
+        target: None,
     };
     let until = start.epoch + hold::seconds(plan.minutes, &|k| std::env::var(k).ok());
-    let hold_plan = plan_for(
+    let mut hold_plan = plan_for(
         &ctx.id,
         who,
         ctx.place.cwd.clone(),
@@ -658,6 +670,77 @@ pub(super) fn entry(lang: Lang, file: OsString) -> i32 {
         ctx.session.clone(),
     );
     end_living(&op);
+    let inputs: Vec<CallInput> = hold_plan
+        .calls
+        .iter()
+        .map(|c| CallInput {
+            target: c.target.clone(),
+            refs: c.refs.clone(),
+        })
+        .collect();
+    let commands: Vec<String> = hold_plan.calls.iter().map(|c| c.command.clone()).collect();
+    match super::resolve::prepare(
+        &op,
+        &inputs,
+        &hold_plan.facts,
+        &commands,
+        lang,
+        opexe::Env::Kind(Kind::Desktop),
+        true,
+    ) {
+        Ok(prepared) => {
+            if let Some(rs) = &prepared.status {
+                append(super::resolve::log_line(
+                    &ctx.id,
+                    ctx.session.as_deref(),
+                    &ctx.caller,
+                    &b.reason,
+                    rs,
+                ));
+            }
+            hold_plan.steps = ui::hold_step_links(&prepared.calls);
+        }
+        Err(stopped) => {
+            let stopped = *stopped;
+            append(super::resolve::log_line(
+                &ctx.id,
+                ctx.session.as_deref(),
+                &ctx.caller,
+                &b.reason,
+                &stopped.status,
+            ));
+            let now = time::now();
+            append(log::line(&log::End {
+                v: 1,
+                id: &ctx.id,
+                event: "end",
+                time: &now.iso,
+                epoch: now.epoch,
+                session: ctx.session.as_deref(),
+                result: &stopped.status.result,
+                exit: stopped.code,
+                seconds: (now.epoch - start.epoch).max(0),
+                window: Some(Value::from("skipped")),
+                toast: Some(Value::from("skipped")),
+                others: Some(Value::from(stopped.status.others)),
+                signout: Some(Value::from(stopped.status.signout)),
+                watch: Watch {
+                    start: None,
+                    end: None,
+                },
+                runner: None,
+                fallback: None,
+                hold: None,
+            }));
+            if held.is_some()
+                && let Some(dir) = &ctx.state_dir
+            {
+                holder::remove(dir);
+            }
+            drop(held);
+            return stopped.code;
+        }
+    }
     let outcome = declare(&hold_plan);
     let now = time::now();
     let (code, result, ended) = match &outcome {
@@ -1488,6 +1571,15 @@ fn texts(sh: &Shared, states: &[StepState], phase: &HoldPhase) -> ui::Both {
             }
         })
         .collect();
+    if !sh.plan.steps.is_empty() {
+        return ui::Both::build_hold_resolved(
+            &sh.plan.facts,
+            &steps,
+            &sh.plan.steps,
+            states,
+            phase,
+        );
+    }
     let account = app::account_for(&sh.plan.facts);
     ui::Both {
         en: ui::build_hold(

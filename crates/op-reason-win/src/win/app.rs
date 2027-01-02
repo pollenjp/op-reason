@@ -12,7 +12,7 @@ use op_reason_core::args::{self, Invocation, Kind, Mode, Parsed, Plan, Refusal};
 use op_reason_core::contract::{self, Facts, FactsCaller, Place, Status};
 use op_reason_core::lang::{self, Lang};
 use op_reason_core::log::{self, Caller, Watch};
-use op_reason_core::{logview, messages, place, refs, result, settings, stdin, time};
+use op_reason_core::{logview, messages, place, refs, result, settings, stdin, targets, time};
 use serde_json::Value;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::WaitForSingleObject;
@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::opexe::{self, Found, Running};
 use super::{console, holder, mutex, procs, toast, window};
 use crate::account::{self, Account};
+use crate::resolve::CallInput;
 use crate::{cmdline, ui};
 
 /// The version of op-reason.
@@ -84,18 +85,37 @@ fn account_file() -> Option<PathBuf> {
     state_dir().map(|d| d.join(account::ACCOUNT_FILE))
 }
 
-/// The account ID for the links of a call with references: the remembered account that the call's `--account` names,
-/// else the one seen last (design `2026-11-17-refs-in-window-design.md` §5.3).
+/// Reads all remembered `(id, host)` pairs from `account.json` (empty when absent or unreadable).
+pub(super) fn read_accounts() -> Vec<Account> {
+    account_file()
+        .map(|f| account::read(&f))
+        .unwrap_or_default()
+}
+
+/// The account ID for the links of a call with a target item or references: the remembered account that `--account`
+/// names, else the one seen last (design `2026-11-17-refs-in-window-design.md` §5.3).
 pub(super) fn account_for(facts: &Facts) -> Option<String> {
-    let refs = facts.refs.as_ref()?;
+    if facts.target.is_none() && facts.refs.is_none() {
+        return None;
+    }
+    let want = facts
+        .target
+        .as_ref()
+        .and_then(|t| t.account.as_deref())
+        .or_else(|| facts.refs.as_ref().and_then(|r| r.account.as_deref()));
     let accounts = account::read(&account_file()?);
-    account::pick(&accounts, refs.account.as_deref()).map(|a| a.id.clone())
+    account::pick(&accounts, want).map(|a| a.id.clone())
 }
 
 /// Keeps the account whoami reported at the end of a call; quiet when it cannot.
 pub(super) fn remember_account(seen: Option<Account>) {
+    remember_account_for(seen, false);
+}
+
+/// Like [`remember_account`], preserving an existing default account at index 0 when `explicit_account` is true.
+pub(super) fn remember_account_for(seen: Option<Account>, explicit_account: bool) {
     if let (Some(seen), Some(file)) = (seen, account_file()) {
-        let _ = account::remember(&file, &seen);
+        let _ = account::remember_for(&file, &seen, explicit_account);
     }
 }
 
@@ -464,12 +484,18 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
             .map(String::from_utf8_lossy);
         refs::collect(&op_text, &refs::read_file, text.as_deref())
     });
+    let piped_item_template =
+        stdin_plan == stdin::Plan::Drain && drained.as_ref().is_some_and(|b| !b.is_empty());
+    let target_collected = (mode == Mode::Desktop)
+        .then(|| targets::collect(&op_text, piped_item_template))
+        .flatten();
     let input = if stdin::null_after(stdin_plan, drained.as_deref()) {
         opexe::Input::Null
     } else {
         drained.map_or(opexe::Input::Inherit, opexe::Input::Bytes)
     };
     let log_refs = collected.as_ref().and_then(refs::Collected::log);
+    let log_target = target_collected.as_ref().map(targets::Collected::log);
 
     let wait = env_nonempty("OPREASON_LOCK_WAIT")
         .and_then(|v| v.parse::<u64>().ok())
@@ -531,12 +557,13 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         reason: &args::clip(&ctx.reason, 500, "…"),
         args: &ctx.masked,
         refs: log_refs.as_ref(),
+        target: log_target.as_ref(),
         batch: None,
     }));
 
-    // Closing the console ends the process a few seconds after the handler: the hook writes `end` (timed then) and
-    // removes the holder file. The main flow removes the hook before writing its own `end`, under the same lock, so
-    // exactly one of them writes it.
+    // Closing the console ends the process a few seconds after the handler: the hook writes `end` (timed then),
+    // removes the holder file, and closes any CLI session. The main flow removes the hook before writing its own `end`,
+    // under the same lock, so exactly one of them writes it.
     let key = EndKey {
         id: ctx.id.clone(),
         session: ctx.session.clone(),
@@ -546,6 +573,8 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         let key = key.clone();
         let dir = ctx.state_dir.clone();
         let holds = held.is_some();
+        let op_close = op.clone();
+        let close_sess = mode == Mode::Desktop && holds;
         console::on_close(Box::new(move || {
             if let Some(dir) = &dir {
                 let o = Outcome {
@@ -557,6 +586,9 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
                 if holds {
                     holder::remove(dir);
                 }
+            }
+            if close_sess {
+                let _ = opexe::close_session(&op_close);
             }
         }));
     }
@@ -625,6 +657,7 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         command: args::clip(&ctx.display, 300, "…"),
         notes: Vec::new(),
         refs: collected.as_ref().and_then(refs::Collected::facts),
+        target: target_collected.as_ref().map(targets::Collected::facts),
     };
     let mut o = Outcome::default();
     let how = How {
@@ -632,9 +665,64 @@ fn run_call(ctx: &Ctx, parsed: &Parsed, mode: Mode, kind: Kind) -> i32 {
         stderr: opexe::Stderr::Tee,
         input,
     };
-    let texts = ui::Both::build(&facts, account_for(&facts).as_deref());
     let code = match mode {
-        Mode::Desktop => run_desktop(&op, &parsed.op_args, how, lang, Some(&texts), true, &mut o),
+        Mode::Desktop => {
+            let call_input = CallInput {
+                target: facts.target.clone(),
+                refs: facts.refs.clone(),
+            };
+            let acct = crate::resolve::single_account_selector(std::slice::from_ref(&op_text));
+            match super::resolve::prepare(
+                &op,
+                std::slice::from_ref(&call_input),
+                &facts,
+                std::slice::from_ref(&ctx.display),
+                lang,
+                opexe::Env::Kind(kind),
+                true,
+            ) {
+                Ok(prepared) => {
+                    if let Some(rs) = &prepared.status {
+                        ctx.append(super::resolve::log_line(
+                            &ctx.id,
+                            ctx.session.as_deref(),
+                            &ctx.caller,
+                            &ctx.reason,
+                            rs,
+                        ));
+                    }
+                    let texts = ui::Both::build_resolved(&facts, &prepared.calls[0]);
+                    run_desktop_for(
+                        &op,
+                        &parsed.op_args,
+                        how,
+                        lang,
+                        Some(&texts),
+                        true,
+                        acct.as_deref(),
+                        &mut o,
+                    )
+                }
+                Err(stopped) => {
+                    let stopped = *stopped;
+                    ctx.append(super::resolve::log_line(
+                        &ctx.id,
+                        ctx.session.as_deref(),
+                        &ctx.caller,
+                        &ctx.reason,
+                        &stopped.status,
+                    ));
+                    o.result = stopped.status.result;
+                    o.exit = stopped.code;
+                    o.window = Some("skipped".to_owned());
+                    o.toast = Some("skipped".to_owned());
+                    o.others = Some(stopped.status.others);
+                    o.signout = Some(stopped.status.signout);
+                    o.error = stopped.error;
+                    stopped.code
+                }
+            }
+        }
         Mode::Help => run_plain(&op, &parsed.op_args, how, mode, lang, true, &mut o),
         Mode::Service => run_plain(&op, &parsed.op_args, how, mode, lang, false, &mut o),
     };
@@ -737,6 +825,21 @@ pub(super) fn run_desktop(
     close: bool,
     o: &mut Outcome,
 ) -> i32 {
+    run_desktop_for(op, args, how, lang, texts, close, None, o)
+}
+
+/// Like [`run_desktop`], passing `account` to `opexe::close_session_for` when closing the CLI session.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_desktop_for(
+    op: &Path,
+    args: &[OsString],
+    how: How,
+    lang: Lang,
+    texts: Option<&ui::Both>,
+    close: bool,
+    account: Option<&str>,
+    o: &mut Outcome,
+) -> i32 {
     let image = opexe::image_name(op);
     // Before op.exe starts, any op.exe is someone else's (but not this exe, if it was installed as op.exe).
     let me = std::env::current_exe().ok();
@@ -792,8 +895,8 @@ pub(super) fn run_desktop(
     close_window(win, &mut pending);
     o.stderr = running.stderr_copy();
     o.signout = Some(if close {
-        let (signout, seen) = opexe::close_session(op);
-        remember_account(seen);
+        let (signout, seen) = opexe::close_session_for(op, account);
+        remember_account_for(seen, account.is_some());
         signout
     } else {
         "skipped".to_owned()

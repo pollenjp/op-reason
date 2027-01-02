@@ -117,8 +117,8 @@ case ${mode}:${FAKE_HOLD:-} in
     ;;
   *) hold=null signout='"ok"' match=null ;;
 esac
-jq -cn --argjson rc "${rc}" --argjson hold "${hold}" --argjson so "${signout}" --argjson m "${match}" \
-  '{started: true, exit: $rc, error: "", window: (if $hold.passed then "skipped" else "shown" end), toast: "shown", others: 0, signout: $so, lock: "held", runner: "exe", stderrMatch: $m} + (if $hold == null then {} else {hold: $hold} end)' >"${status}"
+jq -cn --argjson rc "${rc}" --argjson hold "${hold}" --argjson so "${signout}" --argjson m "${match}" --arg res "${FAKE_RESOLVE_STATUS-}" \
+  '{started: true, exit: $rc, error: "", window: (if $hold.passed then "skipped" else "shown" end), toast: "shown", others: 0, signout: $so, lock: "held", runner: "exe", stderrMatch: $m} + (if $hold == null then {} else {hold: $hold} end) + (if $res == "" then {} else {resolve: ($res | fromjson)} end)' >"${status}"
 exit "${rc}"
 EOF
 touch "${FAKE_WIN}/launcher.ps1"
@@ -199,6 +199,9 @@ check "exit 0, the first call ran" test "${rc}" = 0 -a "$(cat "${FAKE_DIR}/op.ca
 check "stdout: the first call's output" test "$(cat "${work}/ahead.out")" = "out item get first"
 check "one runner, payload mode pre-approve with every call" test \
   "$(ps_count)" = 1 -a "$(payload_field '[.mode, (.calls | length), .stdin] | join(" ")')" = "pre-approve 3 null"
+check "payload calls carry per-step targets and start records first target" test \
+  "$(payload_field '[.calls[0].target.item, .calls[1].target.item, .calls[2].target.item] | join("|")')" = "first|second|third" \
+  -a "$(jq -r 'select(.event == "start") | .target.item' "${log}")" = "first"
 check "payload who: Claude Code's PID, start and session" test "$(payload_field .who)" = "claude:998:4242:sess-7"
 until=$(payload_field .hold.until)
 check "payload end: now + 2 minutes" test "${until}" -ge $((before + 120)) -a "${until}" -le $((after + 120))
@@ -248,6 +251,11 @@ check "a call that failed in the holder: its exit code, failed with the mark" te
   "$(jq -r 'select(.event == "end") | [.result, .hold.n] | map(tostring) | join(" ")' "${log}")" = "failed 2"
 
 echo "# --pre-approve end"
+reset
+FAKE_RESOLVE_STATUS='{"start":50,"end":51,"commands":[["item","list","--include-archive","--format","json"]],"result":"approved","exit":0,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":3,"missing":0,"ambiguous":0}' \
+  run_op aheadres --pre-approve "${ahead}"
+check "pre-approval with pre-stage logs event=resolve" test \
+  "$(jq -r 'select(.event == "resolve") | [.result, .signout, .matched] | map(tostring) | join(" ")' "${log}")" = "approved ok 3"
 reset
 run_op end --pre-approve end
 check "it runs op-reason.exe --pre-approve end" test "$(tr '\n' ' ' <"${FAKE_DIR}/end.argv" 2>/dev/null)" = "--pre-approve end " -a "${rc}" = 0

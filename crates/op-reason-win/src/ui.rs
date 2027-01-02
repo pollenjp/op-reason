@@ -13,14 +13,19 @@
 //! IDs to the 1Password app ([`RefLines`]; design `2026-11-17-refs-in-window-design.md` §4 and §5).
 
 use op_reason_core::batch::Effect;
-use op_reason_core::contract::{Facts, Notify, Refs};
+use op_reason_core::contract::{Facts, ItemTarget, Notify, Refs};
+use op_reason_core::hold::{HoldStepLink, HoldStepLinks};
 use op_reason_core::invisible;
 use op_reason_core::lang::Lang;
-use op_reason_core::refs;
+use op_reason_core::{refs, targets};
 use serde_json::{Value, json};
 
 use crate::account;
-use crate::look::{self, Band, Chip, ChipKind, Icon, Reason, Sketch, Step, StepState, Steps, View};
+use crate::look::{
+    self, Band, CalmPoint, Chip, ChipKind, Icon, PreStage, Reason, Sketch, Step, StepLink,
+    StepState, Steps, View,
+};
+use crate::resolve::{Candidate, Outcome, ResolvedCall};
 
 /// The texts of one window and its toast (the launcher's status `ui`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +33,9 @@ pub struct Texts {
     pub title: String,
     /// `(label, value)` per line.
     pub lines: Vec<(String, String)>,
-    /// The references the call reads, shown before `lines[refs_at]` (after the command line, before the notes).
+    /// The target item of an `op item` / `op document` call, shown directly after the command line.
+    pub target: Option<RefLines>,
+    /// The references the call reads, shown before `lines[refs_at]` (after the command line / target, before notes).
     pub refs: Option<RefLines>,
     pub refs_at: usize,
     pub footer: String,
@@ -56,12 +63,13 @@ pub enum Button {
     Deny,
 }
 
-/// The block of references: a head, the references shown (each with the URL that opens its item, when it has one),
-/// "and N more", and the line that says why there are no links yet.
+/// The block of references: a head, the references shown (each with the URL that opens its item, when it has one, and
+/// an optional trailing caution suffix such as `"— not found"`), "and N more", and the line that says why there are no
+/// links yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefLines {
     pub head: String,
-    pub items: Vec<(String, Option<String>)>,
+    pub items: Vec<StepLink>,
     pub more: Option<String>,
     pub hint: Option<String>,
 }
@@ -77,10 +85,18 @@ impl Texts {
             "others": self.others,
             "toast": self.toast,
         });
+        if let Some(tgt) = &self.target {
+            ui["target"] = json!({
+                "head": tgt.head,
+                "items": tgt.items.iter().map(|l| json!({"text": l.text, "linked": l.url.is_some()})).collect::<Vec<_>>(),
+                "more": tgt.more,
+                "hint": tgt.hint,
+            });
+        }
         if let Some(r) = &self.refs {
             ui["refs"] = json!({
                 "head": r.head,
-                "items": r.items.iter().map(|(text, url)| json!({"text": text, "linked": url.is_some()})).collect::<Vec<_>>(),
+                "items": r.items.iter().map(|l| json!({"text": l.text, "linked": l.url.is_some()})).collect::<Vec<_>>(),
                 "more": r.more,
                 "hint": r.hint,
             });
@@ -88,18 +104,32 @@ impl Texts {
         if let Some(steps) = &self.view.steps {
             ui["steps"] = json!({
                 "label": steps.label,
-                "items": steps.items.iter().map(|s| json!({
-                    "reason": s.reason,
-                    "command": s.code,
-                    "pill": s.pill.as_ref().map(|(word, _)| word),
-                    "state": match s.state {
-                        StepState::Waiting => "waiting",
-                        StepState::Running => "running",
-                        StepState::Done => "done",
-                        StepState::Failed => "failed",
-                        StepState::NotRun => "not-run",
-                    },
-                })).collect::<Vec<_>>(),
+                "items": steps.items.iter().map(|s| {
+                    let mut item = json!({
+                        "reason": s.reason,
+                        "command": s.code,
+                        "pill": s.pill.as_ref().map(|(word, _)| word),
+                        "state": match s.state {
+                            StepState::Waiting => "waiting",
+                            StepState::Running => "running",
+                            StepState::Done => "done",
+                            StepState::Failed => "failed",
+                            StepState::NotRun => "not-run",
+                        },
+                    });
+                    if !s.links.is_empty() {
+                        item["links"] = json!(
+                            s.links
+                                .iter()
+                                .map(|l| json!({"text": l.text, "linked": l.url.is_some()}))
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                    if let Some(more) = &s.more {
+                        item["more"] = json!(more);
+                    }
+                    item
+                }).collect::<Vec<_>>(),
             });
         }
         ui
@@ -135,12 +165,65 @@ impl Both {
         }
     }
 
+    /// Single-call texts in both languages with resolved target/reference outcomes ([`crate::resolve`]).
+    pub fn build_resolved(f: &Facts, resolved: &ResolvedCall) -> Both {
+        Both {
+            en: build_resolved(f, resolved, Lang::En),
+            ja: build_resolved(f, resolved, Lang::Ja),
+        }
+    }
+
+    /// Batch texts in both languages with per-step resolved target/reference outcomes.
+    pub fn build_batch_resolved(
+        f: &Facts,
+        steps: &[BatchStep],
+        resolved: &[ResolvedCall],
+        states: &[StepState],
+    ) -> Both {
+        Both {
+            en: build_batch_resolved(f, steps, resolved, states, Lang::En),
+            ja: build_batch_resolved(f, steps, resolved, states, Lang::Ja),
+        }
+    }
+
+    /// Pre-approval texts in both languages with pre-computed per-step links (`HoldPlan.steps`).
+    pub fn build_hold_resolved(
+        f: &Facts,
+        steps: &[BatchStep],
+        links: &[HoldStepLinks],
+        states: &[StepState],
+        phase: &HoldPhase,
+    ) -> Both {
+        Both {
+            en: build_hold_resolved(f, steps, links, states, Lang::En, phase),
+            ja: build_hold_resolved(f, steps, links, states, Lang::Ja, phase),
+        }
+    }
+
+    /// Pre-stage metadata resolution window texts in both languages (design `2027-01-01-item-links-design.md` §5.1).
+    pub fn build_resolve(
+        f: &Facts,
+        queries: &[String],
+        states: &[StepState],
+        next_commands: &[String],
+    ) -> Both {
+        Both {
+            en: build_resolve(f, queries, states, next_commands, Lang::En),
+            ja: build_resolve(f, queries, states, next_commands, Lang::Ja),
+        }
+    }
+
     /// The texts in `lang`.
     pub fn get(&self, lang: Lang) -> &Texts {
         match lang {
             Lang::En => &self.en,
             Lang::Ja => &self.ja,
         }
+    }
+
+    /// Whether these texts belong to the automatic pre-stage metadata lookup window.
+    pub fn is_pre_stage(&self) -> bool {
+        self.en.view.is_pre_stage() || self.ja.view.is_pre_stage()
     }
 }
 
@@ -216,6 +299,8 @@ pub struct Table {
     pub refs_sep: &'static str,
     pub refs_more: &'static str,
     pub refs_hint: &'static str,
+    pub target: &'static str,
+    pub target_vault: &'static str,
 }
 
 pub const EN: Table = Table {
@@ -247,6 +332,8 @@ pub const EN: Table = Table {
     refs_sep: ", ",
     refs_more: "and {0} more",
     refs_hint: "Links to the items appear once an approved call has finished (op-reason then learns the ID of the account op uses by default)",
+    target: "Target item",
+    target_vault: "{0} (vault {1})",
 };
 
 pub const JA: Table = Table {
@@ -278,6 +365,8 @@ pub const JA: Table = Table {
     refs_sep: "、",
     refs_more: "ほか {0} 件",
     refs_hint: "項目へのリンクは、承認が通った呼び出しを 1 回終えると付きます (そのとき、op が既定で使うアカウントの ID を覚えます)",
+    target: "対象の項目",
+    target_vault: "{0} (保管庫 {1})",
 };
 
 pub fn table(lang: Lang) -> &'static Table {
@@ -415,9 +504,615 @@ pub fn build_batch(
                     Effect::Read => None,
                 },
                 state: states.get(i).copied().unwrap_or(StepState::Waiting),
+                links: Vec::new(),
+                more: None,
             })
             .collect(),
     });
+    t
+}
+
+/// The words of `op-reason.exe`'s automatic pre-stage metadata lookup window (design
+/// `2027-01-01-item-links-design.md` §5.1).
+#[derive(Debug)]
+pub struct ResolveWords {
+    pub badge: &'static str,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub calm: [(&'static str, &'static str); 3],
+    pub label: &'static str,
+    pub trigger_head: &'static str,
+    pub trigger_reason: &'static str,
+    pub trigger_more: &'static str,
+    /// Trailing emphasis suffix appended to missing items/references (`"— not found"` / `"— 見つかりません"`).
+    pub not_found_suffix: &'static str,
+    pub target_ambiguous: &'static str,
+    pub ref_ambiguous: &'static str,
+}
+
+pub const RESOLVE_EN: ResolveWords = ResolveWords {
+    badge: "AUTO",
+    title: "Internal lookup for item links",
+    subtitle: "Auto-inserted by op-reason · not returned to caller",
+    calm: [
+        (
+            "Not returned to the caller",
+            " (used only by op-reason to build item links)",
+        ),
+        (
+            "No secret values are read",
+            " (item names and IDs only, read-only)",
+        ),
+        (
+            "Signs out immediately (op signout --all);",
+            " the main command asks for its own approval",
+        ),
+    ],
+    label: "Internal command running now",
+    trigger_head: "Triggered by (not run yet)",
+    trigger_reason: "Reason: {0}",
+    trigger_more: "… and {0} more",
+    not_found_suffix: "— not found",
+    target_ambiguous: "Target item ({0} matches)",
+    ref_ambiguous: "{0} — {1} matches",
+};
+
+pub const RESOLVE_JA: ResolveWords = ResolveWords {
+    badge: "自動前段",
+    title: "リンク表示のための内部取得",
+    subtitle: "op-reason が自動で実行 · 呼び出し元には返りません",
+    calm: [
+        (
+            "呼び出し元には渡りません",
+            " (op-reason のリンク表示にだけ使用)",
+        ),
+        ("秘密値は読みません", " (項目名・ID のみ / 読み取り専用)"),
+        (
+            "取得直後に自動で op signout --all",
+            " (本命は改めて承認が出ます)",
+        ),
+    ],
+    label: "今実行する内部コマンド",
+    trigger_head: "きっかけになった本命リクエスト (まだ実行されません)",
+    trigger_reason: "理由: {0}",
+    trigger_more: "… ほか {0} 件",
+    not_found_suffix: "— 見つかりません",
+    target_ambiguous: "対象の項目 ({0} 件一致)",
+    ref_ambiguous: "{0} — {1} 件一致",
+};
+
+pub fn resolve_words(lang: Lang) -> &'static ResolveWords {
+    match lang {
+        Lang::En => &RESOLVE_EN,
+        Lang::Ja => &RESOLVE_JA,
+    }
+}
+
+fn candidate_text(c: &Candidate) -> String {
+    let vault = if c.vault_name.is_empty() {
+        c.vault_id.as_str()
+    } else {
+        c.vault_name.as_str()
+    };
+    if c.title.is_empty() {
+        format!("{} · {vault}", c.item_id)
+    } else {
+        format!("{} · {vault} ({})", c.title, c.item_id)
+    }
+}
+
+fn candidate_url(account_id: Option<&str>, c: &Candidate) -> Option<String> {
+    account_id.and_then(|a| account::item_url(a, &c.vault_id, &c.item_id))
+}
+
+fn raw_target_text(t: &Table, tgt: &ItemTarget) -> String {
+    match tgt.vault.as_deref().filter(|v| !v.is_empty()) {
+        Some(v) => fill(t.target_vault, &[&tgt.item, v]),
+        None => tgt.item.clone(),
+    }
+}
+
+fn target_lines_plain(t: &Table, tgt: &ItemTarget, account: Option<&str>) -> RefLines {
+    let text = raw_target_text(t, tgt);
+    let could_link =
+        tgt.vault.as_deref().is_some_and(targets::is_item_id) && targets::is_item_id(&tgt.item);
+    let url = account
+        .filter(|_| could_link)
+        .and_then(|a| account::item_url(a, tgt.vault.as_deref().unwrap_or_default(), &tgt.item));
+    let hint = (could_link && url.is_none()).then(|| t.refs_hint.to_owned());
+    RefLines {
+        head: t.target.to_owned(),
+        items: vec![StepLink::new(text, url)],
+        more: None,
+        hint,
+    }
+}
+
+fn target_lines_resolved(lang: Lang, tgt: &ItemTarget, outcome: &Outcome) -> RefLines {
+    let t = table(lang);
+    let rw = resolve_words(lang);
+    match outcome {
+        Outcome::Complete {
+            account_id,
+            vault_id,
+            item_id,
+        } => {
+            let text = fill(t.target_vault, &[item_id, vault_id]);
+            let url = account::item_url(account_id, vault_id, item_id);
+            RefLines {
+                head: t.target.to_owned(),
+                items: vec![StepLink::new(text, url)],
+                more: None,
+                hint: None,
+            }
+        }
+        Outcome::AccountLearned {
+            account_id,
+            vault_id,
+            item_id,
+        } => {
+            let text = fill(t.target_vault, &[item_id, vault_id]);
+            let url = account_id
+                .as_deref()
+                .and_then(|a| account::item_url(a, vault_id, item_id));
+            let hint = url.is_none().then(|| t.refs_hint.to_owned());
+            RefLines {
+                head: t.target.to_owned(),
+                items: vec![StepLink::new(text, url)],
+                more: None,
+                hint,
+            }
+        }
+        Outcome::Unlinked { could_link } => RefLines {
+            head: t.target.to_owned(),
+            items: vec![StepLink::new(raw_target_text(t, tgt), None)],
+            more: None,
+            hint: (*could_link).then(|| t.refs_hint.to_owned()),
+        },
+        Outcome::Resolved {
+            account_id,
+            candidate,
+        } => RefLines {
+            head: t.target.to_owned(),
+            items: vec![StepLink::new(
+                candidate_text(candidate),
+                candidate_url(account_id.as_deref(), candidate),
+            )],
+            more: None,
+            hint: None,
+        },
+        Outcome::NotFound => RefLines {
+            head: t.target.to_owned(),
+            items: vec![StepLink::with_caution_suffix(
+                &raw_target_text(t, tgt),
+                rw.not_found_suffix,
+            )],
+            more: None,
+            hint: None,
+        },
+        Outcome::Ambiguous {
+            account_id,
+            total,
+            shown,
+        } => {
+            let items: Vec<StepLink> = shown
+                .iter()
+                .map(|c| StepLink::new(candidate_text(c), candidate_url(account_id.as_deref(), c)))
+                .collect();
+            let more = (*total > items.len())
+                .then(|| fill(t.refs_more, &[&(total - items.len()).to_string()]));
+            RefLines {
+                head: fill(rw.target_ambiguous, &[&total.to_string()]),
+                items,
+                more,
+                hint: None,
+            }
+        }
+    }
+}
+
+fn format_ref_outcome(lang: Lang, ref_text: &str, outcome: Option<&Outcome>) -> Vec<StepLink> {
+    let rw = resolve_words(lang);
+    match outcome {
+        None | Some(Outcome::Unlinked { .. }) => vec![StepLink::new(ref_text.to_owned(), None)],
+        Some(Outcome::Complete {
+            account_id,
+            vault_id,
+            item_id,
+        }) => vec![StepLink::new(
+            ref_text.to_owned(),
+            account::item_url(account_id, vault_id, item_id),
+        )],
+        Some(Outcome::AccountLearned {
+            account_id,
+            vault_id,
+            item_id,
+        }) => vec![StepLink::new(
+            ref_text.to_owned(),
+            account_id
+                .as_deref()
+                .and_then(|a| account::item_url(a, vault_id, item_id)),
+        )],
+        Some(Outcome::Resolved {
+            account_id,
+            candidate,
+        }) => {
+            let label = if candidate.title.is_empty() {
+                ref_text.to_owned()
+            } else {
+                format!("{ref_text} — {}", candidate.title)
+            };
+            vec![StepLink::new(
+                label,
+                candidate_url(account_id.as_deref(), candidate),
+            )]
+        }
+        Some(Outcome::NotFound) => {
+            vec![StepLink::with_caution_suffix(ref_text, rw.not_found_suffix)]
+        }
+        Some(Outcome::Ambiguous {
+            account_id,
+            total,
+            shown,
+        }) => {
+            let mut lines = vec![StepLink::new(
+                fill(rw.ref_ambiguous, &[ref_text, &total.to_string()]),
+                None,
+            )];
+            for c in shown {
+                lines.push(StepLink::new(
+                    format!("  ↳ {}", candidate_text(c)),
+                    candidate_url(account_id.as_deref(), c),
+                ));
+            }
+            lines
+        }
+    }
+}
+
+fn ref_lines_resolved(
+    lang: Lang,
+    r: &Refs,
+    resolved_items: &[(String, Option<Outcome>)],
+) -> RefLines {
+    let t = table(lang);
+    let from: Vec<String> = r
+        .from
+        .iter()
+        .filter_map(|s| match s.kind.as_str() {
+            "args" => Some(t.refs_args.to_owned()),
+            "stdin" => Some(t.refs_stdin.to_owned()),
+            "file" | "env-file" => s.name.clone().filter(|n| !n.is_empty()),
+            _ => None,
+        })
+        .collect();
+    let from = if from.is_empty() {
+        "?".to_owned()
+    } else {
+        from.join(t.refs_sep)
+    };
+    let total = r.total.max(r.list.len());
+    let max_lines = refs::SHOWN * 2;
+    let mut items: Vec<StepLink> = Vec::new();
+    let mut could_link = false;
+    let mut omitted_candidates: usize = 0;
+    for (idx, (text, out)) in resolved_items.iter().enumerate() {
+        if matches!(
+            out,
+            Some(Outcome::Unlinked { could_link: true } | Outcome::AccountLearned { .. })
+        ) {
+            could_link = true;
+        }
+        if let Some(Outcome::Ambiguous {
+            total: cand_total,
+            shown,
+            ..
+        }) = out
+        {
+            omitted_candidates += cand_total.saturating_sub(shown.len());
+        }
+        let remaining_primary = resolved_items.len().saturating_sub(idx + 1);
+        let mut lines = format_ref_outcome(lang, text, out.as_ref()).into_iter();
+        if let Some(primary) = lines.next()
+            && items.len() < max_lines
+        {
+            items.push(primary);
+        }
+        for sub in lines {
+            if items.len() + remaining_primary < max_lines {
+                items.push(sub);
+            } else {
+                omitted_candidates += 1;
+            }
+        }
+    }
+    let omitted_refs = total.saturating_sub(resolved_items.len());
+    let more_count = if omitted_refs > 0 {
+        omitted_refs
+    } else {
+        omitted_candidates
+    };
+    let hint =
+        (could_link && items.iter().all(|l| l.url.is_none())).then(|| t.refs_hint.to_owned());
+    RefLines {
+        head: fill(t.refs, &[&total.to_string(), &from]),
+        more: (more_count > 0).then(|| fill(t.refs_more, &[&more_count.to_string()])),
+        hint,
+        items,
+    }
+}
+
+fn step_links_for(lang: Lang, call: &ResolvedCall) -> (Vec<StepLink>, Option<String>) {
+    let t = table(lang);
+    let rw = resolve_words(lang);
+    let max_lines = refs::SHOWN * 2;
+    let ref_primary_count = call.refs.as_ref().map_or(0, |(_, items)| items.len());
+    let mut links = Vec::new();
+    let mut omitted_candidates: usize = 0;
+    if let Some((tgt, out)) = &call.target {
+        match out {
+            Outcome::Ambiguous {
+                account_id,
+                total,
+                shown,
+            } => {
+                links.push(StepLink::new(
+                    fill(
+                        rw.ref_ambiguous,
+                        &[&raw_target_text(t, tgt), &total.to_string()],
+                    ),
+                    None,
+                ));
+                omitted_candidates += total.saturating_sub(shown.len());
+                for c in shown {
+                    if links.len() + ref_primary_count < max_lines {
+                        links.push(StepLink::new(
+                            format!("  ↳ {}", candidate_text(c)),
+                            candidate_url(account_id.as_deref(), c),
+                        ));
+                    } else {
+                        omitted_candidates += 1;
+                    }
+                }
+            }
+            _ => {
+                let block = target_lines_resolved(lang, tgt, out);
+                for item in block.items {
+                    if links.len() + ref_primary_count < max_lines {
+                        links.push(item);
+                    }
+                }
+            }
+        }
+    }
+    let mut omitted_refs: usize = 0;
+    if let Some((r, items)) = &call.refs {
+        for (idx, (text, out)) in items.iter().enumerate() {
+            if let Some(Outcome::Ambiguous {
+                total: cand_total,
+                shown,
+                ..
+            }) = out
+            {
+                omitted_candidates += cand_total.saturating_sub(shown.len());
+            }
+            let remaining_primary = items.len().saturating_sub(idx + 1);
+            let mut lines = format_ref_outcome(lang, text, out.as_ref()).into_iter();
+            if let Some(primary) = lines.next()
+                && links.len() < max_lines
+            {
+                links.push(primary);
+            }
+            for sub in lines {
+                if links.len() + remaining_primary < max_lines {
+                    links.push(sub);
+                } else {
+                    omitted_candidates += 1;
+                }
+            }
+        }
+        let total = r.total.max(r.list.len());
+        omitted_refs = total.saturating_sub(items.len());
+    }
+    let more_count = if omitted_refs > 0 {
+        omitted_refs
+    } else {
+        omitted_candidates
+    };
+    let more = (more_count > 0).then(|| fill(t.refs_more, &[&more_count.to_string()]));
+    (links, more)
+}
+
+/// Converts resolved per-step outcomes into serializable [`HoldStepLinks`] for `HoldPlan.steps`.
+pub fn hold_step_links(resolved: &[ResolvedCall]) -> Vec<HoldStepLinks> {
+    resolved
+        .iter()
+        .map(|c| {
+            let (en_l, en_more) = step_links_for(Lang::En, c);
+            let (ja_l, ja_more) = step_links_for(Lang::Ja, c);
+            HoldStepLinks {
+                en: en_l
+                    .into_iter()
+                    .map(|l| HoldStepLink {
+                        text: l.text,
+                        url: l.url,
+                        caution_suffix: l.caution_suffix,
+                    })
+                    .collect(),
+                en_more,
+                ja: ja_l
+                    .into_iter()
+                    .map(|l| HoldStepLink {
+                        text: l.text,
+                        url: l.url,
+                        caution_suffix: l.caution_suffix,
+                    })
+                    .collect(),
+                ja_more,
+            }
+        })
+        .collect()
+}
+
+pub fn build_resolved(f: &Facts, resolved: &ResolvedCall, lang: Lang) -> Texts {
+    let mut t = build(f, lang, None);
+    let f = &f.shown();
+    t.target = resolved
+        .target
+        .as_ref()
+        .map(|(tgt, out)| target_lines_resolved(lang, &tgt.shown(), out));
+    t.refs = resolved
+        .refs
+        .as_ref()
+        .filter(|(r, _)| !r.list.is_empty())
+        .map(|(_, items)| {
+            let shown_refs = f.refs.clone().unwrap_or_default();
+            ref_lines_resolved(lang, &shown_refs, items)
+        });
+    t
+}
+
+pub fn build_batch_resolved(
+    f: &Facts,
+    steps: &[BatchStep],
+    resolved: &[ResolvedCall],
+    states: &[StepState],
+    lang: Lang,
+) -> Texts {
+    let mut t = build_batch(f, steps, states, lang, None);
+    t.target = None;
+    if !resolved.is_empty() {
+        t.refs = None;
+    }
+    if let Some(st) = t.view.steps.as_mut() {
+        for (i, step) in st.items.iter_mut().enumerate() {
+            if let Some(r) = resolved.get(i) {
+                let (links, more) = step_links_for(lang, r);
+                step.links = links;
+                step.more = more;
+            }
+        }
+    }
+    t
+}
+
+pub fn build_hold_resolved(
+    f: &Facts,
+    steps: &[BatchStep],
+    links: &[HoldStepLinks],
+    states: &[StepState],
+    lang: Lang,
+    phase: &HoldPhase,
+) -> Texts {
+    let mut t = build_hold(f, steps, states, lang, None, phase);
+    t.target = None;
+    if !links.is_empty() {
+        t.refs = None;
+    }
+    if let Some(st) = t.view.steps.as_mut() {
+        for (i, step) in st.items.iter_mut().enumerate() {
+            if let Some(h) = links.get(i) {
+                let (src, more) = match lang {
+                    Lang::En => (&h.en, &h.en_more),
+                    Lang::Ja => (&h.ja, &h.ja_more),
+                };
+                step.links = src
+                    .iter()
+                    .map(|l| StepLink {
+                        text: invisible::line(&l.text),
+                        url: l.url.clone(),
+                        caution_suffix: l.caution_suffix.as_deref().map(invisible::line),
+                    })
+                    .collect();
+                step.more = more.as_deref().map(invisible::line);
+            }
+        }
+    }
+    t
+}
+
+pub fn build_resolve(
+    f: &Facts,
+    queries: &[String],
+    states: &[StepState],
+    next_commands: &[String],
+    lang: Lang,
+) -> Texts {
+    let rw = resolve_words(lang);
+    let mut t = build(f, lang, None);
+    t.title = rw.title.to_owned();
+    t.target = None;
+    t.refs = None;
+    t.view.icon = Icon::Lookup;
+    t.view.subtitle = rw.subtitle.to_owned();
+    t.view.steps = Some(Steps {
+        label: rw.label.to_owned(),
+        items: queries
+            .iter()
+            .enumerate()
+            .map(|(i, q)| Step {
+                reason: None,
+                code: invisible::line(q),
+                pill: None,
+                state: states.get(i).copied().unwrap_or(StepState::Waiting),
+                links: Vec::new(),
+                more: None,
+            })
+            .collect(),
+    });
+    let reason_value = match &t.view.reason {
+        Reason::Given(r) => r.clone(),
+        Reason::Missing(m) => m.clone(),
+    };
+    let dot_kind = t.view.chips.first().map(|c| c.kind);
+    let context_summary = t
+        .view
+        .chips
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let of = next_commands.len();
+    let trigger_commands: Vec<String> = next_commands
+        .iter()
+        .enumerate()
+        .map(|(i, cmd)| {
+            let clean = invisible::line(cmd);
+            if of <= 1 {
+                clean
+            } else {
+                format!("[{}/{of}] {clean}", i + 1)
+            }
+        })
+        .collect();
+    t.view.pre_stage = Some(PreStage {
+        badge: rw.badge.to_owned(),
+        calm: rw
+            .calm
+            .iter()
+            .map(|(lead, detail)| CalmPoint {
+                lead: (*lead).to_owned(),
+                detail: (*detail).to_owned(),
+            })
+            .collect(),
+        trigger_head: rw.trigger_head.to_owned(),
+        trigger_reason: fill(rw.trigger_reason, &[&reason_value]),
+        trigger_context: (dot_kind, context_summary),
+        trigger_commands,
+        trigger_more: rw.trigger_more.to_owned(),
+    });
+    if let Some(first_q) = queries.first() {
+        let f_shown = f.shown();
+        let short = caller_short(Some(&f_shown), lang);
+        t.toast = vec![
+            rw.title.to_owned(),
+            fill(
+                table(lang).toast_reason,
+                &[&clip_utf16(&f_shown.reason, 100)],
+            ),
+            format!("{short} · {}", clip_utf16(&invisible::line(first_q), 80)),
+        ];
+    }
     t
 }
 
@@ -609,6 +1304,11 @@ pub fn build(f: &Facts, lang: Lang, account: Option<&str>) -> Texts {
     lines.push((t.reason.to_owned(), f.reason.clone()));
     lines.push((t.command.to_owned(), f.command.clone()));
     let refs_at = lines.len();
+    let target = f
+        .target
+        .as_ref()
+        .filter(|tgt| !tgt.item.is_empty())
+        .map(|tgt| target_lines_plain(t, tgt, account));
     let refs = f
         .refs
         .as_ref()
@@ -632,6 +1332,7 @@ pub fn build(f: &Facts, lang: Lang, account: Option<&str>) -> Texts {
     Texts {
         title: t.title.to_owned(),
         lines,
+        target,
         refs,
         refs_at,
         footer: t.footer.to_owned(),
@@ -731,6 +1432,7 @@ fn view(f: &Facts, lang: Lang) -> View {
             alert: false,
         },
         footer: t.footer.to_owned(),
+        pre_stage: None,
     }
 }
 
@@ -755,13 +1457,13 @@ fn ref_lines(t: &Table, r: &Refs, account: Option<&str>) -> RefLines {
     };
     let total = r.total.max(r.list.len());
     let shown = &r.list[..r.list.len().min(refs::SHOWN)];
-    let items: Vec<(String, Option<String>)> = shown
+    let items: Vec<StepLink> = shown
         .iter()
         .map(|text| {
             let url = account.and_then(|a| {
                 refs::link_ids(text).and_then(|(vault, item)| account::item_url(a, vault, item))
             });
-            (text.clone(), url)
+            StepLink::new(text.clone(), url)
         })
         .collect();
     let could_link = shown.iter().any(|text| refs::link_ids(text).is_some());
@@ -769,8 +1471,7 @@ fn ref_lines(t: &Table, r: &Refs, account: Option<&str>) -> RefLines {
         head: fill(t.refs, &[&total.to_string(), &from]),
         more: (total > items.len())
             .then(|| fill(t.refs_more, &[&(total - items.len()).to_string()])),
-        hint: (could_link && items.iter().all(|(_, url)| url.is_none()))
-            .then(|| t.refs_hint.to_owned()),
+        hint: (could_link && items.iter().all(|l| l.url.is_none())).then(|| t.refs_hint.to_owned()),
         items,
     }
 }
@@ -954,6 +1655,8 @@ mod tests {
             ("refsSep", t.refs_sep),
             ("refsMore", t.refs_more),
             ("refsHint", t.refs_hint),
+            ("target", t.target),
+            ("targetVault", t.target_vault),
         ]
     }
 
@@ -1014,6 +1717,7 @@ mod tests {
                 holder_reason: Some("why".into()),
             }],
             refs: None,
+            target: None,
         }
     }
 
@@ -1383,14 +2087,18 @@ mod tests {
         assert_eq!(r.head, "読む参照 (11 件・引数、app.tpl、標準入力 から)");
         assert_eq!(r.items.len(), 8);
         assert_eq!(
-            r.items[0].1.as_deref(),
+            r.items[0].url.as_deref(),
             Some(
                 "onepassword://view-item?a=ABCDEFGHIJKLMNOPQRSTUVWXYZ&v=abcdefghijklmnopqrstuvwxyz&i=0123456789abcdefghijklmnop"
             )
         );
         assert!(
-            r.items[1..].iter().all(|(_, url)| url.is_none()),
+            r.items[1..].iter().all(|l| l.url.is_none()),
             "names and variables stay plain"
+        );
+        assert!(
+            r.items.iter().all(|l| l.caution_suffix.is_none()),
+            "unresolved plain refs carry no caution suffix"
         );
         assert_eq!(r.more.as_deref(), Some("ほか 3 件"));
         assert_eq!(r.hint, None);
@@ -1405,7 +2113,7 @@ mod tests {
             en.json()["refs"],
             json!({
                 "head": r.head,
-                "items": r.items.iter().map(|(text, url)| json!({"text": text, "linked": url.is_some()})).collect::<Vec<_>>(),
+                "items": r.items.iter().map(|l| json!({"text": l.text, "linked": l.url.is_some()})).collect::<Vec<_>>(),
                 "more": "and 3 more",
                 "hint": null,
             })
@@ -1423,7 +2131,7 @@ mod tests {
         let t = build(&f, Lang::En, None);
         let r = t.refs.as_ref().unwrap();
         assert_eq!(r.head, "References to read (2, from .env)");
-        assert!(r.items.iter().all(|(_, url)| url.is_none()));
+        assert!(r.items.iter().all(|l| l.url.is_none()));
         assert_eq!(r.more, None);
         assert_eq!(r.hint.as_deref(), Some(EN.refs_hint));
         assert_eq!(
@@ -1460,7 +2168,7 @@ mod tests {
             let r = l["ref"].as_str().unwrap();
             let f = with_refs(&[r], 1, vec![src("args", None)]);
             let linked = build(&f, Lang::En, Some(ACCOUNT)).refs.unwrap().items[0]
-                .1
+                .url
                 .is_some();
             assert_eq!(linked, l["vault"].is_string(), "{r}");
         }
@@ -1580,5 +2288,539 @@ mod tests {
         assert_eq!(clip_utf16("abcd", 3), "abc…");
         // 😀 is two units: cutting after one would split it
         assert_eq!(clip_utf16("a😀b", 2), "a…");
+    }
+
+    #[test]
+    fn single_call_target_links_hints_and_resolved_outcomes() {
+        use crate::resolve::{Candidate, Outcome, ResolvedCall};
+        use op_reason_core::contract::ItemTarget;
+
+        let v = "abcdefghijklmnopqrstuvwxyz";
+        let i = "0123456789abcdefghijklmnop";
+        let mut f = facts();
+        f.target = Some(ItemTarget {
+            kind: "item".into(),
+            item: i.into(),
+            vault: Some(v.into()),
+            account: None,
+        });
+
+        // Fast-path ID-complete with known account: linked, no hint
+        let linked = build(&f, Lang::En, Some(ACCOUNT));
+        let tgt = linked.target.as_ref().unwrap();
+        assert_eq!(tgt.head, "Target item");
+        assert_eq!(tgt.items.len(), 1);
+        assert!(
+            tgt.items[0]
+                .url
+                .as_deref()
+                .unwrap()
+                .starts_with("onepassword://view-item?a=")
+        );
+        assert_eq!(tgt.items[0].caution_suffix, None);
+        assert_eq!(tgt.hint, None);
+        assert_eq!(linked.json()["target"]["items"][0]["linked"], true);
+
+        // No account known (launcher fallback / lock skipped): plain + hint
+        let no_acct = build(&f, Lang::Ja, None);
+        let tgt_ja = no_acct.target.as_ref().unwrap();
+        assert_eq!(tgt_ja.head, "対象の項目");
+        assert!(tgt_ja.items[0].url.is_none());
+        assert_eq!(tgt_ja.items[0].caution_suffix, None);
+        assert_eq!(tgt_ja.hint.as_deref(), Some(JA.refs_hint));
+
+        // Resolved with title from pre-stage
+        let res = ResolvedCall {
+            target: Some((
+                ItemTarget {
+                    kind: "item".into(),
+                    item: "deploy token".into(),
+                    vault: Some("Private".into()),
+                    account: None,
+                },
+                Outcome::Resolved {
+                    account_id: Some(ACCOUNT.into()),
+                    candidate: Candidate {
+                        vault_id: v.into(),
+                        vault_name: "Private".into(),
+                        item_id: i.into(),
+                        title: "deploy token".into(),
+                    },
+                },
+            )),
+            refs: None,
+        };
+        let both = Both::build_resolved(&f, &res);
+        assert_eq!(
+            both.en.target.as_ref().unwrap().items[0].text,
+            format!("deploy token · Private ({i})")
+        );
+        assert!(both.en.target.as_ref().unwrap().items[0].url.is_some());
+        assert_eq!(
+            both.en.target.as_ref().unwrap().items[0].caution_suffix,
+            None
+        );
+
+        // Not found carries bold-caution suffix for the trailing label only
+        let nf = ResolvedCall {
+            target: Some((
+                ItemTarget {
+                    kind: "item".into(),
+                    item: "missing".into(),
+                    vault: Some("Private".into()),
+                    account: None,
+                },
+                Outcome::NotFound,
+            )),
+            refs: None,
+        };
+        let both_nf = Both::build_resolved(&f, &nf);
+        let nf_en = &both_nf.en.target.as_ref().unwrap().items[0];
+        let nf_ja = &both_nf.ja.target.as_ref().unwrap().items[0];
+        assert_eq!(nf_en.text, "missing (vault Private) — not found");
+        assert_eq!(nf_en.url, None);
+        assert_eq!(nf_en.caution_suffix.as_deref(), Some("— not found"));
+        assert_eq!(nf_en.caution_utf16_range(), Some((24, 11)));
+        assert_eq!(nf_ja.text, "missing (保管庫 Private) — 見つかりません");
+        assert_eq!(nf_ja.url, None);
+        assert_eq!(nf_ja.caution_suffix.as_deref(), Some("— 見つかりません"));
+        assert_eq!(nf_ja.caution_utf16_range(), Some((22, 9)));
+        assert_eq!(
+            both_nf.en.json()["target"]["items"],
+            json!([{"text": "missing (vault Private) — not found", "linked": false}])
+        );
+    }
+
+    #[test]
+    fn batch_steps_carry_per_step_links_and_resolve_window_previews_upcoming_calls() {
+        use crate::resolve::{Candidate, Outcome, ResolvedCall};
+        use op_reason_core::contract::ItemTarget;
+
+        let v = "abcdefghijklmnopqrstuvwxyz";
+        let i = "0123456789abcdefghijklmnop";
+        let f = facts();
+        let steps = vec![BatchStep {
+            reason: None,
+            command: "op item delete \"deploy token\" --vault Private".into(),
+            effect: Effect::Delete,
+        }];
+        let resolved = vec![ResolvedCall {
+            target: Some((
+                ItemTarget {
+                    kind: "item".into(),
+                    item: "deploy token".into(),
+                    vault: Some("Private".into()),
+                    account: None,
+                },
+                Outcome::Resolved {
+                    account_id: Some(ACCOUNT.into()),
+                    candidate: Candidate {
+                        vault_id: v.into(),
+                        vault_name: "Private".into(),
+                        item_id: i.into(),
+                        title: "deploy token".into(),
+                    },
+                },
+            )),
+            refs: None,
+        }];
+        let both = Both::build_batch_resolved(&f, &steps, &resolved, &[StepState::Running]);
+        let step0 = &both.en.view.steps.as_ref().unwrap().items[0];
+        assert_eq!(step0.links.len(), 1);
+        assert!(step0.links[0].url.is_some());
+        assert_eq!(
+            both.en.json()["steps"]["items"][0]["links"][0]["linked"],
+            true
+        );
+
+        let pre = Both::build_resolve(
+            &f,
+            &["op item list --vault Private --include-archive --format json".into()],
+            &[StepState::Running],
+            &["op item delete \"deploy token\" --vault Private".into()],
+        );
+        assert!(!both.en.view.is_pre_stage());
+        assert!(pre.en.view.is_pre_stage());
+        assert!(pre.ja.view.is_pre_stage());
+        assert_eq!(pre.en.view.icon, Icon::Lookup);
+        assert_eq!(pre.ja.view.icon, Icon::Lookup);
+        assert_eq!(pre.en.title, "Internal lookup for item links");
+        assert_eq!(pre.ja.title, "リンク表示のための内部取得");
+        assert_eq!(
+            pre.en.view.subtitle,
+            "Auto-inserted by op-reason · not returned to caller"
+        );
+        assert_eq!(
+            pre.ja.view.subtitle,
+            "op-reason が自動で実行 · 呼び出し元には返りません"
+        );
+        assert!(
+            pre.en.refs.is_none() && pre.ja.refs.is_none(),
+            "main preview moves into the subdued trigger card instead of bottom refs"
+        );
+
+        let mut clean_f = f.clone();
+        clean_f.notes.clear();
+        clean_f.reason = "古いデプロイ用の API token の項目を消す".into();
+        let pre_clean = Both::build_resolve(
+            &clean_f,
+            &["op item list --vault Private --include-archive --format json".into()],
+            &[StepState::Running],
+            &[
+                "op item get \"deploy token\" --vault Private".into(),
+                "op item delete \"deploy token\" --vault Private".into(),
+            ],
+        );
+        assert!(
+            pre_clean.en.view.notes.is_empty() && pre_clean.ja.view.notes.is_empty(),
+            "yellow '!' warning note is replaced by the top calm banner"
+        );
+        assert_eq!(
+            pre_clean.en.view.steps.as_ref().unwrap().label,
+            "Internal command running now"
+        );
+        assert_eq!(
+            pre_clean.ja.view.steps.as_ref().unwrap().label,
+            "今実行する内部コマンド"
+        );
+
+        let ps_en = pre_clean.en.view.pre_stage.as_ref().expect("en pre_stage");
+        let ps_ja = pre_clean.ja.view.pre_stage.as_ref().expect("ja pre_stage");
+        assert_eq!(ps_en.badge, "AUTO");
+        assert_eq!(ps_ja.badge, "自動前段");
+        assert_eq!(ps_en.calm.len(), 3);
+        assert_eq!(ps_ja.calm.len(), 3);
+        assert!(ps_en.calm[0].lead.contains("Not returned to the caller"));
+        assert!(ps_en.calm[1].lead.contains("No secret values are read"));
+        assert!(ps_en.calm[2].lead.contains("op signout --all"));
+        assert!(ps_ja.calm[0].lead.contains("呼び出し元には渡りません"));
+        assert!(ps_ja.calm[1].lead.contains("秘密値は読みません"));
+        assert!(ps_ja.calm[2].lead.contains("op signout --all"));
+        assert_eq!(ps_en.trigger_head, "Triggered by (not run yet)");
+        assert_eq!(
+            ps_ja.trigger_head,
+            "きっかけになった本命リクエスト (まだ実行されません)"
+        );
+        assert_eq!(
+            ps_ja.trigger_reason,
+            "理由: 古いデプロイ用の API token の項目を消す"
+        );
+        assert_eq!(ps_en.trigger_context.0, Some(ChipKind::Claude));
+        assert!(ps_en.trigger_context.1.contains("Claude Code (pid 42)"));
+        assert_eq!(
+            ps_en.trigger_commands,
+            vec![
+                "[1/2] op item get \"deploy token\" --vault Private",
+                "[2/2] op item delete \"deploy token\" --vault Private",
+            ]
+        );
+
+        // Missing reason and invisible characters in pre-stage inputs are safely formatted.
+        let mut rlo_f = clean_f;
+        rlo_f.reason = String::new();
+        let pre_empty_reason = Both::build_resolve(
+            &rlo_f,
+            &["op account get --account team\u{202E} --format json".into()],
+            &[StepState::Running],
+            &["op item delete \u{200B}tok".into()],
+        );
+        let ps_empty_en = pre_empty_reason.en.view.pre_stage.as_ref().unwrap();
+        let ps_empty_ja = pre_empty_reason.ja.view.pre_stage.as_ref().unwrap();
+        assert_eq!(ps_empty_en.trigger_reason, "Reason: no reason given");
+        assert_eq!(ps_empty_ja.trigger_reason, "理由: 理由なし");
+        assert_eq!(
+            ps_empty_en.trigger_commands,
+            vec!["op item delete <U+200B>tok"]
+        );
+        assert_eq!(
+            pre_empty_reason.en.view.steps.as_ref().unwrap().items[0].code,
+            "op account get --account team<U+202E> --format json"
+        );
+    }
+
+    #[test]
+    fn ambiguous_candidates_never_hide_subsequent_references_and_note_omitted_lines() {
+        use crate::resolve::{Candidate, Outcome, ResolvedCall};
+        use op_reason_core::contract::{RefSource, Refs};
+
+        let make_ambig = |tag: char| {
+            let shown: Vec<Candidate> = (0..8)
+                .map(|k| Candidate {
+                    vault_id: "abcdefghijklmnopqrstuvwxyz".into(),
+                    vault_name: "Private".into(),
+                    item_id: format!("{tag}{k:025}"),
+                    title: "dup".into(),
+                })
+                .collect();
+            Outcome::Ambiguous {
+                account_id: Some(ACCOUNT.into()),
+                total: 8,
+                shown,
+            }
+        };
+        let third_ref = "op://Production/prod-db/password";
+        let r = Refs {
+            total: 3,
+            from: vec![RefSource {
+                kind: "file".into(),
+                name: Some("tpl.env".into()),
+            }],
+            list: vec![
+                "op://Private/dup/one".into(),
+                "op://Private/dup/two".into(),
+                third_ref.into(),
+            ],
+            account: None,
+        };
+        let resolved = ResolvedCall {
+            target: None,
+            refs: Some((
+                r.clone(),
+                vec![
+                    ("op://Private/dup/one".into(), Some(make_ambig('a'))),
+                    ("op://Private/dup/two".into(), Some(make_ambig('b'))),
+                    (third_ref.into(), Some(Outcome::NotFound)),
+                ],
+            )),
+        };
+        let mut f = facts();
+        f.refs = Some(r);
+
+        let both = Both::build_resolved(&f, &resolved);
+        let en_refs = both.en.refs.as_ref().unwrap();
+        assert_eq!(en_refs.items.len(), 16);
+        let third_en = en_refs
+            .items
+            .iter()
+            .find(|l| l.text.contains(third_ref))
+            .expect("third reference must remain visible");
+        assert_eq!(third_en.caution_suffix.as_deref(), Some("— not found"));
+        assert!(third_en.caution_utf16_range().is_some());
+        let third_ja = both
+            .ja
+            .refs
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|l| l.text.contains(third_ref))
+            .expect("third reference visible in ja");
+        assert_eq!(third_ja.caution_suffix.as_deref(), Some("— 見つかりません"));
+        assert!(third_ja.caution_utf16_range().is_some());
+        assert_eq!(en_refs.more.as_deref(), Some("and 3 more"));
+        assert_eq!(
+            both.ja.refs.as_ref().unwrap().more.as_deref(),
+            Some("ほか 3 件")
+        );
+
+        let steps = vec![BatchStep {
+            reason: None,
+            command: "op inject -i tpl.env".into(),
+            effect: Effect::Read,
+        }];
+        let batch_both = Both::build_batch_resolved(&f, &steps, &[resolved], &[StepState::Running]);
+        let step0 = &batch_both.en.view.steps.as_ref().unwrap().items[0];
+        assert_eq!(step0.links.len(), 16);
+        let batch_third = step0
+            .links
+            .iter()
+            .find(|l| l.text.contains(third_ref))
+            .expect("third reference must remain visible in batch step");
+        assert_eq!(batch_third.caution_suffix.as_deref(), Some("— not found"));
+        assert!(batch_third.caution_utf16_range().is_some());
+        assert_eq!(step0.more.as_deref(), Some("and 3 more"));
+    }
+
+    #[test]
+    fn not_found_caution_suffix_propagates_across_refs_batch_and_hold_plans() {
+        use crate::resolve::{Candidate, Outcome, ResolvedCall};
+        use op_reason_core::contract::{ItemTarget, RefSource, Refs};
+
+        let v = "abcdefghijklmnopqrstuvwxyz";
+        let i = "0123456789abcdefghijklmnop";
+        let f = facts();
+
+        // Single-call op:// refs mixing linked, dynamic $VAR (plain), and NotFound
+        let r = Refs {
+            total: 3,
+            from: vec![RefSource {
+                kind: "file".into(),
+                name: Some("app.env.tpl".into()),
+            }],
+            list: vec![
+                "op://Private/found-item/token".into(),
+                "op://$APP_ENV/sentry/dsn".into(),
+                "op://Private/missing-ref/password".into(),
+            ],
+            account: None,
+        };
+        let single_res = ResolvedCall {
+            target: None,
+            refs: Some((
+                r.clone(),
+                vec![
+                    (
+                        "op://Private/found-item/token".into(),
+                        Some(Outcome::Resolved {
+                            account_id: Some(ACCOUNT.into()),
+                            candidate: Candidate {
+                                vault_id: v.into(),
+                                vault_name: "Private".into(),
+                                item_id: i.into(),
+                                title: "found-item".into(),
+                            },
+                        }),
+                    ),
+                    ("op://$APP_ENV/sentry/dsn".into(), None),
+                    (
+                        "op://Private/missing-ref/password".into(),
+                        Some(Outcome::NotFound),
+                    ),
+                ],
+            )),
+        };
+        let mut f_refs = f.clone();
+        f_refs.refs = Some(r);
+        let single_both = Both::build_resolved(&f_refs, &single_res);
+        let en_items = &single_both.en.refs.as_ref().unwrap().items;
+        assert!(en_items[0].url.is_some() && en_items[0].caution_suffix.is_none());
+        assert!(en_items[1].url.is_none() && en_items[1].caution_suffix.is_none());
+        assert_eq!(
+            en_items[2].text,
+            "op://Private/missing-ref/password — not found"
+        );
+        assert_eq!(en_items[2].caution_suffix.as_deref(), Some("— not found"));
+        assert_eq!(en_items[2].caution_utf16_range(), Some((34, 11)));
+        let ja_items = &single_both.ja.refs.as_ref().unwrap().items;
+        assert_eq!(
+            ja_items[2].text,
+            "op://Private/missing-ref/password — 見つかりません"
+        );
+        assert_eq!(
+            ja_items[2].caution_suffix.as_deref(),
+            Some("— 見つかりません")
+        );
+        assert_eq!(ja_items[2].caution_utf16_range(), Some((34, 9)));
+
+        // Batch & Hold (--pre-approve): resolved link + missing item target + missing op:// ref
+        let batch_steps = vec![
+            BatchStep {
+                reason: None,
+                command: "op item edit \"deploy token\" --vault Private".into(),
+                effect: Effect::Change,
+            },
+            BatchStep {
+                reason: None,
+                command: "op item delete \"no-such-item-check-i5\" --vault Private".into(),
+                effect: Effect::Delete,
+            },
+            BatchStep {
+                reason: None,
+                command: "op read op://Private/missing-ref/token".into(),
+                effect: Effect::Read,
+            },
+        ];
+        let batch_resolved = vec![
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "deploy token".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::Resolved {
+                        account_id: Some(ACCOUNT.into()),
+                        candidate: Candidate {
+                            vault_id: v.into(),
+                            vault_name: "Private".into(),
+                            item_id: i.into(),
+                            title: "deploy token".into(),
+                        },
+                    },
+                )),
+                refs: None,
+            },
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "no-such-item-check-i5".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::NotFound,
+                )),
+                refs: None,
+            },
+            ResolvedCall {
+                target: None,
+                refs: Some((
+                    Refs {
+                        total: 1,
+                        from: vec![RefSource {
+                            kind: "args".into(),
+                            name: None,
+                        }],
+                        list: vec!["op://Private/missing-ref/token".into()],
+                        account: None,
+                    },
+                    vec![(
+                        "op://Private/missing-ref/token".into(),
+                        Some(Outcome::NotFound),
+                    )],
+                )),
+            },
+        ];
+
+        // HoldStepLinks round-trips through JSON and preserves caution_suffix in both languages
+        let hold_links = hold_step_links(&batch_resolved);
+        let round_tripped: Vec<HoldStepLinks> =
+            serde_json::from_str(&serde_json::to_string(&hold_links).unwrap()).unwrap();
+        let hold_both = Both::build_hold_resolved(
+            &f,
+            &batch_steps,
+            &round_tripped,
+            &[StepState::Done, StepState::Waiting, StepState::Waiting],
+            &HoldPhase::Held {
+                until: "10:45:00".into(),
+                left: 2,
+            },
+        );
+        let en_steps = &hold_both.en.view.steps.as_ref().unwrap().items;
+        assert!(en_steps[0].links[0].url.is_some());
+        assert_eq!(en_steps[0].links[0].caution_suffix, None);
+        assert_eq!(
+            en_steps[1].links[0].text,
+            "no-such-item-check-i5 (vault Private) — not found"
+        );
+        assert_eq!(
+            en_steps[1].links[0].caution_suffix.as_deref(),
+            Some("— not found")
+        );
+        assert_eq!(en_steps[1].links[0].caution_utf16_range(), Some((38, 11)));
+        assert_eq!(
+            en_steps[2].links[0].text,
+            "op://Private/missing-ref/token — not found"
+        );
+        assert_eq!(
+            en_steps[2].links[0].caution_suffix.as_deref(),
+            Some("— not found")
+        );
+
+        let ja_steps = &hold_both.ja.view.steps.as_ref().unwrap().items;
+        assert_eq!(
+            ja_steps[1].links[0].text,
+            "no-such-item-check-i5 (保管庫 Private) — 見つかりません"
+        );
+        assert_eq!(
+            ja_steps[1].links[0].caution_suffix.as_deref(),
+            Some("— 見つかりません")
+        );
+        assert_eq!(ja_steps[1].links[0].caution_utf16_range(), Some((36, 9)));
+        assert_eq!(
+            ja_steps[2].links[0].caution_suffix.as_deref(),
+            Some("— 見つかりません")
+        );
     }
 }

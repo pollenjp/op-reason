@@ -6,7 +6,11 @@
 //!   a NUL unit, so the test can compare them exactly (unpaired surrogates included); elsewhere as UTF-8 bytes
 //!   separated by NUL.
 //! - `whoami`: prints `FAKE_WHOAMI_OUT` (when set) and exits with `FAKE_WHOAMI_RC` (default 1, "not signed in").
-//! - `signout`: prints `SIGNOUT-OUT` and `SIGNOUT-ERR`, exits 0.
+//! - `signout`: prints `SIGNOUT-OUT` and `SIGNOUT-ERR`, exits with `FAKE_SIGNOUT_RC` (default 0).
+//! - `item list … --format json` / `account get … --format json` (pre-stage metadata queries): sleeps
+//!   `FAKE_RESOLVE_SLEEP_MS` (when set), prints `FAKE_ITEM_LIST_OUT` (default `[]`) or `FAKE_ACCOUNT_GET_OUT`
+//!   (default `{}`) when exiting 0, prints `FAKE_RESOLVE_STDERR` (when set), and exits with `FAKE_RESOLVE_RC`
+//!   (default 0).
 //! - anything else: copies stdin to stdout, prints `out <arguments>` when `FAKE_ECHO_ARGS` is set, sleeps
 //!   `FAKE_SLEEP_MS`, prints `FAKE_STDERR` (default `FAKE-ERR 日本語`) to stderr and exits with `FAKE_RC` (default 0).
 //!   When one of its arguments is `FAKE_FAIL_ARG` (a call of a batch), it prints `FAKE_FAIL_STDERR` (default the same)
@@ -133,7 +137,37 @@ fn main() {
         Some("signout") => {
             println!("SIGNOUT-OUT");
             eprintln!("SIGNOUT-ERR");
-            std::process::exit(0);
+            let rc = var("FAKE_SIGNOUT_RC")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            std::process::exit(rc);
+        }
+        _ => {}
+    }
+    let has_format_json = args
+        .windows(2)
+        .any(|w| w[0].to_str() == Some("--format") && w[1].to_str() == Some("json"));
+    let second = args.get(1).and_then(|a| a.to_str());
+    match (args.first().and_then(|a| a.to_str()), second) {
+        (Some("item"), Some("list")) | (Some("account"), Some("get")) if has_format_json => {
+            if let Some(ms) = var("FAKE_RESOLVE_SLEEP_MS").and_then(|v| v.parse().ok()) {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
+            let rc = var("FAKE_RESOLVE_RC")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if rc == 0 {
+                let body = if args.first().and_then(|a| a.to_str()) == Some("item") {
+                    var("FAKE_ITEM_LIST_OUT").unwrap_or_else(|| "[]".to_owned())
+                } else {
+                    var("FAKE_ACCOUNT_GET_OUT").unwrap_or_else(|| "{}".to_owned())
+                };
+                println!("{body}");
+            }
+            if let Some(msg) = var("FAKE_RESOLVE_STDERR") {
+                eprintln!("{msg}");
+            }
+            std::process::exit(rc);
         }
         _ => {}
     }

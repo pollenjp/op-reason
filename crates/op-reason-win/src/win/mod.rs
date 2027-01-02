@@ -17,6 +17,7 @@ pub mod pass_window;
 pub mod procs;
 pub mod prompt;
 pub mod relay;
+pub mod resolve;
 pub mod run;
 pub mod screen;
 pub mod settings;

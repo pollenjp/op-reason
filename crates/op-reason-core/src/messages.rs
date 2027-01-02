@@ -685,6 +685,19 @@ pub fn hold_end(lang: Lang, ended: bool) -> String {
     }
 }
 
+/// Pre-stage metadata resolution succeeded, but `op signout --all` did not return `"ok"`: stop before the main call so
+/// the pre-stage session cannot leak into it.
+pub fn resolve_signout_failed(lang: Lang, signout: &str) -> String {
+    match lang {
+        Lang::En => format!(
+            "could not close the metadata session ({signout}); the call was not run so the approval cannot carry over."
+        ),
+        Lang::Ja => format!(
+            "項目 ID 取得のセッションを閉じられなかった ({signout}) ため、承認が引き継がれないよう本命の呼び出しは打たずに終えました。"
+        ),
+    }
+}
+
 /// The herdr notification for a shared approval found by the watchdog: (title, body).
 pub fn shared_notice(lang: Lang, when: &str, cleared: bool) -> (String, String) {
     let at_start = when == "start";

@@ -414,6 +414,58 @@ detail="$(cat "${work}/status.json")"
 check "no references: no block" test "$(status_field '.ui | has("refs")')" == false
 rm -f "${account_file}"
 
+echo "== The target item of a call"
+target_vid=abcdefghijklmnopqrstuvwxyz
+target_iid=0123456789abcdefghijklmnop
+target_facts() {
+  jq -c --arg kind "$1" --arg item "$2" --arg vault "${3-}" --arg account "${4-}" \
+    '. + {target: ({kind: $kind, item: $item}
+      + (if $vault == "" then {} else {vault: $vault} end)
+      + (if $account == "" then {} else {account: $account} end))}' <<<"${human_facts}"
+}
+tf_ids=$(target_facts item "${target_iid}" "${target_vid}")
+run target-first "$(FACTS=${tf_ids} payload desktop "${fake_op}" item delete "${target_iid}" --vault "${target_vid}")"
+t_first=$(status_field '.ui.target | [.head, .items[0].text, (.items[0].linked | tostring), (.more | tostring), (.hint != null | tostring)] | join(" / ")')
+detail="target-first: ${t_first} | $(cat "${work}/status.json")"
+check "ID target without account.json: unlinked with hint" \
+  test "${t_first}" == "対象の項目 / ${target_iid} (保管庫 ${target_vid}) / false / null / true"
+
+printf '%s' "${account_json}" >"${account_file}"
+LANG_CODE=en run target-linked "$(LANG_CODE=en FACTS=${tf_ids} payload desktop "${fake_op}" item delete "${target_iid}" --vault "${target_vid}")"
+t_linked=$(status_field '.ui.target | [.head, .items[0].text, (.items[0].linked | tostring), (.more | tostring), (.hint | tostring)] | join(" / ")')
+detail="target-linked: ${t_linked} | $(cat "${work}/status.json")"
+if [[ ${t_linked} == "Target item / ${target_iid} (vault ${target_vid}) / true / null / null" ]] \
+  && ! grep -q 'onepassword:' "${work}/status.json"; then
+  ok "ID target with account.json: linked in English; status keeps URL out"
+else
+  ng "ID target with account.json: linked in English; status keeps URL out" "${detail}"
+fi
+
+tf_acct_ok=$(target_facts document "${target_iid}" "${target_vid}" Example)
+tf_acct_no=$(target_facts document "${target_iid}" "${target_vid}" other)
+LANG_CODE=en run target-acct-ok "$(LANG_CODE=en FACTS=${tf_acct_ok} payload desktop "${fake_op}" document delete "${target_iid}")"
+t_acct_ok=$(status_field '.ui.target.items[0].linked | tostring')
+LANG_CODE=en run target-acct-no "$(LANG_CODE=en FACTS=${tf_acct_no} payload desktop "${fake_op}" document delete "${target_iid}")"
+t_acct_no=$(status_field '[.ui.target.items[0].linked, (.ui.target.hint != null)] | map(tostring) | join(",")')
+detail="ok=${t_acct_ok} no=${t_acct_no}"
+check "target.account selects remembered account or shows hint when unknown" \
+  test "${t_acct_ok}" == true -a "${t_acct_no}" == "false,true"
+
+tf_named=$(target_facts item "deploy${rlo}token" "Private")
+tf_novault=$(target_facts item "deploy token")
+LANG_CODE=en run target-named "$(LANG_CODE=en FACTS=${tf_named} payload desktop "${fake_op}" item get x)"
+t_named=$(status_field '.ui.target | [.items[0].text, (.items[0].linked | tostring), (.hint | tostring)] | join(" / ")')
+LANG_CODE=en run target-novault "$(LANG_CODE=en FACTS=${tf_novault} payload desktop "${fake_op}" item get x)"
+t_novault=$(status_field '.ui.target | [.items[0].text, (.items[0].linked | tostring), (.hint | tostring)] | join(" / ")')
+detail="named=${t_named} novault=${t_novault}"
+check "named and vault-less targets show sanitized plain text without hint" \
+  test "${t_named}" == "deploy<U+202E>token (vault Private) / false / null" -a "${t_novault}" == "deploy token / false / null"
+check "no target: no target block" test "$(jq -r '.ui | has("target")' <<<"$(
+  FACTS=${human_facts} run target-none "$(FACTS=${human_facts} payload desktop "${fake_op}" vault list)"
+  cat "${work}/status.json"
+)")" == false
+rm -f "${account_file}"
+
 echo "== stderr scan (the Windows entry)"
 STDERR_MODE=scan FAKE_RC=1 FAKE_ERR_TEXT="[ERROR] 2026/11/08 00:00:00 authorization prompt dismissed, please try again" \
   run scan-denied "$(STDERR_MODE=scan payload desktop "${fake_op}" item get x)"

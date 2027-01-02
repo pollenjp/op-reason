@@ -352,10 +352,20 @@ enum Ink {
     Tree,
     TestPillBg,
     TestPillFg,
+    AutoPillBg,
+    AutoPillFg,
+    AutoPillBorder,
+    CalmBg,
+    CalmBorder,
+    CalmTitle,
+    CalmText,
+    CalmIcon,
+    SubCardBg,
+    SubCardBorder,
 }
 
 impl Ink {
-    const ALL: [Ink; 33] = [
+    const ALL: [Ink; 43] = [
         Ink::Background,
         Ink::HeaderBg,
         Ink::Text,
@@ -389,6 +399,16 @@ impl Ink {
         Ink::Tree,
         Ink::TestPillBg,
         Ink::TestPillFg,
+        Ink::AutoPillBg,
+        Ink::AutoPillFg,
+        Ink::AutoPillBorder,
+        Ink::CalmBg,
+        Ink::CalmBorder,
+        Ink::CalmTitle,
+        Ink::CalmText,
+        Ink::CalmIcon,
+        Ink::SubCardBg,
+        Ink::SubCardBorder,
     ];
 
     fn rgb(self, p: &Palette) -> Rgb {
@@ -426,6 +446,16 @@ impl Ink {
             Ink::Tree => p.tree,
             Ink::TestPillBg => p.test_pill_bg,
             Ink::TestPillFg => p.test_pill_fg,
+            Ink::AutoPillBg => p.auto_pill_bg,
+            Ink::AutoPillFg => p.auto_pill_fg,
+            Ink::AutoPillBorder => p.auto_pill_border,
+            Ink::CalmBg => p.calm_bg,
+            Ink::CalmBorder => p.calm_border,
+            Ink::CalmTitle => p.calm_title,
+            Ink::CalmText => p.calm_text,
+            Ink::CalmIcon => p.calm_icon,
+            Ink::SubCardBg => p.sub_card_bg,
+            Ink::SubCardBorder => p.sub_card_border,
         }
     }
 }
@@ -733,6 +763,88 @@ impl Builder<'_> {
         Ok(h)
     }
 
+    /// Draws one target-item or `op://` reference row (leading 6×6 square + `&fonts.m11` layout): clickable links are
+    /// underlined in `Ink::Accent`, plain lines stay `Ink::Text`, and a trailing caution suffix (such as
+    /// `"— not found"` / `"— 見つかりません"`) is emphasized bold in `Ink::Caution` with a matching `Ink::Caution`
+    /// square (re-measuring layout height after applying bold so wrapped lines never overlap). When `faint` is true
+    /// (`StepState::NotRun`), the whole row dims to `Ink::Tertiary`. Returns the laid-out text height.
+    fn link_row(
+        &mut self,
+        item: &look::StepLink,
+        (x, y): (f32, f32),
+        text_w: f32,
+        faint: bool,
+    ) -> Result<f32> {
+        let fonts = self.f;
+        let ink = if faint {
+            Ink::Tertiary
+        } else if item.url.is_some() {
+            Ink::Accent
+        } else {
+            Ink::Text
+        };
+        let (layout, _, mut h) = fonts.text(&fonts.m11, &item.text, text_w)?;
+        let mut tints = Vec::new();
+        let caution = if item.url.is_none() {
+            item.caution_utf16_range()
+        } else {
+            None
+        };
+        if item.url.is_some() {
+            let length = item.text.encode_utf16().count() as u32;
+            // SAFETY: a valid layout; the range is its whole text.
+            unsafe {
+                layout.SetUnderline(
+                    true,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length,
+                    },
+                )?;
+            }
+        } else if !faint && let Some((start, length)) = caution {
+            // SAFETY: a valid layout; `(start, length)` is an exact UTF-16 suffix of `item.text`.
+            unsafe {
+                layout.SetFontWeight(
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: start,
+                        length,
+                    },
+                )?;
+                let mut m = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut m)?;
+                h = m.height;
+            }
+            tints.push((start, length, Ink::Caution));
+        }
+        self.labels.push(Label {
+            layout,
+            x: x + REF_INDENT,
+            y,
+            h,
+            ink,
+            tints,
+            link: item.url.clone(),
+            clip: None,
+        });
+        let line = h.min(REF_SIZE * 1.4);
+        let sq_ink = if faint {
+            Ink::Tertiary
+        } else if caution.is_some() {
+            Ink::Caution
+        } else {
+            Ink::CodePath
+        };
+        self.rect(
+            rect(x + 2.0, y + (line - 6.0) / 2.0, 6.0, 6.0),
+            1.5,
+            Some((sq_ink, 1.0)),
+            None,
+        );
+        Ok(h)
+    }
+
     fn rect(&mut self, r: Rect, radius: f32, fill: Option<(Ink, f32)>, stroke: Option<(Ink, f32)>) {
         self.parts.push(Part::Box {
             r,
@@ -759,11 +871,26 @@ impl Builder<'_> {
     fn code_box_with(
         &mut self,
         code: &str,
+        at: (f32, f32),
+        w: f32,
+        fit: Fit,
+        fmt: &IDWriteTextFormat,
+        faint: bool,
+    ) -> Result<(f32, f32)> {
+        self.code_box_styled(code, at, w, fit, fmt, faint, (Ink::CodeBorder, 1.0))
+    }
+
+    /// [`Builder::code_box_with`] with an explicit `(border_ink, border_width)` stroke.
+    #[allow(clippy::too_many_arguments)]
+    fn code_box_styled(
+        &mut self,
+        code: &str,
         (x, y): (f32, f32),
         w: f32,
         fit: Fit,
         fmt: &IDWriteTextFormat,
         faint: bool,
+        border: (Ink, f32),
     ) -> Result<(f32, f32)> {
         let fonts = self.f;
         let inner_w = w - 2.0 * CODE_PAD_X;
@@ -801,7 +928,7 @@ impl Builder<'_> {
             rect(x, y, w, box_h),
             CODE_RADIUS,
             Some((Ink::CodeBg, 1.0)),
-            Some((Ink::CodeBorder, 1.0)),
+            Some(border),
         );
         self.labels.push(Label {
             layout,
@@ -814,6 +941,371 @@ impl Builder<'_> {
             clip: matches!(fit, Fit::CutCode(_)).then(|| rect(x, y, w, box_h)),
         });
         Ok((box_h, code_h))
+    }
+
+    /// Top reassurance banner of the automatic pre-stage metadata lookup window: emerald/teal background and border,
+    /// shield-with-check icon on the left, and three check-marked points with bold lead phrases.
+    fn calm_banner(&mut self, calm: &[look::CalmPoint], y: f32) -> Result<f32> {
+        let fonts = self.f;
+        let x0 = PAD_LEFT;
+        let width = self.width;
+        let right = self.right();
+        let pad_x = 10.0;
+        let pad_y = 9.0;
+        let shield_w = 20.0;
+        let shield_gap = 10.0;
+        let check_indent = 14.0;
+        let row_gap = 4.0;
+
+        let bg_idx = self.parts.len();
+        self.rect(
+            rect(x0, y, width, 0.0),
+            BAND_RADIUS,
+            Some((Ink::CalmBg, 1.0)),
+            Some((Ink::CalmBorder, 1.2)),
+        );
+
+        let lx = x0 + pad_x + shield_w + shield_gap;
+        let tx = lx + check_indent;
+        let tw = (right - pad_x - tx).max(80.0);
+        let mut cur_y = y + pad_y;
+        for pt in calm {
+            let (full, lead_u16) = pt.text_and_lead_utf16();
+            let (layout, _, h) = fonts.text(&fonts.f11, &full, tw)?;
+            if lead_u16 > 0 {
+                // SAFETY: `lead_u16` is the exact UTF-16 length of `pt.lead`, which is a prefix of `full`.
+                unsafe {
+                    layout.SetFontWeight(
+                        DWRITE_FONT_WEIGHT_BOLD,
+                        DWRITE_TEXT_RANGE {
+                            startPosition: 0,
+                            length: lead_u16,
+                        },
+                    )?;
+                }
+            }
+            let cy = cur_y + h.min(16.0) / 2.0;
+            self.line(
+                (lx + 0.5, cy + 0.2),
+                (lx + 3.2, cy + 2.9),
+                Ink::CalmIcon,
+                1.7,
+            );
+            self.line(
+                (lx + 3.2, cy + 2.9),
+                (lx + 8.5, cy - 2.6),
+                Ink::CalmIcon,
+                1.7,
+            );
+            self.labels.push(Label {
+                layout,
+                x: tx,
+                y: cur_y,
+                h,
+                ink: Ink::CalmText,
+                tints: if lead_u16 > 0 {
+                    vec![(0, lead_u16, Ink::CalmTitle)]
+                } else {
+                    Vec::new()
+                },
+                link: None,
+                clip: None,
+            });
+            cur_y += h + row_gap;
+        }
+
+        let inner_h = if calm.is_empty() {
+            22.0
+        } else {
+            (cur_y - row_gap - (y + pad_y)).max(22.0)
+        };
+        let banner_h = inner_h + 2.0 * pad_y;
+        if let Part::Box { r, .. } = &mut self.parts[bg_idx] {
+            *r = rect(x0, y, width, banner_h);
+        }
+
+        // Shield with check mark vertically centered at the left of the banner (18 × 20 DIPs).
+        let sx = x0 + pad_x + 1.0;
+        let sy = y + (banner_h - 20.0) / 2.0;
+        let shield_pts = [
+            (9.0, 0.0),
+            (18.0, 3.2),
+            (18.0, 10.2),
+            (9.0, 20.0),
+            (0.0, 10.2),
+            (0.0, 3.2),
+            (9.0, 0.0),
+        ];
+        for seg in shield_pts.windows(2) {
+            self.line(
+                (sx + seg[0].0, sy + seg[0].1),
+                (sx + seg[1].0, sy + seg[1].1),
+                Ink::CalmIcon,
+                1.7,
+            );
+        }
+        self.line(
+            (sx + 5.0, sy + 10.0),
+            (sx + 8.0, sy + 13.0),
+            Ink::CalmIcon,
+            1.9,
+        );
+        self.line(
+            (sx + 8.0, sy + 13.0),
+            (sx + 13.4, sy + 7.0),
+            Ink::CalmIcon,
+            1.9,
+        );
+
+        Ok(y + banner_h)
+    }
+
+    /// Primary internal metadata command(s) in the automatic pre-stage window, highlighted with an accent border:
+    /// full-width 12pt box when a single query runs, or numbered state badges with accent-bordered boxes when multiple
+    /// queries run across accounts/vaults.
+    fn pre_stage_commands(
+        &mut self,
+        steps: &look::Steps,
+        mut y: f32,
+        fit: Fit,
+    ) -> Result<(f32, f32)> {
+        let fonts = self.f;
+        let x0 = PAD_LEFT;
+        if let [only] = steps.items.as_slice() {
+            let faint = only.state == StepState::NotRun;
+            let box_fit = if matches!(fit, Fit::CutCode(_)) {
+                Fit::CutCode(STEP_CODE_LINES * CODE_SIZE * 1.4)
+            } else {
+                fit
+            };
+            let border = if faint {
+                (Ink::CodeBorder, 1.0)
+            } else {
+                (Ink::Accent, 1.5)
+            };
+            let (box_h, code_h) = self.code_box_styled(
+                &only.code,
+                (x0, y),
+                self.width,
+                box_fit,
+                &fonts.m12,
+                faint,
+                border,
+            )?;
+            return Ok((y + box_h, code_h));
+        }
+
+        let right = self.right();
+        let tx = x0 + STEP_BADGE + 8.0;
+        let keep = Fit::CutCode(STEP_CODE_LINES * REF_SIZE * 1.4);
+        let box_fit = if matches!(fit, Fit::CutCode(_)) {
+            keep
+        } else {
+            fit
+        };
+        for (i, step) in steps.items.iter().enumerate() {
+            let top = y;
+            let (cx, cy, r) = (
+                x0 + STEP_BADGE / 2.0,
+                top + STEP_BADGE / 2.0,
+                STEP_BADGE / 2.0 - 1.0,
+            );
+            let faint = step.state == StepState::NotRun;
+            let (fill, stroke, number) = match step.state {
+                StepState::Waiting => (None, Some((Ink::Secondary, 1.2)), Some(Ink::Secondary)),
+                StepState::Running => (Some(Ink::Accent), None, Some(Ink::OnAccent)),
+                StepState::Done => (None, Some((Ink::Success, 1.5)), None),
+                StepState::Failed => (None, Some((Ink::Critical, 1.5)), None),
+                StepState::NotRun => (None, Some((Ink::Tertiary, 1.0)), None),
+            };
+            self.parts.push(Part::Dot {
+                cx,
+                cy,
+                r,
+                fill,
+                stroke,
+            });
+            match step.state {
+                StepState::Done => {
+                    self.line((cx - 4.5, cy), (cx - 1.5, cy + 3.5), Ink::Success, 1.8);
+                    self.line(
+                        (cx - 1.5, cy + 3.5),
+                        (cx + 4.5, cy - 3.5),
+                        Ink::Success,
+                        1.8,
+                    );
+                }
+                StepState::Failed => {
+                    self.line(
+                        (cx - 3.5, cy - 3.5),
+                        (cx + 3.5, cy + 3.5),
+                        Ink::Critical,
+                        1.8,
+                    );
+                    self.line(
+                        (cx - 3.5, cy + 3.5),
+                        (cx + 3.5, cy - 3.5),
+                        Ink::Critical,
+                        1.8,
+                    );
+                }
+                StepState::NotRun => self.line((cx - 4.0, cy), (cx + 4.0, cy), Ink::Tertiary, 1.5),
+                StepState::Waiting | StepState::Running => {}
+            }
+            if let Some(ink) = number {
+                let (idx, w, h) =
+                    self.label(&fonts.f10b, &(i + 1).to_string(), (0.0, 0.0), NO_WRAP, ink)?;
+                self.labels[idx].x = cx - w / 2.0;
+                self.labels[idx].y = cy - h / 2.0;
+            }
+            let border = if faint {
+                (Ink::CodeBorder, 1.0)
+            } else {
+                (Ink::Accent, 1.4)
+            };
+            let (box_h, _) = self.code_box_styled(
+                &step.code,
+                (tx, y),
+                right - tx,
+                box_fit,
+                &fonts.m11,
+                faint,
+                border,
+            )?;
+            y = (y + box_h).max(top + STEP_BADGE) + STEP_GAP;
+        }
+        let end_y = if steps.items.is_empty() {
+            y
+        } else {
+            y - STEP_GAP
+        };
+        Ok((end_y, 0.0))
+    }
+
+    /// Low-emphasis secondary card at the bottom of the pre-stage body: recessed background with dashed border,
+    /// summarizing the main request's reason, caller/place context, and preview of the main command(s) not run yet.
+    fn trigger_card(&mut self, ps: &look::PreStage, y: f32, fit: Fit) -> Result<f32> {
+        let fonts = self.f;
+        let x0 = PAD_LEFT;
+        let width = self.width;
+        let right = self.right();
+        let pad_x = 10.0;
+        let pad_y = 8.0;
+
+        let bg_idx = self.parts.len();
+        self.parts.push(Part::Box {
+            r: rect(x0, y, width, 0.0),
+            radius: 7.0,
+            fill: Some((Ink::SubCardBg, 1.0)),
+            stroke: Some((Ink::SubCardBorder, 1.0)),
+            dashed: true,
+        });
+
+        let cx0 = x0 + pad_x;
+        let cw = (right - pad_x - cx0).max(80.0);
+        let mut cy = y + pad_y;
+
+        let (_, _, head_h) =
+            self.label(&fonts.f10b, &ps.trigger_head, (cx0, cy), cw, Ink::Secondary)?;
+        cy += head_h + 4.0;
+
+        let reason_max_h = if fit.small_reason() { 18.0 } else { 52.0 };
+        let (rl, _, rh) = fonts.cut_text(&fonts.f11, &ps.trigger_reason, cw, reason_max_h)?;
+        self.labels.push(Label {
+            layout: rl,
+            x: cx0,
+            y: cy,
+            h: rh,
+            ink: Ink::Secondary,
+            tints: Vec::new(),
+            link: None,
+            clip: Some(rect(cx0, cy, cw, reason_max_h)),
+        });
+        cy += rh + 3.0;
+
+        if !ps.trigger_context.1.is_empty() {
+            let dot_ink = match ps.trigger_context.0 {
+                Some(ChipKind::Claude) => Ink::Claude,
+                Some(ChipKind::Person) => Ink::Success,
+                _ => Ink::Tertiary,
+            };
+            self.parts.push(Part::Dot {
+                cx: cx0 + 4.0,
+                cy: cy + 7.0,
+                r: 3.5,
+                fill: Some(dot_ink),
+                stroke: None,
+            });
+            let ctx_max_h = if fit.small_reason() { 15.0 } else { 30.0 };
+            let ctx_w = (cw - 13.0).max(60.0);
+            let (cl, _, ch) =
+                fonts.cut_text(&fonts.f10, &ps.trigger_context.1, ctx_w, ctx_max_h)?;
+            self.labels.push(Label {
+                layout: cl,
+                x: cx0 + 13.0,
+                y: cy,
+                h: ch,
+                ink: Ink::Tertiary,
+                tints: Vec::new(),
+                link: None,
+                clip: Some(rect(cx0 + 13.0, cy, ctx_w, ctx_max_h)),
+            });
+            cy += ch + 5.0;
+        }
+
+        if !ps.trigger_commands.is_empty() {
+            self.line((cx0, cy), (cx0 + cw, cy), Ink::SubCardBorder, 0.8);
+            cy += 5.0;
+            let cap = if matches!(fit, Fit::CutCode(_)) {
+                3
+            } else if fit.small_reason() {
+                5
+            } else {
+                ps.trigger_commands.len()
+            };
+            let shown = ps.trigger_commands.len().min(cap);
+            let cmd_max_h = if fit.small_reason() { 15.0 } else { 30.0 };
+            let cmd_w = (cw - 10.0).max(60.0);
+            for cmd in &ps.trigger_commands[..shown] {
+                self.rect(
+                    rect(cx0 + 1.0, cy + 4.5, 4.5, 4.5),
+                    1.0,
+                    Some((Ink::Tertiary, 1.0)),
+                    None,
+                );
+                let (ml, _, mh) = fonts.cut_text(&fonts.m10, cmd, cmd_w, cmd_max_h)?;
+                self.labels.push(Label {
+                    layout: ml,
+                    x: cx0 + 10.0,
+                    y: cy,
+                    h: mh,
+                    ink: Ink::Secondary,
+                    tints: Vec::new(),
+                    link: None,
+                    clip: Some(rect(cx0 + 10.0, cy, cmd_w, cmd_max_h)),
+                });
+                cy += mh + 2.0;
+            }
+            if ps.trigger_commands.len() > shown {
+                let rem = (ps.trigger_commands.len() - shown).to_string();
+                let more_text = ps.trigger_more.replace("{0}", &rem);
+                let (_, _, mh) = self.label(
+                    &fonts.f10,
+                    &more_text,
+                    (cx0 + 10.0, cy),
+                    cmd_w,
+                    Ink::Tertiary,
+                )?;
+                cy += mh + 2.0;
+            }
+            cy -= 2.0;
+        }
+
+        let card_h = (cy + pad_y - y).max(24.0);
+        if let Part::Box { r, .. } = &mut self.parts[bg_idx] {
+            *r = rect(x0, y, width, card_h);
+        }
+        Ok(y + card_h)
     }
 
     /// The row under a command line shown in part, from `y`, ending at `right`: the count, then the button that opens the
@@ -971,7 +1463,22 @@ impl Builder<'_> {
             };
             let (box_h, _) =
                 self.code_box_with(&step.code, (tx, y), right - tx, box_fit, &fonts.m11, faint)?;
-            y = (y + box_h).max(top + STEP_BADGE) + STEP_GAP;
+            y = (y + box_h).max(top + STEP_BADGE);
+            if !step.links.is_empty() || step.more.is_some() {
+                y += 4.0;
+                let link_w = (right - tx - REF_INDENT).max(60.0);
+                for item in &step.links {
+                    let h = self.link_row(item, (tx, y), link_w, faint)?;
+                    y += h + 2.0;
+                }
+                if let Some(more) = &step.more {
+                    let more_ink = if faint { Ink::Tertiary } else { Ink::Secondary };
+                    let (_, _, h) =
+                        self.label(&fonts.f11, more, (tx + REF_INDENT, y), link_w, more_ink)?;
+                    y += h + 2.0;
+                }
+            }
+            y += STEP_GAP;
         }
         Ok(y - STEP_GAP)
     }
@@ -1287,10 +1794,33 @@ impl Builder<'_> {
             bx += test_bw + BADGE_GAP;
         }
 
+        if let Some(ps) = &v.pre_stage {
+            let (auto_layout, auto_w, auto_h) = fonts.text(&fonts.f10b, &ps.badge, NO_WRAP)?;
+            let auto_pad = 6.0;
+            let auto_bw = auto_w + 2.0 * auto_pad;
+            self.rect(
+                rect(bx, pad_y, auto_bw, BADGE_H),
+                BADGE_RADIUS,
+                Some((Ink::AutoPillBg, 1.0)),
+                Some((Ink::AutoPillBorder, 1.2)),
+            );
+            self.labels.push(Label {
+                layout: auto_layout,
+                x: bx + auto_pad,
+                y: pad_y + (BADGE_H - auto_h) / 2.0,
+                h: auto_h,
+                ink: Ink::AutoPillFg,
+                tints: Vec::new(),
+                link: None,
+                clip: None,
+            });
+            bx += auto_bw + BADGE_GAP;
+        }
+
         let mut mid_y = pad_y;
         let rem_w = (tx + tw) - bx;
         if collapsed {
-            // Collapsed: 1-line truncated title next to badges, then 1-line truncated reason summary below.
+            // Collapsed: 1-line truncated title next to badges, then 1-line truncated summary below.
             let title_w = rem_w.max(40.0);
             let (title_layout, _, title_h) =
                 fonts.cut_text(&fonts.f12b, &t.title, title_w, BADGE_H)?;
@@ -1305,28 +1835,33 @@ impl Builder<'_> {
                 clip: Some(rect(bx, pad_y, title_w, BADGE_H)),
             });
             mid_y += BADGE_H.max(title_h) + 4.0;
-            let (reason_text, reason_ink) = match &v.reason {
-                Reason::Given(r) => (r.as_str(), Ink::Secondary),
-                Reason::Missing(m) => (m.as_str(), Ink::Caution),
+            let (summary_text, summary_ink) = if v.is_pre_stage() {
+                (v.subtitle.as_str(), Ink::Secondary)
+            } else {
+                match &v.reason {
+                    Reason::Given(r) => (r.as_str(), Ink::Secondary),
+                    Reason::Missing(m) => (m.as_str(), Ink::Caution),
+                }
             };
             let summary_max_h = 16.0;
             let (sum_layout, _, sum_h) =
-                fonts.cut_text(&fonts.f11, reason_text, tw, summary_max_h)?;
+                fonts.cut_text(&fonts.f11, summary_text, tw, summary_max_h)?;
             self.labels.push(Label {
                 layout: sum_layout,
                 x: tx,
                 y: mid_y,
                 h: sum_h,
-                ink: reason_ink,
+                ink: summary_ink,
                 tints: Vec::new(),
                 link: None,
                 clip: Some(rect(tx, mid_y, tw, summary_max_h)),
             });
             mid_y += sum_h;
         } else {
-            // Expanded: keep title inline beside the badges when it fits on one line; otherwise place it on the line
-            // below so longer titles wrap cleanly without crowding the badges.
-            let inline_ok = rem_w >= 120.0
+            // Expanded: keep title inline beside the badges when it fits on one line (except on the dedicated
+            // pre-stage lookup window, which always gives its 14pt bold title a dedicated row below `[op-reason] [AUTO]`).
+            let inline_ok = !v.is_pre_stage()
+                && rem_w >= 120.0
                 && fonts
                     .text(&fonts.f12b, &t.title, rem_w)
                     .is_ok_and(|(_, _, h)| h <= 22.0);
@@ -1389,10 +1924,10 @@ impl Builder<'_> {
         Ok(header_h)
     }
 
-    /// The header's tile: a lock on the accent color, or a key on the caution color.
+    /// The header's tile: a lock or lookup magnifying glass on the accent color, or a key on the caution color.
     fn tile(&mut self, icon: Icon, x: f32, y: f32) {
         let (fill, ink) = match icon {
-            Icon::Lock => (Ink::Accent, Ink::OnAccent),
+            Icon::Lock | Icon::Lookup => (Ink::Accent, Ink::OnAccent),
             Icon::Key => (Ink::Caution, Ink::OnCaution),
         };
         self.rect(rect(x, y, TILE, TILE), TILE_RADIUS, Some((fill, 1.0)), None);
@@ -1422,6 +1957,17 @@ impl Builder<'_> {
                 self.line((x + 14.0, y + 14.0), (x + 22.0, y + 14.0), ink, 2.0);
                 self.line((x + 19.0, y + 14.0), (x + 19.0, y + 18.0), ink, 2.0);
                 self.line((x + 22.0, y + 14.0), (x + 22.0, y + 17.0), ink, 2.0);
+            }
+            Icon::Lookup => {
+                let g = look::lookup_glass(x, y);
+                self.parts.push(Part::Dot {
+                    cx: g.cx,
+                    cy: g.cy,
+                    r: g.r,
+                    fill: None,
+                    stroke: Some((ink, g.lens_stroke)),
+                });
+                self.line(g.handle_start, g.handle_end, ink, g.handle_stroke);
             }
         }
     }
@@ -1817,234 +2363,249 @@ fn build(
     let right = b.right();
     let client_w = PAD_LEFT + width + PAD_RIGHT;
 
-    // the clickable header band: tile, app/test badges, title, subtitle, time/date, chevron
+    // the clickable header band: tile, app/test/auto badges, title, subtitle, time/date, chevron
     let header_h = b.header(t, false, test_mode)?;
     let mut y = header_h + SECTION_GAP;
-
-    // the reason, the largest text (or the words in its place, in the caution color)
-    let (_, _, h) = b.label(&fonts.f10, &v.reason_label, (x0, y), width, Ink::Secondary)?;
-    y += h + 2.0;
-    let (reason, ink) = match &v.reason {
-        Reason::Given(r) => (r.as_str(), Ink::Text),
-        Reason::Missing(m) => (m.as_str(), Ink::Caution),
-    };
-    let fmt = if fit.small_reason() {
-        &fonts.reason_small
-    } else {
-        &fonts.reason
-    };
-    let (_, _, h) = b.label(fmt, reason, (x0, y), width, ink)?;
-    y += h + 10.0;
-
-    // the chips, in rows
-    let mut chips = Vec::with_capacity(v.chips.len());
-    for c in &v.chips {
-        let mark = match c.kind {
-            ChipKind::Claude | ChipKind::Person | ChipKind::Other | ChipKind::Repo => CHIP_MARK,
-            ChipKind::Herdr | ChipKind::Wsl | ChipKind::Folder => 0.0,
-        };
-        let (layout, w, h) = fonts.text(&fonts.f11, &c.text, width - 2.0 * CHIP_PAD - mark)?;
-        let chip_w = (2.0 * CHIP_PAD + mark + w).min(width);
-        chips.push((c.kind, layout, chip_w, (h + 8.0).max(CHIP_H), h, mark));
-    }
-    if !chips.is_empty() {
-        let widths: Vec<f32> = chips.iter().map(|c| c.2).collect();
-        let at = look::flow(&widths, width, CHIP_GAP);
-        let rows = at.last().map_or(0, |a| a.0 + 1);
-        let mut row_h = vec![0f32; rows];
-        for (i, (r, _)) in at.iter().enumerate() {
-            row_h[*r] = row_h[*r].max(chips[i].3);
-        }
-        let mut row_y = Vec::with_capacity(rows);
-        let mut yy = y;
-        for h in &row_h {
-            row_y.push(yy);
-            yy += h + CHIP_GAP;
-        }
-        for ((kind, layout, w, h, text_h, mark), (r, cx)) in chips.into_iter().zip(at) {
-            let (cx, cy) = (x0 + cx, row_y[r]);
-            b.rect(
-                rect(cx, cy, w, h),
-                CHIP_H / 2.0,
-                Some((Ink::Surface, 1.0)),
-                Some((Ink::Line, 1.0)),
-            );
-            let mid = cy + CHIP_H / 2.0;
-            let dot = match kind {
-                ChipKind::Claude => Some(Ink::Claude),
-                ChipKind::Person => Some(Ink::Success),
-                ChipKind::Other => Some(Ink::Secondary),
-                _ => None,
-            };
-            if let Some(ink) = dot {
-                b.parts.push(Part::Dot {
-                    cx: cx + CHIP_PAD + 5.0,
-                    cy: mid,
-                    r: 5.0,
-                    fill: Some(ink),
-                    stroke: None,
-                });
-            } else if kind == ChipKind::Repo {
-                b.rect(
-                    rect(cx + CHIP_PAD, mid - 5.0, 10.0, 10.0),
-                    2.0,
-                    None,
-                    Some((Ink::Secondary, 1.5)),
-                );
-            }
-            let ty = if text_h + 8.0 <= CHIP_H {
-                cy + (CHIP_H - text_h) / 2.0
-            } else {
-                cy + 4.0
-            };
-            b.labels.push(Label {
-                layout,
-                x: cx + CHIP_PAD + mark,
-                y: ty,
-                h: text_h,
-                ink: Ink::Text,
-                tints: Vec::new(),
-                link: None,
-                clip: None,
-            });
-        }
-        y = yy - CHIP_GAP + SECTION_GAP;
-    }
-
-    // the relay's process tree with the box under its row (on a short screen, the processes between in one row; on a
-    // shorter one, none), or the command in its box with colored words
-    let tree = if fit.no_tree() {
-        None
-    } else if fit.fold_tree() {
-        v.tree_short.as_ref().or(v.tree.as_ref())
-    } else {
-        v.tree.as_ref()
-    };
-    let label = match (&v.steps, tree) {
-        (Some(steps), _) => &steps.label,
-        (None, Some(t)) => &t.label,
-        (None, None) => &v.code_label,
-    };
-    let (_, _, h) = b.label(&fonts.f10, label, (x0, y), width, Ink::Secondary)?;
     let code_h;
-    let (under_box, under_small) = shown_wholes(&v.wholes, fit);
-    if let Some(steps) = &v.steps {
-        // a batch: its calls in the place of the command
-        y += h + 6.0;
-        y = b.steps(steps, y, fit)?;
-        code_h = 0.0;
-    } else if let Some(tree) = tree {
-        y += h + 6.0;
-        (y, code_h) = b.tree(tree, &v.wholes, y, fit)?;
-    } else {
-        y += h + 4.0;
-        let (box_h, h) = b.code_box(&v.code, (x0, y), width, fit)?;
-        code_h = h;
-        y += box_h;
-        if let Some(note) = &v.code_note {
-            y += 4.0;
-            let (_, _, h) = b.label(&fonts.m10, note, (x0, y), width, Ink::Tertiary)?;
-            y += h;
-        }
-        if let Some(k) = under_box {
-            y += b.whole_row(k, &v.wholes[k], right, y)?;
-        }
-    }
 
-    // the references of an op call: a small square before each, the links underlined
-    if let Some(r) = &t.refs {
-        y += 12.0;
-        let (_, _, h) = b.label(&fonts.f10, &r.head, (x0, y), width, Ink::Secondary)?;
-        y += h + 4.0;
-        for (text, url) in &r.items {
-            let ink = if url.is_some() {
-                Ink::Accent
-            } else {
-                Ink::Text
-            };
-            let (i, _, h) = b.label(
-                &fonts.m11,
-                text,
-                (x0 + REF_INDENT, y),
-                width - REF_INDENT,
-                ink,
+    if let Some(ps) = &v.pre_stage {
+        // 1. Top calm reassurance banner (replaces bottom yellow `!` warning)
+        y = b.calm_banner(&ps.calm, y)?;
+
+        // 2. Primary focus: the internal metadata command(s) running right now
+        y += SECTION_GAP;
+        let cmd_label = v
+            .steps
+            .as_ref()
+            .map_or(v.code_label.as_str(), |s| s.label.as_str());
+        let (_, _, lh) = b.label(&fonts.f11b, cmd_label, (x0, y), width, Ink::Text)?;
+        y += lh + 5.0;
+        if let Some(steps) = &v.steps {
+            (y, code_h) = b.pre_stage_commands(steps, y, fit)?;
+        } else {
+            let (box_h, h) = b.code_box_styled(
+                &v.code,
+                (x0, y),
+                width,
+                fit,
+                &fonts.m12,
+                false,
+                (Ink::Accent, 1.5),
             )?;
-            if url.is_some() {
-                let length = text.encode_utf16().count() as u32;
-                // SAFETY: a valid layout; the range is its whole text.
-                unsafe {
-                    b.labels[i].layout.SetUnderline(
-                        true,
-                        DWRITE_TEXT_RANGE {
-                            startPosition: 0,
-                            length,
-                        },
-                    )?;
-                }
-                b.labels[i].link = url.clone();
-            }
-            let line = h.min(REF_SIZE * 1.4);
-            b.rect(
-                rect(x0 + 2.0, y + (line - 6.0) / 2.0, 6.0, 6.0),
-                1.5,
-                Some((Ink::CodePath, 1.0)),
-                None,
-            );
-            y += h + 2.0;
+            code_h = h;
+            y += box_h;
         }
-        for line in [&r.more, &r.hint].into_iter().flatten() {
+
+        // 3. Subdued bottom card: the main request that triggered this lookup (not run yet)
+        y += SECTION_GAP;
+        y = b.trigger_card(ps, y, fit)?;
+
+        // System notes (`shared-cleared`, `lock-skipped`), if any
+        for n in &v.notes {
+            y += 8.0;
+            b.note_mark(x0, y + 1.0);
             let (_, _, h) = b.label(
                 &fonts.f11,
-                line,
-                (x0 + REF_INDENT, y),
-                width - REF_INDENT,
+                n,
+                (x0 + MARK_W, y),
+                width - MARK_W,
                 Ink::Secondary,
             )?;
-            y += h + 2.0;
+            y += h;
         }
-    }
+    } else {
+        // the reason, the largest text (or the words in its place, in the caution color)
+        let (_, _, h) = b.label(&fonts.f10, &v.reason_label, (x0, y), width, Ink::Secondary)?;
+        y += h + 2.0;
+        let (reason, ink) = match &v.reason {
+            Reason::Given(r) => (r.as_str(), Ink::Text),
+            Reason::Missing(m) => (m.as_str(), Ink::Caution),
+        };
+        let fmt = if fit.small_reason() {
+            &fonts.reason_small
+        } else {
+            &fonts.reason
+        };
+        let (_, _, h) = b.label(fmt, reason, (x0, y), width, ink)?;
+        y += h + 10.0;
 
-    // the relay: what the signature is for, the destination and the key, the ssh command
-    if !v.facts.is_empty() {
-        y += 12.0;
-        for fact in &v.facts {
-            let at = (x0 + MARK_W, y);
-            let w = width - MARK_W;
-            match fact.kind {
-                FactKind::Purpose => {
-                    b.purpose_mark(x0, y);
-                    let (_, _, h) = b.label(&fonts.f12, &fact.text, at, w, Ink::Text)?;
-                    y += h + 3.0;
+        // the chips, in rows
+        let mut chips = Vec::with_capacity(v.chips.len());
+        for c in &v.chips {
+            let mark = match c.kind {
+                ChipKind::Claude | ChipKind::Person | ChipKind::Other | ChipKind::Repo => CHIP_MARK,
+                ChipKind::Herdr | ChipKind::Wsl | ChipKind::Folder => 0.0,
+            };
+            let (layout, w, h) = fonts.text(&fonts.f11, &c.text, width - 2.0 * CHIP_PAD - mark)?;
+            let chip_w = (2.0 * CHIP_PAD + mark + w).min(width);
+            chips.push((c.kind, layout, chip_w, (h + 8.0).max(CHIP_H), h, mark));
+        }
+        if !chips.is_empty() {
+            let widths: Vec<f32> = chips.iter().map(|c| c.2).collect();
+            let at = look::flow(&widths, width, CHIP_GAP);
+            let rows = at.last().map_or(0, |a| a.0 + 1);
+            let mut row_h = vec![0f32; rows];
+            for (i, (r, _)) in at.iter().enumerate() {
+                row_h[*r] = row_h[*r].max(chips[i].3);
+            }
+            let mut row_y = Vec::with_capacity(rows);
+            let mut yy = y;
+            for h in &row_h {
+                row_y.push(yy);
+                yy += h + CHIP_GAP;
+            }
+            for ((kind, layout, w, h, text_h, mark), (r, cx)) in chips.into_iter().zip(at) {
+                let (cx, cy) = (x0 + cx, row_y[r]);
+                b.rect(
+                    rect(cx, cy, w, h),
+                    CHIP_H / 2.0,
+                    Some((Ink::Surface, 1.0)),
+                    Some((Ink::Line, 1.0)),
+                );
+                let mid = cy + CHIP_H / 2.0;
+                let dot = match kind {
+                    ChipKind::Claude => Some(Ink::Claude),
+                    ChipKind::Person => Some(Ink::Success),
+                    ChipKind::Other => Some(Ink::Secondary),
+                    _ => None,
+                };
+                if let Some(ink) = dot {
+                    b.parts.push(Part::Dot {
+                        cx: cx + CHIP_PAD + 5.0,
+                        cy: mid,
+                        r: 5.0,
+                        fill: Some(ink),
+                        stroke: None,
+                    });
+                } else if kind == ChipKind::Repo {
+                    b.rect(
+                        rect(cx + CHIP_PAD, mid - 5.0, 10.0, 10.0),
+                        2.0,
+                        None,
+                        Some((Ink::Secondary, 1.5)),
+                    );
                 }
-                FactKind::Detail => {
-                    let (_, _, h) = b.label(&fonts.f10, &fact.text, at, w, Ink::Tertiary)?;
-                    y += h + 2.0;
-                }
-                // the tree shows the ssh command under the client's row
-                FactKind::Mono if tree.is_some() => {}
-                FactKind::Mono => {
-                    let (_, _, h) = b.label(&fonts.m10, &fact.text, at, w, Ink::Tertiary)?;
-                    y += h + 2.0;
-                    if let Some(k) = under_small {
-                        y += b.whole_row(k, &v.wholes[k], right, y - 2.0)? + 2.0;
+                let ty = if text_h + 8.0 <= CHIP_H {
+                    cy + (CHIP_H - text_h) / 2.0
+                } else {
+                    cy + 4.0
+                };
+                b.labels.push(Label {
+                    layout,
+                    x: cx + CHIP_PAD + mark,
+                    y: ty,
+                    h: text_h,
+                    ink: Ink::Text,
+                    tints: Vec::new(),
+                    link: None,
+                    clip: None,
+                });
+            }
+            y = yy - CHIP_GAP + SECTION_GAP;
+        }
+
+        // the relay's process tree with the box under its row (on a short screen, the processes between in one row; on a
+        // shorter one, none), or the command in its box with colored words
+        let tree = if fit.no_tree() {
+            None
+        } else if fit.fold_tree() {
+            v.tree_short.as_ref().or(v.tree.as_ref())
+        } else {
+            v.tree.as_ref()
+        };
+        let label = match (&v.steps, tree) {
+            (Some(steps), _) => &steps.label,
+            (None, Some(t)) => &t.label,
+            (None, None) => &v.code_label,
+        };
+        let (_, _, h) = b.label(&fonts.f10, label, (x0, y), width, Ink::Secondary)?;
+        let (under_box, under_small) = shown_wholes(&v.wholes, fit);
+        if let Some(steps) = &v.steps {
+            // a batch: its calls in the place of the command
+            y += h + 6.0;
+            y = b.steps(steps, y, fit)?;
+            code_h = 0.0;
+        } else if let Some(tree) = tree {
+            y += h + 6.0;
+            (y, code_h) = b.tree(tree, &v.wholes, y, fit)?;
+        } else {
+            y += h + 4.0;
+            let (box_h, h) = b.code_box(&v.code, (x0, y), width, fit)?;
+            code_h = h;
+            y += box_h;
+            if let Some(note) = &v.code_note {
+                y += 4.0;
+                let (_, _, h) = b.label(&fonts.m10, note, (x0, y), width, Ink::Tertiary)?;
+                y += h;
+            }
+            if let Some(k) = under_box {
+                y += b.whole_row(k, &v.wholes[k], right, y)?;
+            }
+        }
+
+        // the target item and/or references of an op call: a small square before each, the links underlined
+        for r in [&t.target, &t.refs].into_iter().flatten() {
+            y += 12.0;
+            let (_, _, h) = b.label(&fonts.f10, &r.head, (x0, y), width, Ink::Secondary)?;
+            y += h + 4.0;
+            for item in &r.items {
+                let h = b.link_row(item, (x0, y), width - REF_INDENT, false)?;
+                y += h + 2.0;
+            }
+            for line in [&r.more, &r.hint].into_iter().flatten() {
+                let (_, _, h) = b.label(
+                    &fonts.f11,
+                    line,
+                    (x0 + REF_INDENT, y),
+                    width - REF_INDENT,
+                    Ink::Secondary,
+                )?;
+                y += h + 2.0;
+            }
+        }
+
+        // the relay: what the signature is for, the destination and the key, the ssh command
+        if !v.facts.is_empty() {
+            y += 12.0;
+            for fact in &v.facts {
+                let at = (x0 + MARK_W, y);
+                let w = width - MARK_W;
+                match fact.kind {
+                    FactKind::Purpose => {
+                        b.purpose_mark(x0, y);
+                        let (_, _, h) = b.label(&fonts.f12, &fact.text, at, w, Ink::Text)?;
+                        y += h + 3.0;
+                    }
+                    FactKind::Detail => {
+                        let (_, _, h) = b.label(&fonts.f10, &fact.text, at, w, Ink::Tertiary)?;
+                        y += h + 2.0;
+                    }
+                    // the tree shows the ssh command under the client's row
+                    FactKind::Mono if tree.is_some() => {}
+                    FactKind::Mono => {
+                        let (_, _, h) = b.label(&fonts.m10, &fact.text, at, w, Ink::Tertiary)?;
+                        y += h + 2.0;
+                        if let Some(k) = under_small {
+                            y += b.whole_row(k, &v.wholes[k], right, y - 2.0)? + 2.0;
+                        }
                     }
                 }
             }
         }
-    }
 
-    // the notes of an op call
-    for n in &v.notes {
-        y += 8.0;
-        b.note_mark(x0, y + 1.0);
-        let (_, _, h) = b.label(
-            &fonts.f11,
-            n,
-            (x0 + MARK_W, y),
-            width - MARK_W,
-            Ink::Secondary,
-        )?;
-        y += h;
+        // the notes of an op call
+        for n in &v.notes {
+            y += 8.0;
+            b.note_mark(x0, y + 1.0);
+            let (_, _, h) = b.label(
+                &fonts.f11,
+                n,
+                (x0 + MARK_W, y),
+                width - MARK_W,
+                Ink::Secondary,
+            )?;
+            y += h;
+        }
     }
 
     // the seconds left to answer (the relay's window that asks), with the switch at the right of its row
@@ -2247,10 +2808,12 @@ struct State {
     layout: Layout,
     show_others: bool,
     theme: Theme,
-    /// Resolved palette (preset + overrides) for `(theme, test_mode)`.
+    /// Resolved palette (preset + overrides) for `(theme, test_mode, pre_stage)`.
     palette: Palette,
     /// Test mode (`OPREASON_TEST_WINDOW=1`): `[TEST]` caption/badge, test palette, dashed border, initially collapsed.
     test_mode: bool,
+    /// Automatic pre-stage metadata lookup window: dedicated teal/slate palette and accent outer frame.
+    pre_stage: bool,
     /// Accordion collapsed state (header card + optional thin countdown bar only).
     collapsed: bool,
     dpi: u32,
@@ -2699,6 +3262,13 @@ impl State {
                     2.0,
                     dash,
                 );
+            } else if self.pre_stage {
+                t.DrawRoundedRectangle(
+                    &rounded(inset(client, 1.0), 4.0),
+                    brush(Ink::Accent),
+                    2.0,
+                    None,
+                );
             }
             t.EndDraw(None, None)
         };
@@ -2919,7 +3489,8 @@ impl Window {
             let screen = super::screen::of_foreground();
             let dpi = screen.dpi;
             let theme = super::theme::current();
-            let palette = super::theme::configured_palette(theme, test_mode);
+            let pre_stage = texts.is_pre_stage();
+            let palette = super::theme::configured_palette_for(theme, test_mode, pre_stage);
             let collapsed = test_mode;
 
             // The text width: the outer width minus the side frames and the padding; the tallest client area that
@@ -2959,6 +3530,7 @@ impl Window {
                 theme,
                 palette: palette.clone(),
                 test_mode,
+                pre_stage,
                 collapsed,
                 dpi,
                 destroyed: false,
@@ -3011,6 +3583,9 @@ impl Window {
                 }
             };
             super::theme::frame_palette(hwnd, &palette);
+            if !test_mode && pre_stage {
+                super::theme::border(hwnd, Some(palette.accent));
+            }
             Ok(Window { hwnd, state })
         }
     }
@@ -3087,19 +3662,26 @@ impl Window {
             return;
         }
         // SAFETY: `state` stays valid until Drop; the reference ends before the Win32 calls.
-        let (changed, caution) = unsafe {
+        let (changed, border_color) = unsafe {
             let st = &mut *self.state;
             let changed = st.alert.is_some() != on;
             if changed {
                 st.alert = on.then(Instant::now);
                 st.pulse = on && super::pass_window::animation_on();
             }
-            (changed, st.palette.caution)
+            let border = if on {
+                Some(st.palette.caution)
+            } else if !st.test_mode && st.pre_stage {
+                Some(st.palette.accent)
+            } else {
+                None
+            };
+            (changed, border)
         };
         if !changed {
             return;
         }
-        super::theme::border(self.hwnd, on.then_some(caution));
+        super::theme::border(self.hwnd, border_color);
         // SAFETY: valid window handle on its own thread.
         unsafe {
             if on && (*self.state).pulse {
@@ -3204,7 +3786,7 @@ impl Window {
         }
         // SAFETY: `state` stays valid until Drop; the reference ends before the Win32 calls, which re-enter the window
         // procedure.
-        let title = unsafe {
+        let (title, palette, border) = unsafe {
             let st = &mut *self.state;
             let old = std::mem::replace(&mut st.texts, texts.clone());
             let had = st.layout.buttons.len();
@@ -3212,13 +3794,28 @@ impl Window {
                 st.texts = old;
                 return;
             }
+            st.pre_stage = st.texts.is_pre_stage();
+            st.palette = super::theme::configured_palette_for(st.theme, st.test_mode, st.pre_stage);
             // the same buttons (a new count of waiting calls): a press in progress stays; new buttons arm again
             if st.layout.buttons.len() != had {
                 st.pressed = None;
                 st.buttons_since = Instant::now();
             }
-            HSTRING::from(caption_title(&st.texts.get(st.lang).title, st.test_mode))
+            let border = if st.alert.is_some() {
+                Some(st.palette.caution)
+            } else if !st.test_mode && st.pre_stage {
+                Some(st.palette.accent)
+            } else {
+                None
+            };
+            (
+                HSTRING::from(caption_title(&st.texts.get(st.lang).title, st.test_mode)),
+                st.palette.clone(),
+                border,
+            )
         };
+        super::theme::frame_palette(self.hwnd, &palette);
+        super::theme::border(self.hwnd, border);
         // SAFETY: valid window handle on its own thread.
         unsafe {
             let _ = SetWindowTextW(self.hwnd, &title);
@@ -3541,17 +4138,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     let changed = st.theme != now;
                     st.theme = now;
                     if changed {
-                        st.palette = super::theme::configured_palette(now, st.test_mode);
-                        Some((st.palette.clone(), st.alert.is_some()))
+                        st.palette =
+                            super::theme::configured_palette_for(now, st.test_mode, st.pre_stage);
+                        let border = if st.alert.is_some() {
+                            Some(st.palette.caution)
+                        } else if !st.test_mode && st.pre_stage {
+                            Some(st.palette.accent)
+                        } else {
+                            None
+                        };
+                        Some((st.palette.clone(), border))
                     } else {
                         None
                     }
                 };
-                if let Some((palette, alert)) = updated {
+                if let Some((palette, border)) = updated {
                     super::theme::frame_palette(hwnd, &palette);
-                    if alert {
-                        super::theme::border(hwnd, Some(palette.caution));
-                    }
+                    super::theme::border(hwnd, border);
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
                 LRESULT(0)
@@ -4188,5 +4791,452 @@ mod tests {
             rect_collapsed.bottom - rect_collapsed.top
         );
         assert!(buttons(&w).is_empty());
+    }
+
+    #[test]
+    fn pre_stage_window_draws_teal_palette_switches_language_and_fits_short_screens() {
+        use op_reason_core::contract::{Facts as CoreFacts, FactsCaller, Place};
+
+        let core_facts = CoreFacts {
+            time: "2027-01-02 19:00:00".into(),
+            caller: FactsCaller {
+                kind: "claude".into(),
+                pid: Some(4242),
+                session: Some("demo".into()),
+                detail: Some("Windows Terminal".into()),
+            },
+            herdr: None,
+            place: Place {
+                repo: Some("pollenjp/op-reason".into()),
+                branch: Some("feat/item-links".into()),
+                cwd: "~\\work\\op-reason".into(),
+            },
+            reason: "古いデプロイ用の API token の項目を消す".into(),
+            command: "op item delete \"deploy token\" --vault Private".into(),
+            notes: Vec::new(),
+            refs: None,
+            target: None,
+        };
+        let pre = Both::build_resolve(
+            &core_facts,
+            &["op item list --vault Private --include-archive --format json".into()],
+            &[StepState::Running],
+            &["op item delete \"deploy token\" --vault Private".into()],
+        );
+
+        // Normal run: opens expanded with dedicated teal (or slate fallback) pre-stage styling and paints cleanly.
+        let w = Window::create_with_test_mode(&pre, Lang::Ja, false, Box::new(|_| {}), false)
+            .expect("pre-stage window");
+        w.draw_without_gpu();
+        w.show();
+        pump_for(Duration::from_millis(80));
+        assert!(w.painted(), "Direct2D painted the pre-stage window");
+        assert_eq!(text_of(w.hwnd), "op-reason — リンク表示のための内部取得");
+        // SAFETY: reading state while window lives on this thread.
+        let (is_pre, bg) = unsafe { ((*w.state).pre_stage, (*w.state).palette.background) };
+        assert!(is_pre);
+        assert!(
+            [
+                crate::theme::TEAL_DARK.background,
+                crate::theme::TEAL_LIGHT.background,
+                crate::theme::SLATE_DARK.background,
+                crate::theme::SLATE_LIGHT.background,
+            ]
+            .contains(&bg),
+            "unexpected pre-stage background: {bg:?}"
+        );
+
+        // Language switch updates caption and layout without activating.
+        // SAFETY: window's own state; no reference held across the call.
+        unsafe { choose(w.hwnd, w.state, Lang::En) };
+        pump_for(Duration::from_millis(40));
+        assert_eq!(
+            text_of(w.hwnd),
+            "op-reason — Internal lookup for item links"
+        );
+
+        // Test mode priority: `[TEST]` caption and TEST palette win when `test_mode` is true.
+        let wt = Window::create_with_test_mode(&pre, Lang::En, false, Box::new(|_| {}), true)
+            .expect("test pre-stage window");
+        wt.draw_without_gpu();
+        wt.show();
+        pump_for(Duration::from_millis(60));
+        assert_eq!(
+            text_of(wt.hwnd),
+            "[TEST] op-reason — Internal lookup for item links"
+        );
+        // SAFETY: reading state while window lives.
+        let test_bg = unsafe { (*wt.state).palette.background };
+        assert!(
+            [
+                crate::theme::TEST_DARK.background,
+                crate::theme::TEST_LIGHT.background,
+            ]
+            .contains(&test_bg),
+            "unexpected test background: {test_bg:?}"
+        );
+
+        // Short screen degradation with a 10-call batch and multi-query pre-stage never overflows or panics.
+        let many_next: Vec<String> = (1..=10)
+            .map(|k| format!("op item delete \"deploy token {k}\" --vault Private"))
+            .collect();
+        let pre_many = Both::build_resolve(
+            &core_facts,
+            &[
+                "op item list --vault Private --include-archive --format json".into(),
+                "op item list --vault Shared --include-archive --format json".into(),
+            ],
+            &[StepState::Done, StepState::Running],
+            &many_next,
+        );
+        // SAFETY: DirectWrite factory for layout measurement.
+        let fonts = unsafe {
+            Fonts::new(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).expect("DirectWrite"))
+                .expect("fonts")
+        };
+        let full = lay_out(
+            &fonts,
+            &pre_many.ja,
+            Lang::Ja,
+            476.0,
+            true,
+            10_000.0,
+            false,
+            false,
+        )
+        .expect("full pre-stage layout");
+        let tight = lay_out(
+            &fonts,
+            &pre_many.ja,
+            Lang::Ja,
+            476.0,
+            true,
+            340.0,
+            false,
+            false,
+        )
+        .expect("tight pre-stage layout");
+        assert!(
+            tight.height < full.height,
+            "short-screen fit shrinks pre-stage layout ({} < {})",
+            tight.height,
+            full.height
+        );
+    }
+
+    #[test]
+    fn not_found_suffix_uses_bold_caution_across_single_batch_and_wrapping() {
+        use crate::resolve::{Candidate, Outcome, ResolvedCall};
+        use crate::ui::BatchStep;
+        use op_reason_core::batch::Effect;
+        use op_reason_core::contract::{
+            Facts as CoreFacts, FactsCaller, ItemTarget, Place, RefSource, Refs,
+        };
+
+        let weight_at = |layout: &IDWriteTextLayout, pos: u32| -> DWRITE_FONT_WEIGHT {
+            let mut w = DWRITE_FONT_WEIGHT_NORMAL;
+            // SAFETY: valid layout and stack out parameter; `pos` is inside the layout's UTF-16 text.
+            unsafe {
+                layout
+                    .GetFontWeight(pos, &mut w, None)
+                    .expect("GetFontWeight")
+            };
+            w
+        };
+        let metrics_of = |layout: &IDWriteTextLayout| -> DWRITE_TEXT_METRICS {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            // SAFETY: valid layout and stack out parameter.
+            unsafe { layout.GetMetrics(&mut m).expect("GetMetrics") };
+            m
+        };
+        let has_square = |layout: &Layout, ink: Ink| {
+            layout.parts.iter().any(|p| {
+                matches!(
+                    p,
+                    Part::Box {
+                        r,
+                        fill: Some((fill_ink, _)),
+                        stroke: None,
+                        ..
+                    } if *fill_ink == ink
+                        && (r.right - r.left - 6.0).abs() < 0.1
+                        && (r.bottom - r.top - 6.0).abs() < 0.1
+                )
+            })
+        };
+
+        let long_item = "🔑 very-long-missing-item-name-for-wrap-check-🚀";
+        let r = Refs {
+            total: 2,
+            from: vec![RefSource {
+                kind: "file".into(),
+                name: Some("app.env.tpl".into()),
+            }],
+            list: vec![
+                "op://$APP_ENV/sentry/dsn".into(),
+                "op://Private/missing-secret/token".into(),
+            ],
+            account: None,
+        };
+        let core_facts = CoreFacts {
+            time: "2027-01-02 21:00:00".into(),
+            caller: FactsCaller {
+                kind: "claude".into(),
+                pid: Some(4242),
+                session: Some("demo".into()),
+                detail: Some("Windows Terminal".into()),
+            },
+            herdr: None,
+            place: Place {
+                repo: Some("pollenjp/op-reason".into()),
+                branch: Some("feat/item-links".into()),
+                cwd: "~\\work\\op-reason".into(),
+            },
+            reason: "見つからない項目の強調描画を確認する".into(),
+            command: format!("op item delete \"{long_item}\" --vault Private"),
+            notes: Vec::new(),
+            refs: Some(r.clone()),
+            target: Some(ItemTarget {
+                kind: "item".into(),
+                item: long_item.into(),
+                vault: Some("Private".into()),
+                account: None,
+            }),
+        };
+        let single_resolved = ResolvedCall {
+            target: Some((
+                ItemTarget {
+                    kind: "item".into(),
+                    item: long_item.into(),
+                    vault: Some("Private".into()),
+                    account: None,
+                },
+                Outcome::NotFound,
+            )),
+            refs: Some((
+                r,
+                vec![
+                    ("op://$APP_ENV/sentry/dsn".into(), None),
+                    (
+                        "op://Private/missing-secret/token".into(),
+                        Some(Outcome::NotFound),
+                    ),
+                ],
+            )),
+        };
+        let single = Both::build_resolved(&core_facts, &single_resolved);
+
+        // SAFETY: DirectWrite factory for layout measurement.
+        let fonts = unsafe {
+            Fonts::new(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).expect("DirectWrite"))
+                .expect("fonts")
+        };
+
+        // Narrow width forces wrapping on the long emoji+Japanese+ASCII NotFound target line without losing range/height.
+        let ja_target_range = single.ja.target.as_ref().unwrap().items[0]
+            .caution_utf16_range()
+            .expect("ja target range");
+        let ja_ref_range = single.ja.refs.as_ref().unwrap().items[1]
+            .caution_utf16_range()
+            .expect("ja ref range");
+        let narrow_ja = lay_out(
+            &fonts,
+            &single.ja,
+            Lang::Ja,
+            220.0,
+            true,
+            10_000.0,
+            false,
+            false,
+        )
+        .expect("narrow ja layout");
+        let caution_labels: Vec<&Label> = narrow_ja
+            .labels
+            .iter()
+            .filter(|l| {
+                l.tints.iter().any(|&(_, _, ink)| ink == Ink::Caution) && l.ink == Ink::Text
+            })
+            .collect();
+        assert_eq!(
+            caution_labels.len(),
+            2,
+            "target NotFound and op:// NotFound (and NOT op://$APP_ENV) get caution tints"
+        );
+        assert_eq!(
+            caution_labels[0].tints,
+            vec![(ja_target_range.0, ja_target_range.1, Ink::Caution)]
+        );
+        assert_eq!(
+            caution_labels[1].tints,
+            vec![(ja_ref_range.0, ja_ref_range.1, Ink::Caution)]
+        );
+        let m_wrapped = metrics_of(&caution_labels[0].layout);
+        assert!(
+            m_wrapped.lineCount >= 2,
+            "narrow width wraps long NotFound line: lineCount={}",
+            m_wrapped.lineCount
+        );
+        assert!(
+            (caution_labels[0].h - m_wrapped.height).abs() < 0.01,
+            "Label.h matches re-measured height after bold: {} vs {}",
+            caution_labels[0].h,
+            m_wrapped.height
+        );
+        assert_eq!(
+            weight_at(&caution_labels[0].layout, 0),
+            DWRITE_FONT_WEIGHT_NORMAL,
+            "item name stays normal weight"
+        );
+        assert_eq!(
+            weight_at(&caution_labels[0].layout, ja_target_range.0 - 1),
+            DWRITE_FONT_WEIGHT_NORMAL,
+            "space before suffix stays normal weight"
+        );
+        assert_eq!(
+            weight_at(&caution_labels[0].layout, ja_target_range.0),
+            DWRITE_FONT_WEIGHT_BOLD,
+            "em-dash starts bold range"
+        );
+        assert_eq!(
+            weight_at(
+                &caution_labels[0].layout,
+                ja_target_range.0 + ja_target_range.1 - 1
+            ),
+            DWRITE_FONT_WEIGHT_BOLD,
+            "last char of suffix stays bold"
+        );
+        assert!(
+            has_square(&narrow_ja, Ink::Caution),
+            "NotFound row uses Ink::Caution marker"
+        );
+        assert!(
+            has_square(&narrow_ja, Ink::CodePath),
+            "plain op://$APP_ENV row keeps Ink::CodePath marker"
+        );
+
+        // Batch: step 1 linked, step 2 Waiting NotFound (bold caution), step 3 NotRun NotFound (faint Tertiary).
+        let batch_steps = vec![
+            BatchStep {
+                reason: None,
+                command: "op item get \"deploy token\" --vault Private".into(),
+                effect: Effect::Read,
+            },
+            BatchStep {
+                reason: None,
+                command: "op item delete \"no-such-item-check-i5\" --vault Private".into(),
+                effect: Effect::Delete,
+            },
+            BatchStep {
+                reason: None,
+                command: "op item delete \"skipped-missing\" --vault Private".into(),
+                effect: Effect::Delete,
+            },
+        ];
+        let batch_resolved = vec![
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "deploy token".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::Resolved {
+                        account_id: Some("ABCDEFGHIJKLMNOPQRSTUVWXYZ".into()),
+                        candidate: Candidate {
+                            vault_id: "abcdefghijklmnopqrstuvwxyz".into(),
+                            vault_name: "Private".into(),
+                            item_id: "0123456789abcdefghijklmnop".into(),
+                            title: "deploy token".into(),
+                        },
+                    },
+                )),
+                refs: None,
+            },
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "no-such-item-check-i5".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::NotFound,
+                )),
+                refs: None,
+            },
+            ResolvedCall {
+                target: Some((
+                    ItemTarget {
+                        kind: "item".into(),
+                        item: "skipped-missing".into(),
+                        vault: Some("Private".into()),
+                        account: None,
+                    },
+                    Outcome::NotFound,
+                )),
+                refs: None,
+            },
+        ];
+        let batch = Both::build_batch_resolved(
+            &core_facts,
+            &batch_steps,
+            &batch_resolved,
+            &[StepState::Done, StepState::Running, StepState::NotRun],
+        );
+        let batch_en = lay_out(
+            &fonts,
+            &batch.en,
+            Lang::En,
+            476.0,
+            true,
+            10_000.0,
+            false,
+            false,
+        )
+        .expect("batch en layout");
+        let en_nf_range = batch.en.view.steps.as_ref().unwrap().items[1].links[0]
+            .caution_utf16_range()
+            .expect("batch step 2 range");
+        let batch_caution: Vec<&Label> = batch_en
+            .labels
+            .iter()
+            .filter(|l| {
+                l.ink != Ink::BandText && l.tints.iter().any(|&(_, _, ink)| ink == Ink::Caution)
+            })
+            .collect();
+        assert_eq!(
+            batch_caution.len(),
+            1,
+            "only active NotFound step (not NotRun step) gets bold caution suffix"
+        );
+        assert_eq!(batch_caution[0].ink, Ink::Text);
+        assert_eq!(
+            batch_caution[0].tints,
+            vec![(en_nf_range.0, en_nf_range.1, Ink::Caution)]
+        );
+        assert_eq!(
+            weight_at(&batch_caution[0].layout, 0),
+            DWRITE_FONT_WEIGHT_NORMAL
+        );
+        assert_eq!(
+            weight_at(&batch_caution[0].layout, en_nf_range.0),
+            DWRITE_FONT_WEIGHT_BOLD
+        );
+
+        // Smoke-paint real Direct2D window for both JA single-call and EN batch with NotFound rows.
+        let w = Window::create_with_test_mode(&single, Lang::Ja, false, Box::new(|_| {}), false)
+            .expect("single not-found window");
+        w.draw_without_gpu();
+        w.show();
+        pump_for(Duration::from_millis(60));
+        assert!(w.painted(), "Direct2D painted single-call NotFound window");
+
+        let wb = Window::create_with_test_mode(&batch, Lang::En, false, Box::new(|_| {}), false)
+            .expect("batch not-found window");
+        wb.draw_without_gpu();
+        wb.show();
+        pump_for(Duration::from_millis(60));
+        assert!(wb.painted(), "Direct2D painted batch NotFound window");
     }
 }

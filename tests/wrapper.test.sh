@@ -200,6 +200,12 @@ while IFS= read -r b; do
   args+=("${a%x}")
 done < <(jq -r '.args64[]' <<<"${OPREASON_PAYLOAD}")
 op=$(wslpath -u "$(jq -r .op <<<"${OPREASON_PAYLOAD}")")
+if [[ -n ${FAKE_RESOLVE_ONLY:-} ]]; then
+  rc=$(jq -r '.exit // 1' <<<"${FAKE_RESOLVE_STATUS}")
+  jq -cn --argjson rc "${rc}" --arg who "${who}" --arg res "${FAKE_RESOLVE_STATUS}" \
+    '{started: false, exit: null, error: "", window: "skipped", toast: "skipped", others: 0, signout: "skipped"} + (if $who == "op-reason.exe" then {runner: "exe"} else {} end) + {resolve: ($res | fromjson)}' >"${status}"
+  exit "${rc}"
+fi
 rc=0
 "${op}" "${args[@]}" || rc=$?
 if [[ ${who} == op-reason.exe && ${FAKE_EXE:-} == die-after-op ]]; then exit 9; fi
@@ -210,7 +216,8 @@ if [[ ${who} == powershell.exe && -n ${FAKE_PS_JUNK_STATUS:-} ]]; then
   printf 'not json' >"${status}"
   exit "${rc}"
 fi
-jq -cn --argjson rc "${rc}" --arg who "${who}" --arg chosen "${FAKE_CHOSEN-}" '{started: true, exit: $rc, error: "", window: "shown", toast: "shown", others: 0, signout: "ok"} + (if $who == "op-reason.exe" then {runner: "exe"} else {} end) + (if $chosen == "" then {} else {chosenLang: ($chosen | fromjson)} end)' >"${status}"
+jq -cn --argjson rc "${rc}" --arg who "${who}" --arg chosen "${FAKE_CHOSEN-}" --arg res "${FAKE_RESOLVE_STATUS-}" \
+  '{started: true, exit: $rc, error: "", window: "shown", toast: "shown", others: 0, signout: "ok"} + (if $who == "op-reason.exe" then {runner: "exe"} else {} end) + (if $chosen == "" then {} else {chosenLang: ($chosen | fromjson)} end) + (if $res == "" then {} else {resolve: ($res | fromjson)} end)' >"${status}"
 exit "${rc}"
 EOF
 )
@@ -1349,5 +1356,40 @@ if ! grep -qi panick "${work}/epipe.err" "${work}/skillpipe.err" && [[ ${skill_r
 else
   ng "a closed stdout does not panic; the exit code is op's" "rc=${epipe_rc} skill=${skill_rc} err=$(cat "${work}/epipe.err" "${work}/skillpipe.err")"
 fi
+
+echo "== Target items and pre-stage resolution (design 2027-01-01-item-links-design.md)"
+reset
+run_op tgtarg --reason "項目を消す" item delete kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private --account work
+detail="facts=$(payload_field '.facts.target') start=$(last start)"
+check "an item target: facts.target (with account) and start.target (without account)" \
+  test "$(payload_field '.facts.target | tojson')" == '{"kind":"item","item":"kv2xr7c3fy6bqpuxl5ttm4wa3e","vault":"Private","account":"work"}' \
+  -a "$(last_field start '.target | tojson')" == '{"kind":"item","item":"kv2xr7c3fy6bqpuxl5ttm4wa3e","vault":"Private"}'
+reset
+stdin_file=${work}/item.json run_op tgtpiped --reason "piped edit" item edit kv2xr7c3fy6bqpuxl5ttm4wa3e --vault Private
+run_op tgtassign --reason "assignment edit" item edit password=supersecret --vault Private
+detail="piped=$(payload_field '.facts | has("target")') assign=$(payload_field '.facts | has("target")' 2) log=$(cat "${log}")"
+if [[ $(payload_field '.facts | has("target")') == false && $(payload_field '.facts | has("target")' 2) == false ]] \
+  && ! grep -q 'supersecret' "${log}"; then
+  ok "op item edit with piped stdin or field=value extracts no target and leaks no secret"
+else
+  ng "op item edit with piped stdin or field=value extracts no target and leaks no secret" "${detail}"
+fi
+reset
+FAKE_RESOLVE_STATUS='{"start":100,"end":102,"commands":[["item","list","--vault","Private","--include-archive","--format","json"]],"result":"approved","exit":0,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":1,"missing":0,"ambiguous":0}' \
+  run_op resok --reason "名前で消す" item delete "deploy token" --vault Private
+start_id=$(last_field start '.id')
+detail="$(cat "${log}")"
+check "status.resolve writes an event=resolve record tied to the call" \
+  test "$(last_field resolve '[.for, .result, .signout, .matched, (.commands[0] | join(" "))] | map(tostring) | join("|")')" == \
+  "${start_id}|approved|ok|1|item list --vault Private --include-archive --format json"
+reset
+FAKE_RESOLVE_ONLY=1 \
+  FAKE_RESOLVE_STATUS='{"start":200,"end":201,"commands":[["item","list","--vault","Private","--include-archive","--format","json"]],"result":"denied","exit":1,"window":"shown","toast":"shown","others":0,"signout":"ok","matched":0,"missing":0,"ambiguous":0}' \
+  run_op resdeny --reason "拒否される前段" item delete "deploy token" --vault Private
+detail="rc=${rc} op=$(op_runs) log=$(cat "${log}")"
+check "a denied pre-stage logs event=resolve (denied) and end.result=denied without starting op.exe" \
+  test "${rc}" == 1 -a "$(op_runs)" == 0 \
+  -a "$(last_field resolve '.result')" == denied \
+  -a "$(last_field end '.result')" == denied
 
 finish

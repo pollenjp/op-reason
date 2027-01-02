@@ -29,6 +29,7 @@ pub mod relay_opts;
 pub mod relay_prompt;
 pub mod relay_ui;
 pub mod relay_watch;
+pub mod resolve;
 pub mod settings_ui;
 pub mod signout;
 pub mod sounds;

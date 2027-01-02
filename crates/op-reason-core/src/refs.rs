@@ -311,20 +311,37 @@ pub fn shown(r: &str) -> String {
     crate::invisible::line(r).trim_matches(' ').to_string()
 }
 
+/// Whether `r` holds a shell/template variable (`$NAME`, `${…}`): such a reference cannot be resolved ahead of time.
+pub fn has_variable(r: &str) -> bool {
+    let chars: Vec<char> = r.chars().collect();
+    (0..chars.len()).any(|i| chars[i] == '$' && variable_end(&chars, i).is_some())
+}
+
+/// The `(vault, item)` pair of an `op://` reference without `$` variables (`op://<vault>/<item>` followed by `/`, `?`
+/// or the end, with neither empty); `None` when the reference has a variable or does not name both vault and item.
+pub fn vault_item(r: &str) -> Option<(&str, &str)> {
+    if has_variable(r) {
+        return None;
+    }
+    let rest = r.strip_prefix(PREFIX)?;
+    let (vault, after_vault) = rest.split_once('/')?;
+    if vault.is_empty() {
+        return None;
+    }
+    // Check that `vault` itself had no `?` query delimiter before the first `/`.
+    if vault.contains('?') {
+        return None;
+    }
+    let end = after_vault.find(['/', '?']).unwrap_or(after_vault.len());
+    let item = &after_vault[..end];
+    (!item.is_empty()).then_some((vault, item))
+}
+
 /// The vault and item IDs of a reference whose vault and item are both IDs (exactly 26 lowercase letters or digits,
 /// as written); `None` for names, variables and anything else.
 pub fn link_ids(r: &str) -> Option<(&str, &str)> {
-    fn id(s: &str) -> bool {
-        s.len() == 26
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-    }
-    let rest = r.strip_prefix(PREFIX)?;
-    let vault = rest.get(..26).filter(|v| id(v))?;
-    let rest = rest.get(26..)?.strip_prefix('/')?;
-    let item = rest.get(..26).filter(|i| id(i))?;
-    let tail = rest.get(26..)?;
-    (tail.is_empty() || tail.starts_with('/') || tail.starts_with('?')).then_some((vault, item))
+    let (vault, item) = vault_item(r)?;
+    (crate::targets::is_item_id(vault) && crate::targets::is_item_id(item)).then_some((vault, item))
 }
 
 /// A character that may follow `op://` in an unenclosed reference (besides a variable).

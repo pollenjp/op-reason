@@ -17,6 +17,70 @@ pub enum Icon {
     Lock,
     /// The SSH relay: a key on the caution color.
     Key,
+    /// An automatic pre-stage metadata lookup: a magnifying glass on the accent color.
+    Lookup,
+}
+
+/// Geometry of [`Icon::Lookup`] (a magnifying glass) inside a 28×28 DIP header tile at `(x, y)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LookupGlass {
+    pub cx: f32,
+    pub cy: f32,
+    pub r: f32,
+    pub lens_stroke: f32,
+    pub handle_start: (f32, f32),
+    pub handle_end: (f32, f32),
+    pub handle_stroke: f32,
+}
+
+/// Places [`Icon::Lookup`] centered inside the 28×28 DIP tile starting at `(x, y)`.
+pub fn lookup_glass(x: f32, y: f32) -> LookupGlass {
+    LookupGlass {
+        cx: x + 12.2,
+        cy: y + 12.2,
+        r: 5.2,
+        lens_stroke: 2.2,
+        handle_start: (x + 15.9, y + 15.9),
+        handle_end: (x + 21.5, y + 21.5),
+        handle_stroke: 2.4,
+    }
+}
+
+/// One reassurance point in the pre-stage window's top calm banner: a bold `lead` followed by `detail`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalmPoint {
+    pub lead: String,
+    pub detail: String,
+}
+
+impl CalmPoint {
+    /// Returns the concatenated line and the UTF-16 code-unit length of `lead` for DirectWrite bold/color ranges.
+    pub fn text_and_lead_utf16(&self) -> (String, u32) {
+        let lead_u16 = self.lead.encode_utf16().count() as u32;
+        (format!("{}{}", self.lead, self.detail), lead_u16)
+    }
+}
+
+/// Dedicated visual hierarchy of `op-reason.exe`'s automatic pre-stage metadata lookup window: header pill badge,
+/// top calm reassurance banner (replacing the bottom yellow `!` warning), and low-emphasis bottom card summarizing the
+/// main request that triggered the lookup (not run yet).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreStage {
+    /// Header pill badge next to `op-reason` (`"AUTO"` / `"自動前段"`).
+    pub badge: String,
+    /// Three concise reassurance lines in the top calm banner.
+    pub calm: Vec<CalmPoint>,
+    /// Heading of the subdued bottom card (`"Triggered by (not run yet)"` /
+    /// `"きっかけになった本命リクエスト (まだ実行されません)"`).
+    pub trigger_head: String,
+    /// Compact main reason line inside the bottom card (`"Reason: …"` / `"理由: …"`).
+    pub trigger_reason: String,
+    /// Compact caller and place summary line inside the bottom card, with the caller dot kind.
+    pub trigger_context: (Option<ChipKind>, String),
+    /// Upcoming main command preview lines (`op item delete …`, or `[1/N] …` for a batch/pre-approval).
+    pub trigger_commands: Vec<String>,
+    /// Format template (`{0}` = omitted count) when a tall batch preview is clipped on a short screen.
+    pub trigger_more: String,
 }
 
 /// The reason, or the words that stand in its place.
@@ -250,6 +314,47 @@ pub enum StepState {
     NotRun,
 }
 
+/// One target item or reference line shown under the command box (single call) or a batch / pre-approval step's
+/// command box (design `2027-01-01-item-links-design.md` §5.2–§5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepLink {
+    pub text: String,
+    pub url: Option<String>,
+    /// Trailing emphasis text (e.g. `"— not found"` / `"— 見つかりません"`) drawn bold in the caution color while the
+    /// preceding item/vault text stays normal weight and color.
+    pub caution_suffix: Option<String>,
+}
+
+impl StepLink {
+    /// A plain or clickable link line with no caution suffix.
+    pub fn new(text: String, url: Option<String>) -> Self {
+        Self {
+            text,
+            url,
+            caution_suffix: None,
+        }
+    }
+
+    /// Builds a line (`"{base} {suffix}"`) whose trailing `suffix` is emphasized bold in the caution color.
+    pub fn with_caution_suffix(base: &str, suffix: &str) -> Self {
+        Self {
+            text: format!("{base} {suffix}"),
+            url: None,
+            caution_suffix: (!suffix.is_empty()).then(|| suffix.to_owned()),
+        }
+    }
+
+    /// Returns `(start_utf16, len_utf16)` of `caution_suffix` inside `self.text` for DirectWrite partial styling, or
+    /// `None` when no non-empty suffix is set or `self.text` does not end with it.
+    pub fn caution_utf16_range(&self) -> Option<(u32, u32)> {
+        let suffix = self.caution_suffix.as_deref().filter(|s| !s.is_empty())?;
+        let prefix = self.text.strip_suffix(suffix)?;
+        let start = u32::try_from(prefix.encode_utf16().count()).ok()?;
+        let len = u32::try_from(suffix.encode_utf16().count()).ok()?;
+        Some((start, len))
+    }
+}
+
 /// One call of a batch in the window's list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -261,6 +366,10 @@ pub struct Step {
     /// color). None for a read.
     pub pill: Option<(String, bool)>,
     pub state: StepState,
+    /// Target item and/or `op://` reference lines for this call, drawn directly under its box.
+    pub links: Vec<StepLink>,
+    /// `"and N more"` under `links`, when there are more than shown.
+    pub more: Option<String>,
 }
 
 /// The calls of a batch, drawn in the place of the command section.
@@ -329,6 +438,15 @@ pub struct View {
     pub band: Band,
     /// The red line with the shield (empty: none).
     pub footer: String,
+    /// Dedicated pre-stage metadata lookup layout parts (`Some` only on `build_resolve` windows).
+    pub pre_stage: Option<PreStage>,
+}
+
+impl View {
+    /// Whether this view represents the automatic pre-stage metadata lookup window.
+    pub fn is_pre_stage(&self) -> bool {
+        self.pre_stage.is_some()
+    }
 }
 
 /// `YYYY-MM-DD HH:MM:SS` as the time and the date; another form as it is, without a date.
@@ -1640,5 +1758,114 @@ mod tests {
             None,
             "past the right edge"
         );
+    }
+
+    #[test]
+    fn lookup_icon_geometry_and_calm_point_utf16_split() {
+        let icon = Icon::Lookup;
+        assert_ne!(icon, Icon::Lock);
+        assert_ne!(icon, Icon::Key);
+
+        let g = lookup_glass(10.0, 20.0);
+        // Lens and handle fit cleanly inside a 28x28 tile at (10, 20) with >= 4.5 DIP margin.
+        assert!(g.cx - g.r >= 10.0 + 4.5);
+        assert!(g.cy - g.r >= 20.0 + 4.5);
+        assert!(g.handle_end.0 <= 10.0 + 28.0 - 4.5);
+        assert!(g.handle_end.1 <= 20.0 + 28.0 - 4.5);
+        // Handle starts near the lens perimeter and extends down-right.
+        let dx = g.handle_start.0 - g.cx;
+        let dy = g.handle_start.1 - g.cy;
+        let dist = (dx * dx + dy * dy).sqrt();
+        assert!((dist - g.r).abs() < 0.6, "dist={dist}, r={}", g.r);
+        assert!(g.handle_end.0 > g.handle_start.0 + 3.0);
+        assert!(g.handle_end.1 > g.handle_start.1 + 3.0);
+
+        let pt = CalmPoint {
+            lead: "秘密値は読みません".into(),
+            detail: " (項目名・ID のみ / 読み取り専用)".into(),
+        };
+        let (full, lead_u16) = pt.text_and_lead_utf16();
+        assert_eq!(full, "秘密値は読みません (項目名・ID のみ / 読み取り専用)");
+        let units: Vec<u16> = full.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16_lossy(&units[..lead_u16 as usize]),
+            "秘密値は読みません"
+        );
+    }
+
+    #[test]
+    fn step_link_caution_utf16_range_handles_ascii_japanese_emoji_and_edge_cases() {
+        let slice_utf16 = |link: &StepLink| -> Option<String> {
+            let (start, len) = link.caution_utf16_range()?;
+            let units: Vec<u16> = link.text.encode_utf16().collect();
+            let s = start as usize;
+            let e = s + len as usize;
+            assert_eq!(
+                e,
+                units.len(),
+                "caution suffix must reach end of UTF-16 text"
+            );
+            Some(String::from_utf16_lossy(&units[s..e]))
+        };
+
+        // ASCII target + English suffix
+        let en =
+            StepLink::with_caution_suffix("no-such-item-check-i4 (vault Private)", "— not found");
+        assert_eq!(en.text, "no-such-item-check-i4 (vault Private) — not found");
+        assert_eq!(en.caution_utf16_range(), Some((38, 11)));
+        assert_eq!(slice_utf16(&en).as_deref(), Some("— not found"));
+
+        // Mixed ASCII + Japanese vault label + Japanese suffix
+        let ja = StepLink::with_caution_suffix(
+            "no-such-item-check-i5 (保管庫 Private)",
+            "— 見つかりません",
+        );
+        assert_eq!(
+            ja.text,
+            "no-such-item-check-i5 (保管庫 Private) — 見つかりません"
+        );
+        assert_eq!(ja.caution_utf16_range(), Some((36, 9)));
+        assert_eq!(slice_utf16(&ja).as_deref(), Some("— 見つかりません"));
+
+        // Non-BMP emoji (surrogate pairs: 2 UTF-16 units each) + Japanese
+        let emoji = StepLink::with_caution_suffix("🔑 prod-key 🚀 (保管庫 🏦)", "— 見つかりません");
+        assert_eq!(slice_utf16(&emoji).as_deref(), Some("— 見つかりません"));
+
+        // op:// reference with not-found suffix
+        let ref_nf =
+            StepLink::with_caution_suffix("op://Private/missing-item/password", "— not found");
+        assert_eq!(slice_utf16(&ref_nf).as_deref(), Some("— not found"));
+
+        // Item name itself containing the suffix phrase: only the trailing status suffix is highlighted
+        let tricky =
+            StepLink::with_caution_suffix("item — not found (vault Private)", "— not found");
+        let (start, len) = tricky.caution_utf16_range().unwrap();
+        let units: Vec<u16> = tricky.text.encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16_lossy(&units[..start as usize]),
+            "item — not found (vault Private) "
+        );
+        assert_eq!(
+            String::from_utf16_lossy(&units[start as usize..(start + len) as usize]),
+            "— not found"
+        );
+
+        // Plain / linked lines have no caution range even if their text ends with the words
+        let plain = StepLink::new("op://$ENV/item — not found".into(), None);
+        assert_eq!(plain.caution_utf16_range(), None);
+
+        // Mismatched or empty caution_suffix fails closed without panicking
+        let bad = StepLink {
+            text: "some item".into(),
+            url: None,
+            caution_suffix: Some("— not found".into()),
+        };
+        assert_eq!(bad.caution_utf16_range(), None);
+        let empty = StepLink {
+            text: "some item".into(),
+            url: None,
+            caution_suffix: Some(String::new()),
+        };
+        assert_eq!(empty.caution_utf16_range(), None);
     }
 }

@@ -670,6 +670,108 @@ function Get-RefsPart($collected, [int]$n, [int]$chars, [bool]$withAccount) {
   return $part
 }
 
+# --- The target item of an argument-targeted op call (docs/superpowers/specs/2027-01-01-item-links-design.md,
+# section 3.2): op item get/edit/delete/move/share and op document get/edit/delete (items/documents aliases,
+# --current-vault for item move). The same rules as crates/op-reason-core/src/targets.rs; tests/cases/targets.json
+# keeps the two in step.
+function Get-Target([string[]]$opArgs, [bool]$pipedItemTemplate) {
+  $pos = New-Object System.Collections.ArrayList
+  $vaultFlag = $null
+  $currentVaultFlag = $null
+  $accountFlag = $null
+  $globalValue = @('--config', '--encoding', '--format', '--session')
+  $valueFlags = @(
+    '--destination-vault', '--fields', '--title', '--url', '--tags', '--template',
+    '--emails', '--expires-in', '--out-file', '--file-mode', '--file-name', '--category'
+  )
+  $ord = [StringComparison]::Ordinal
+  $i = 0
+  while ($i -lt $opArgs.Length) {
+    $a = [string]$opArgs[$i]
+    if ($a -ceq '--') { break }
+    if ($a -ceq '--account') {
+      $accountFlag = $null
+      if ($i + 1 -lt $opArgs.Length) { $accountFlag = [string]$opArgs[$i + 1] }
+      $i += 2
+      continue
+    }
+    if ($a.StartsWith('--account=', $ord)) { $accountFlag = $a.Substring(10); $i++; continue }
+    if ($a -ceq '--vault') {
+      $vaultFlag = $null
+      if ($i + 1 -lt $opArgs.Length) { $vaultFlag = [string]$opArgs[$i + 1] }
+      $i += 2
+      continue
+    }
+    if ($a.StartsWith('--vault=', $ord)) { $vaultFlag = $a.Substring(8); $i++; continue }
+    if ($a -ceq '--current-vault') {
+      $currentVaultFlag = $null
+      if ($i + 1 -lt $opArgs.Length) { $currentVaultFlag = [string]$opArgs[$i + 1] }
+      $i += 2
+      continue
+    }
+    if ($a.StartsWith('--current-vault=', $ord)) { $currentVaultFlag = $a.Substring(16); $i++; continue }
+    if (($globalValue -ccontains $a) -or ($valueFlags -ccontains $a)) { $i += 2; continue }
+    if ($a.StartsWith('--', $ord)) { $i++; continue }
+    if ($a -cne '-' -and $a.StartsWith('-', $ord)) {
+      $step = 1
+      for ($k = 1; $k -lt $a.Length; $k++) {
+        if ([int]$a[$k] -eq 111) {
+          if ($k + 1 -eq $a.Length) { $step = 2 }
+          break
+        }
+      }
+      $i += $step
+      continue
+    }
+    if ($pos.Count -lt 5) { [void]$pos.Add($a) }
+    $i++
+  }
+  if ($pos.Count -lt 3) { return $null }
+  $noun = ([string]$pos[0]).ToLowerInvariant()
+  $verb = ([string]$pos[1]).ToLowerInvariant()
+  $targetRaw = [string]$pos[2]
+  $extra = $pos.Count - 3
+  $kind = $null
+  if ($noun -ceq 'item' -or $noun -ceq 'items') {
+    if ($verb -ceq 'edit') { $kind = 'item' }
+    elseif ((@('get', 'delete', 'move', 'share') -ccontains $verb) -and $extra -eq 0) { $kind = 'item' }
+  } elseif ($noun -ceq 'document' -or $noun -ceq 'documents') {
+    if ($verb -ceq 'edit' -and $extra -le 1) { $kind = 'document' }
+    elseif ((@('get', 'delete') -ccontains $verb) -and $extra -eq 0) { $kind = 'document' }
+  }
+  if (-not $kind) { return $null }
+  if ($targetRaw -ceq '-') { return $null }
+  $lowerTarget = $targetRaw.ToLowerInvariant()
+  if ($lowerTarget.StartsWith('https://', $ord) -or $lowerTarget.StartsWith('http://', $ord)) { return $null }
+  if ($kind -ceq 'item' -and $verb -ceq 'edit' -and ($pipedItemTemplate -or $targetRaw.Contains('='))) { return $null }
+  $item = Get-ShownRef $targetRaw
+  if (-not $item) { return $null }
+  $chosenVault = $vaultFlag
+  if ($kind -ceq 'item' -and $verb -ceq 'move') { $chosenVault = $currentVaultFlag }
+  $vault = $null
+  if ($null -ne $chosenVault) {
+    $vShown = Get-ShownRef $chosenVault
+    if ($vShown) { $vault = $vShown }
+  }
+  $account = $null
+  if ($null -ne $accountFlag) {
+    $aShown = Get-ShownRef $accountFlag
+    if ($aShown) { $account = $aShown }
+  }
+  return [ordered]@{ kind = $kind; item = $item; vault = $vault; account = $account }
+}
+
+function Get-TargetPart($target, [int]$chars, [bool]$withAccount) {
+  if ($null -eq $target) { return $null }
+  $part = [ordered]@{
+    kind = [string]$target.kind
+    item = (Get-Clip ([string]$target.item) $chars '…')
+  }
+  if ($target.vault) { $part.vault = (Get-Clip ([string]$target.vault) $chars '…') }
+  if ($withAccount -and $target.account) { $part.account = (Get-Clip ([string]$target.account) 100 '…') }
+  return $part
+}
+
 # Plan an invocation: the wrapper's options, the reason, the mode.
 function Get-Plan([string]$name, [string[]]$argv) {
   $plan = @{ action = ''; why = $null; refusal = $null; mode = $null; kind = $null; reason = ''; haveReason = $false; opArgs = @(); rest = @(); shell = $null; command = $null; message = $null }
@@ -1051,11 +1153,14 @@ if ($env:OPREASON_ENTRY_PLAN_ONLY -eq '1') {
   $exitForPlan = 0
   if ($plan.action -eq 'refuse' -or $plan.action -eq 'error') { $exitForPlan = 2 }
   $collected = Get-Refs $plan.opArgs
+  $pipedTpl = ($env:OPREASON_ENTRY_PIPED_TEMPLATE -eq '1')
+  $target = Get-Target $plan.opArgs $pipedTpl
   $out = [ordered]@{
     action = $plan.action; why = $plan.why; exit = $exitForPlan; mode = $plan.mode; kind = $plan.kind
     opArgs = @($plan.opArgs); masked = @($masked); command = $display; reason = $plan.reason
     shell = $plan.shell; completionCommand = $plan.command; logArgs = @($plan.rest)
     refs = [ordered]@{ list = @($collected.list); from = @($collected.from); account = $collected.account }
+    target = $target
   }
   Write-Output (ConvertTo-Json -InputObject $out -Compress -Depth 6)
   exit 0
@@ -1152,15 +1257,34 @@ $lockWait = 90
 $n = 0
 if ($env:OPREASON_LOCK_WAIT -and [int]::TryParse($env:OPREASON_LOCK_WAIT, [ref]$n) -and $n -ge 0) { $lockWait = $n }
 
+# op item create / op item edit read an item template from a pipe or a file. Through op-reason.cmd the template comes as
+# bytes on stdin: read it here and hand it on without the byte order mark that Windows PowerShell 5.1 puts in front of
+# what it pipes; an empty one (or only the mark) gives op.exe NUL, as on WSL (design 2026-12-04-op-stdin-design.md)
+$template = $null
+$stdinNull = $false
+if ($fromShim -and (Test-ReadsItemTemplate $plan.opArgs)) {
+  $redirected = $false
+  try { $redirected = [Console]::IsInputRedirected } catch { }
+  if ($redirected) {
+    $template = Read-StdinTemplate
+    if ($template.Length -eq 0) { $stdinNull = $true }
+  }
+}
+$pipedItemTemplate = ($fromShim -and $null -ne $template -and $template.Length -gt 0) -or
+  (-not $fromShim -and [bool]$MyInvocation.ExpectingInput -and (Test-ReadsItemTemplate $plan.opArgs))
+
 $stateDir = Get-StateDir
 $runDir = Join-Path (Join-Path $stateDir 'run') $id
 $statusFile = Join-Path $runDir 'status.json'
 $start = Get-Stamp
 $facts = $null
 $refsLog = $null
+$targetLog = $null
 if ($plan.mode -eq 'desktop') {
   $collected = Get-Refs $plan.opArgs
   $refsLog = Get-RefsPart $collected 1000 300 $false
+  $targetCollected = Get-Target $plan.opArgs $pipedItemTemplate
+  $targetLog = Get-TargetPart $targetCollected 300 $false
   $facts = [ordered]@{
     time   = $start.ymdhms
     caller = [ordered]@{ type = $logCaller.type; pid = $caller.claudePid; session = $caller.session; detail = $caller.detail }
@@ -1172,6 +1296,8 @@ if ($plan.mode -eq 'desktop') {
   }
   $refsFacts = Get-RefsPart $collected 8 200 $true
   if ($null -ne $refsFacts) { $facts.refs = $refsFacts }
+  $targetFacts = Get-TargetPart $targetCollected 200 $true
+  if ($null -ne $targetFacts) { $facts.target = $targetFacts }
 }
 $args64 = @($plan.opArgs | ForEach-Object { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([string]$_)) })
 $payload = [ordered]@{
@@ -1179,18 +1305,7 @@ $payload = [ordered]@{
   lock = 'held'; lockWait = $lockWait; stderr = 'scan'
 }
 if ($null -ne $facts) { $payload.facts = $facts }
-# op item create / op item edit read an item template from a pipe or a file. Through op-reason.cmd the template comes as
-# bytes on stdin: read it here and hand it on without the byte order mark that Windows PowerShell 5.1 puts in front of
-# what it pipes; an empty one (or only the mark) gives op.exe NUL, as on WSL (design 2026-12-04-op-stdin-design.md)
-$template = $null
-if ($fromShim -and (Test-ReadsItemTemplate $plan.opArgs)) {
-  $redirected = $false
-  try { $redirected = [Console]::IsInputRedirected } catch { }
-  if ($redirected) {
-    $template = Read-StdinTemplate
-    if ($template.Length -eq 0) { $payload.stdin = 'null' }
-  }
-}
+if ($stdinNull) { $payload.stdin = 'null' }
 $payloadJson = ConvertTo-AsciiJson (ConvertTo-Json -InputObject $payload -Compress -Depth 6)
 if ($payloadJson.Length -gt 32000) { Stop-Refused 'too-long' 2 @(($M.payloadLong -f $payloadJson.Length), $M.longHint) $false }
 
@@ -1214,6 +1329,7 @@ try {
     mode = $plan.mode; kind = $plan.kind; lock = 'held'; caller = $logCaller; reason = $reasonLog; args = @($masked)
   }
   if ($null -ne $refsLog) { $startRecord.refs = $refsLog }
+  if ($null -ne $targetLog) { $startRecord.target = $targetLog }
   Write-LogLine (ConvertTo-JsonLine $startRecord)
   $started = $true
 
